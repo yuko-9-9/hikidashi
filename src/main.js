@@ -45,14 +45,23 @@ function registerIpc() {
   ipcMain.handle('settings:save', (_e, patch) => store.save(patch));
   ipcMain.handle('secret:set', (_e, name, value) => wrap(() => store.setSecret(name, value)));
 
-  ipcMain.handle('data:calendar', () => wrap(() => data.calendar(store.getSecret('icalUrl'))));
-  ipcMain.handle('data:chatwork', () => wrap(() => data.chatwork(store.getSecret('chatworkToken'))));
-  ipcMain.handle('data:notion', () => wrap(() => {
+  // 左の欄：トークン類があれば直接読み、なければ claude.ai のコネクタ経由（Claude）で読む
+  const left = (kind, secret, direct) => async (_e, opts) => {
+    if (store.getSecret(secret)) return { ...(await wrap(direct)), via: 'token', at: Date.now() };
+    return claude.left(kind, { force: !!(opts && opts.force) });
+  };
+  ipcMain.handle('data:calendar', left('calendar', 'icalUrl', () => data.calendar(store.getSecret('icalUrl'))));
+  ipcMain.handle('data:chatwork', left('chatwork', 'chatworkToken', () => data.chatwork(store.getSecret('chatworkToken'))));
+  ipcMain.handle('data:notion', left('notion', 'notionToken', () => {
     const s = store.get();
     return data.notionTasks(store.getSecret('notionToken'), s.notionUserId, s.notionSources, s.notionProps);
   }));
-  ipcMain.handle('notion:findUser', (_e, email) => wrap(() => data.notionFindUser(store.getSecret('notionToken'), email)));
-  ipcMain.handle('notion:describeSource', (_e, input) => wrap(() => data.notionDescribeSource(store.getSecret('notionToken'), input)));
+  ipcMain.handle('notion:findUser', (_e, email) => wrap(() => (store.getSecret('notionToken')
+    ? data.notionFindUser(store.getSecret('notionToken'), email)
+    : claude.notionFindUser(email))));
+  ipcMain.handle('notion:describeSource', (_e, input) => wrap(() => (store.getSecret('notionToken')
+    ? data.notionDescribeSource(store.getSecret('notionToken'), input)
+    : claude.notionDescribeSource(input))));
 
   ipcMain.handle('open:external', (_e, url) => { if (isHttps(url)) shell.openExternal(url); });
 
@@ -79,6 +88,7 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => {
   terms.killAll();
   claude.stop();
+  claude.stopLeft();
   if (process.platform !== 'darwin') app.quit();
 });
-app.on('before-quit', () => { terms.killAll(); claude.stop(); });
+app.on('before-quit', () => { terms.killAll(); claude.stop(); claude.stopLeft(); });

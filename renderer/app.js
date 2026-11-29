@@ -28,7 +28,44 @@
     if (state.events) renderCalendar();
   }
 
-  function stamp(id) { $(id).textContent = `${hm(new Date())} 更新`; }
+  // 各欄を、トークンで直接読むか、claude.ai のコネクタ経由（Claude）で読むか
+  const SECRET = { cal: 'icalUrl', cw: 'chatworkToken', notion: 'notionToken' };
+  const viaClaude = (k) => !(settings && settings.secretsSet && settings.secretsSet[SECRET[k]]);
+  const isTransient = (r) => r.code === 'network' || !!r.transient;
+  const LOADING = 'Claudeで読み込み中…';
+  const FAILED = '・更新できませんでした';
+  const last = { cal: 0, cw: 0, notion: 0 };          // 最後に読みに行った時刻（Claude経由は、本体が読みに行き始めた時刻）
+  const retrySoon = { cal: false, cw: false, notion: false }; // 一時的に読めなかった欄は早めに取り直す
+
+  function stamp(id, r) {
+    const s = $(id);
+    s.textContent = `${hm(new Date((r && r.at) || Date.now()))} 更新${r && r.via === 'claude' ? '（Claude経由）' : ''}`;
+    s.title = '';
+  }
+  // 一時的に読めなかったときは、前回の内容を残したまま、そのことだけ示す
+  function stampFail(id, r) {
+    const s = $(id);
+    if (s.textContent && !s.textContent.endsWith(FAILED)) s.textContent += FAILED;
+    s.title = r.message || '';
+  }
+  // Claude経由は時間がかかるので、読んでいる間は「読み込み中」と出す
+  async function fetchPane(k, stampId, call) {
+    last[k] = Date.now();
+    const s = $(stampId);
+    const prev = s.textContent;
+    const t = viaClaude(k) ? setTimeout(() => { s.textContent = LOADING; }, 400) : null;
+    try {
+      const r = await call();
+      if (r && r.at) last[k] = r.at;
+      retrySoon[k] = !!r && !r.ok && isTransient(r);
+      return r;
+    } catch (e) {
+      return { ok: false, code: 'error', message: String((e && e.message) || e) };
+    } finally {
+      if (t) clearTimeout(t);
+      if (s.textContent === LOADING) s.textContent = prev;
+    }
+  }
   function updateCounts() {
     $('#c-cal').textContent = state.events ? state.events.length : '–';
     $('#c-cw').textContent = state.cw ? state.cw.unreadTotal : '–';
@@ -36,21 +73,28 @@
     const c = state.cw ? state.cw.tasks.length : 0;
     $('#c-task').textContent = (state.notion || state.cw) ? n + c : '–';
   }
-  function setupNote(box, msg) {
+  function setupNote(box, msg, isErr) {
     const b = el('button', 'btn small', '設定を開く'); b.type = 'button'; b.onclick = openSettings;
-    box.replaceChildren(el('p', 'note', msg), b);
+    box.replaceChildren(el('p', isErr ? 'note err' : 'note', msg), b);
   }
   function showError(box, r) {
     if (r.code === 'not_configured') setupNote(box, r.message);
+    else if (r.code === 'not_logged_in' || r.code === 'no_connector') setupNote(box, r.message, true);
     else box.replaceChildren(el('p', 'note err', r.message));
+  }
+  // 読めなかったとき：一時的な失敗で前回の内容があれば残す。そうでなければ欄に理由を出す
+  function failed(k, stampId, hasState, box, r) {
+    if (isTransient(r) && hasState) { stampFail(stampId, r); return false; }
+    showError(box, r); $(stampId).textContent = ''; $(stampId).title = '';
+    return true;
   }
 
   // ---------- 予定 ----------
-  async function loadCalendar() {
-    const r = await desk.data.calendar();
-    if (!r.ok) { if (r.code !== 'network' || !state.events) { state.events = null; showError($('#cal-body'), r); } updateCounts(); return; }
+  async function loadCalendar(opts) {
+    const r = await fetchPane('cal', '#st-cal', () => desk.data.calendar(opts));
+    if (!r.ok) { if (failed('cal', '#st-cal', !!state.events, $('#cal-body'), r)) state.events = null; updateCounts(); return; }
     state.events = r.value.map((e) => ({ ...e, start: new Date(e.start), end: e.end ? new Date(e.end) : null }));
-    renderCalendar(); stamp('#st-cal'); updateCounts();
+    renderCalendar(); stamp('#st-cal', r); updateCounts();
   }
   function renderCalendar() {
     const box = $('#cal-body');
@@ -77,13 +121,13 @@
   }
 
   // ---------- Chatwork ----------
-  async function loadChatwork() {
-    const r = await desk.data.chatwork();
+  async function loadChatwork(opts) {
+    const r = await fetchPane('cw', '#st-cw', () => desk.data.chatwork(opts));
     if (!r.ok) {
-      if (r.code !== 'network' || !state.cw) { state.cw = null; showError($('#cw-rooms'), r); $('#cw-tasks').replaceChildren(); }
+      if (failed('cw', '#st-cw', !!state.cw, $('#cw-rooms'), r)) { state.cw = null; $('#cw-tasks').replaceChildren(); }
       updateCounts(); return;
     }
-    state.cw = r.value; renderChatwork(); stamp('#st-cw'); updateCounts();
+    state.cw = r.value; renderChatwork(); stamp('#st-cw', r); updateCounts();
   }
   function renderChatwork() {
     const rooms = $('#cw-rooms');
@@ -118,12 +162,12 @@
   }
 
   // ---------- Notion ----------
-  async function loadNotion() {
+  async function loadNotion(opts) {
     const box = $('#notion-body');
-    if (!settings.notionSources.length) { state.notion = null; setupNote(box, '設定でタスクリストを追加すると、自分が担当の未完了タスクが出ます。'); updateCounts(); return; }
-    const r = await desk.data.notion();
-    if (!r.ok) { if (r.code !== 'network' || !state.notion) { state.notion = null; showError(box, r); } updateCounts(); return; }
-    state.notion = r.value; renderNotion(); stamp('#st-notion'); updateCounts();
+    if (!settings.notionSources.length) { last.notion = Date.now(); state.notion = null; setupNote(box, '設定でタスクリストを追加すると、自分が担当の未完了タスクが出ます。'); $('#st-notion').textContent = ''; updateCounts(); return; }
+    const r = await fetchPane('notion', '#st-notion', () => desk.data.notion(opts));
+    if (!r.ok) { if (failed('notion', '#st-notion', !!state.notion, box, r)) state.notion = null; updateCounts(); return; }
+    state.notion = r.value; renderNotion(); stamp('#st-notion', r); updateCounts();
   }
   function renderNotion() {
     const box = $('#notion-body');
@@ -147,7 +191,8 @@
     box.replaceChildren(frag);
   }
 
-  function loadAll() { loadCalendar(); loadChatwork(); loadNotion(); }
+  // force：Claude経由の欄も、覚えている結果を使わずに取り直す（「読み込み直す」ボタン）
+  function loadAll(opts) { loadCalendar(opts); loadChatwork(opts); loadNotion(opts); }
 
   // ---------- Claude ----------
   let busy = false;
@@ -427,7 +472,7 @@
   $('#src-add').onclick = async () => {
     const out = $('#res-src');
     const v = $('#src-input').value.trim(); if (!v) return;
-    out.textContent = '確認しています…'; out.className = 'result';
+    out.textContent = viaClaude('notion') ? 'Claude経由で確認しています（1分ほどかかることがあります）…' : '確認しています…'; out.className = 'result';
     const r = await desk.notion.describeSource(v);
     if (!r.ok) { out.textContent = r.message; out.className = 'result err'; return; }
     if (!settings.notionSources.some((s) => s.id === r.value.id)) settings = await desk.settings.save({ notionSources: [...settings.notionSources, r.value] });
@@ -437,7 +482,7 @@
   $('#notion-find').onclick = async () => {
     const out = $('#res-notion-user');
     const email = $('#notion-email').value.trim(); if (!email) return;
-    out.textContent = '探しています…'; out.className = 'result';
+    out.textContent = viaClaude('notion') ? 'Claude経由で探しています（1分ほどかかることがあります）…' : '探しています…'; out.className = 'result';
     const r = await desk.notion.findUser(email);
     if (!r.ok) { out.textContent = r.message; out.className = 'result err'; return; }
     settings = await desk.settings.save({ notionUserId: r.value.id, notionUserName: r.value.name });
@@ -485,7 +530,7 @@
   $('#ask').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); sendAsk(); } });
   $('#ask').addEventListener('input', autosize);
   $('#share-ctx').onchange = async (e) => { settings = await desk.settings.save({ shareCtx: e.target.checked }); };
-  $('#reload').onclick = loadAll;
+  $('#reload').onclick = () => loadAll({ force: true });
 
   // ---------- 起動 ----------
   (async () => {
@@ -494,10 +539,21 @@
     $('#muse-where').textContent = settings.museDir;
     renderProfileSelect();
     tick(); setInterval(tick, 30000);
+    const firstNote = 'Claude経由で読み込み中です（1〜2分かかることがあります）…';
+    if (viaClaude('cal')) $('#cal-body').replaceChildren(el('p', 'note', firstNote));
+    if (viaClaude('cw')) { $('#cw-rooms').replaceChildren(el('p', 'note', firstNote)); $('#cw-tasks').replaceChildren(); }
+    if (viaClaude('notion') && settings.notionSources.length) $('#notion-body').replaceChildren(el('p', 'note', firstNote));
     loadAll();
-    // 自動更新：予定5分、Chatwork 2分、Notion 10分（画面が隠れているときは止める）
-    const every = (fn, ms) => setInterval(() => { if (document.visibilityState === 'visible') fn(); }, ms);
-    every(loadCalendar, 5 * 60000); every(loadChatwork, 2 * 60000); every(loadNotion, 10 * 60000);
+    // 自動更新：トークンで直接読む欄は 予定5分・Chatwork 2分・Notion 10分、Claude経由の欄は30分ごと
+    // （Claude経由で一時的に読めなかったときは5分後。画面が隠れているときは止める）
+    const EVERY = { cal: 5, cw: 2, notion: 10 };
+    const LOAD = { cal: loadCalendar, cw: loadChatwork, notion: loadNotion };
+    const period = (k) => (viaClaude(k) ? (retrySoon[k] ? 5 : 30) : EVERY[k]) * 60000;
+    setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      for (const k of Object.keys(LOAD)) if (Date.now() - last[k] >= period(k)) LOAD[k]();
+    }, 30000);
+    // 画面に戻ったとき：トークンの欄は読み直す。Claude経由の欄は30分以内なら覚えている結果を使う
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') loadAll(); });
   })();
 })();

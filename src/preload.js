@@ -15,9 +15,10 @@ contextBridge.exposeInMainWorld('desk', {
     setSecret: (name, value) => ipcRenderer.invoke('secret:set', name, value),
   },
   data: {
-    calendar: () => ipcRenderer.invoke('data:calendar'),
-    chatwork: () => ipcRenderer.invoke('data:chatwork'),
-    notion: () => ipcRenderer.invoke('data:notion'),
+    // opts.force：Claude経由のときも、覚えている結果を使わずに取り直す
+    calendar: (opts) => ipcRenderer.invoke('data:calendar', opts),
+    chatwork: (opts) => ipcRenderer.invoke('data:chatwork', opts),
+    notion: (opts) => ipcRenderer.invoke('data:notion', opts),
   },
   notion: {
     findUser: (email) => ipcRenderer.invoke('notion:findUser', email),

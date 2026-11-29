@@ -2,6 +2,26 @@
 // アプリの中の端末。Muse Code 用と、Claude アカウントのログイン用の2つを扱う。
 const fs = require('fs');
 const os = require('os');
+const path = require('path');
+
+// node-pty は端末を開くときに spawn-helper を実行する。npm の入れ方によっては実行権限が付かず、
+// 「posix_spawnp failed」で端末が開けないので、起動時に権限を付けておく。
+// .app にしたときは asar の外（app.asar.unpacked）にあるものを使う。
+function ensureSpawnHelper() {
+  if (process.platform === 'win32') return;
+  let root;
+  try { root = path.dirname(require.resolve('node-pty/package.json')); } catch { return; }
+  root = root.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
+  for (const dir of [`prebuilds/${process.platform}-${process.arch}`, 'build/Release', 'build/Debug']) {
+    const file = path.join(root, dir, 'spawn-helper');
+    try {
+      const st = fs.statSync(file);
+      if ((st.mode & 0o111) !== 0o111) fs.chmodSync(file, st.mode | 0o755);
+    } catch { /* 無い・変えられない（署名済みの .app など）ときはそのまま */ }
+  }
+}
+ensureSpawnHelper();
+
 let pty = null;
 try { pty = require('node-pty'); } catch (e) { pty = null; }
 
@@ -20,7 +40,7 @@ function start(id, { kind, cols = 100, rows = 30, profileId } = {}) {
   if (sessions.has(id)) return { ok: true, already: true };
 
   const settings = store.get();
-  const env = { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: process.env.LANG || 'ja_JP.UTF-8' };
+  let env = { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: process.env.LANG || 'ja_JP.UTF-8' };
   delete env.ELECTRON_RUN_AS_NODE;
   let cwd = os.homedir();
   let firstCommand = '';
@@ -31,7 +51,8 @@ function start(id, { kind, cols = 100, rows = 30, profileId } = {}) {
     firstCommand = settings.museCmd || 'muse';
   } else if (kind === 'login') {
     const profile = settings.profiles.find((p) => p.id === profileId) || store.activeProfile();
-    for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN']) delete env[k];
+    // API キーや、ほかの Claude Code から受け継いだ変数を外して、アカウントのログインだけで動かす
+    env = claude.cleanEnv(env);
     if (profile.configDir) {
       const dir = claude.expandHome(profile.configDir);
       fs.mkdirSync(dir, { recursive: true });

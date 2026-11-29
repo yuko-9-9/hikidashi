@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'">
+<title>しごと机</title>
+<link rel="stylesheet" href="../node_modules/@xterm/xterm/css/xterm.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="date"><span class="day" id="day"></span><span class="dow" id="dow"></span><span class="clock" id="clock"></span></div>
+    <div class="counts" aria-live="polite">
+      <span>予定 <b id="c-cal">–</b></span>
+      <span>未読 <b id="c-cw">–</b></span>
+      <span>担当タスク <b id="c-task">–</b></span>
+    </div>
+    <div class="top-actions">
+      <label class="account">
+        <span class="account-label">Claude</span>
+        <select id="profile" aria-label="使うClaudeアカウント"></select>
+      </label>
+      <span class="account-who" id="account-who"></span>
+      <button class="btn" id="reload" type="button">読み込み直す</button>
+      <button class="btn" id="open-settings" type="button">設定</button>
+    </div>
+  </header>
+
+  <div class="body">
+    <aside class="rail" aria-label="今日の情報">
+      <section class="sec">
+        <div class="sec-head"><h2>今日の予定</h2><span class="stamp" id="st-cal"></span></div>
+        <div id="cal-body"><p class="note">読み込み中…</p></div>
+      </section>
+      <section class="sec">
+        <div class="sec-head"><h2>Chatwork</h2><span class="stamp" id="st-cw"></span></div>
+        <div class="sub">未読のあるチャット</div>
+        <div id="cw-rooms"><p class="note">読み込み中…</p></div>
+        <div class="sub">自分のタスク</div>
+        <div id="cw-tasks"><p class="note">読み込み中…</p></div>
+      </section>
+      <section class="sec">
+        <div class="sec-head"><h2>Notionの担当タスク</h2><span class="stamp" id="st-notion"></span></div>
+        <div id="notion-body"><p class="note">読み込み中…</p></div>
+      </section>
+    </aside>
+
+    <main class="work">
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" id="tab-claude" aria-selected="true" aria-controls="p-claude" type="button">Claude</button>
+        <button class="tab" role="tab" id="tab-muse" aria-selected="false" aria-controls="p-muse" type="button">Muse Code</button>
+        <button class="tab" role="tab" id="tab-login" aria-selected="false" aria-controls="p-login" type="button" hidden>ログイン</button>
+      </div>
+
+      <section class="panel on" id="p-claude" role="tabpanel" aria-labelledby="tab-claude">
+        <div class="chat" id="chat">
+          <div class="empty-chat" id="chat-empty">
+            <p>ここで聞いたことは、右上で選んでいるアカウントのClaudeが答えます。claude.aiでつないだコネクタも使えます。</p>
+            <p>ファイルの変更やコマンドの実行など、読む以外のことをするときは、その都度ここで許可を聞きます。</p>
+          </div>
+        </div>
+        <div class="composer">
+          <textarea id="ask" rows="2" placeholder="Claudeに聞く（Enterで改行、⌘Enterで送る）"></textarea>
+          <div class="row">
+            <label><input type="checkbox" id="share-ctx"> 今日の予定とタスクを添える</label>
+            <span class="spacer"></span>
+            <button class="btn" id="new-chat" type="button">新しい会話</button>
+            <button class="btn" id="stop" type="button" hidden>止める</button>
+            <button class="btn primary" id="send" type="button">送る</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" id="p-muse" role="tabpanel" aria-labelledby="tab-muse">
+        <div class="term-bar">
+          <button class="btn primary" id="muse-start" type="button">Muse Codeを起動</button>
+          <button class="btn" id="muse-stop" type="button" disabled>終了</button>
+          <span class="where" id="muse-where"></span>
+          <span class="state" id="muse-state">停止中</span>
+        </div>
+        <div class="termwrap"><div class="term" id="term-muse"></div></div>
+      </section>
+
+      <section class="panel" id="p-login" role="tabpanel" aria-labelledby="tab-login">
+        <div class="term-bar">
+          <span class="where" id="login-hint"></span>
+          <span class="spacer"></span>
+          <button class="btn" id="login-close" type="button">閉じる</button>
+        </div>
+        <div class="termwrap"><div class="term" id="term-login"></div></div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div class="drawer-bg" id="drawer-bg"></div>
+<aside class="drawer" id="drawer" aria-label="設定" aria-hidden="true">
+  <button class="btn drawer-close" id="close-settings" type="button">閉じる</button>
+  <h2>設定</h2>
+
+  <h3>Claudeのアカウント</h3>
+  <p class="help">アカウントごとにログイン情報を分けて保存します。「ログイン」を押すと端末が開くので、/login と入力して表示に従ってください。</p>
+  <ul class="list-plain" id="profiles"></ul>
+  <div class="field"><input type="text" id="profile-name" placeholder="例：個人用" autocomplete="off"><button class="btn" id="profile-add" type="button">アカウントを追加</button></div>
+  <div class="field"><label class="lbl" for="claude-dir">Claudeの作業フォルダ</label><input type="text" id="claude-dir" autocomplete="off"></div>
+
+  <h3>今日の予定</h3>
+  <p class="help">Googleカレンダーの「iCal形式の非公開アドレス」など、.ics のURLを貼ります。</p>
+  <div class="field"><input type="password" id="sec-icalUrl" placeholder="https://…/basic.ics" autocomplete="off"><button class="btn" data-secret="icalUrl" type="button">保存</button></div>
+  <div class="result" id="res-icalUrl"></div>
+
+  <h3>Chatwork</h3>
+  <p class="help">ChatworkのAPIトークンを貼ります。</p>
+  <div class="field"><input type="password" id="sec-chatworkToken" autocomplete="off"><button class="btn" data-secret="chatworkToken" type="button">保存</button></div>
+  <div class="result" id="res-chatworkToken"></div>
+
+  <h3>Notion</h3>
+  <p class="help">Notionの連携（インテグレーション）のトークンを貼ります。タスクリストのデータベースには、Notion側でこの連携を追加しておきます。</p>
+  <div class="field"><input type="password" id="sec-notionToken" autocomplete="off"><button class="btn" data-secret="notionToken" type="button">保存</button></div>
+  <div class="result" id="res-notionToken"></div>
+  <div class="field"><label class="lbl" for="notion-user">担当者のユーザーID</label><input type="text" id="notion-user" autocomplete="off"></div>
+  <div class="field"><input type="text" id="notion-email" placeholder="またはメールで探す" autocomplete="off"><button class="btn" id="notion-find" type="button">探す</button></div>
+  <div class="result" id="res-notion-user"></div>
+  <p class="help">タスクリストのURLかIDを追加します。完了以外で、自分が担当のものを出します。</p>
+  <ul class="list-plain" id="srcs"></ul>
+  <div class="field"><input type="text" id="src-input" placeholder="https://www.notion.so/…" autocomplete="off"><button class="btn" id="src-add" type="button">追加</button></div>
+  <div class="result" id="res-src"></div>
+  <details class="more">
+    <summary>列の名前</summary>
+    <div class="field"><label class="lbl" for="np-assignee">担当者</label><input type="text" id="np-assignee"></div>
+    <div class="field"><label class="lbl" for="np-status">ステータス</label><input type="text" id="np-status"></div>
+    <div class="field"><label class="lbl" for="np-done">完了の値</label><input type="text" id="np-done"></div>
+    <div class="field"><label class="lbl" for="np-due">期日</label><input type="text" id="np-due"></div>
+    <div class="field"><button class="btn" id="np-save" type="button">列の名前を保存</button></div>
+  </details>
+
+  <h3>Muse Code</h3>
+  <div class="field"><label class="lbl" for="muse-dir">開くフォルダ</label><input type="text" id="muse-dir" autocomplete="off"></div>
+  <div class="field"><label class="lbl" for="muse-cmd">起動コマンド</label><input type="text" id="muse-cmd" autocomplete="off"></div>
+  <div class="field"><button class="btn" id="muse-save" type="button">Muse Codeの設定を保存</button></div>
+  <div class="result" id="res-muse"></div>
+</aside>
+
+<script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
+<script src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

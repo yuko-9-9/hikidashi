@@ -343,7 +343,7 @@
   // ---------- 端末（Muse Code とログイン） ----------
   const terms = {};
   function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
-  function termTheme() { return { background: cssVar('--term-bg'), foreground: cssVar('--term-fg'), cursor: cssVar('--term-cursor'), selectionBackground: 'rgba(141,187,145,.35)' }; }
+  function termTheme() { return { background: cssVar('--term-bg'), foreground: cssVar('--term-fg'), cursor: cssVar('--term-cursor'), selectionBackground: 'rgba(151,177,205,.35)' }; }
   function makeTerm(id) {
     if (terms[id]) return terms[id];
     const t = new window.Terminal({ fontFamily: cssVar('--term-mono'), fontSize: 13, lineHeight: 1.2, cursorBlink: true, theme: termTheme(), scrollback: 5000 });

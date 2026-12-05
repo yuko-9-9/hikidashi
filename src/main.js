@@ -20,7 +20,7 @@ function createWindow() {
     title: 'しごと机',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 18, y: 24 },
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#131714' : '#E7EBE4',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#12161B' : '#E6EAEE',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

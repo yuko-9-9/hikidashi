@@ -346,7 +346,7 @@
   function termTheme() { return { background: cssVar('--term-bg'), foreground: cssVar('--term-fg'), cursor: cssVar('--term-cursor'), selectionBackground: 'rgba(141,187,145,.35)' }; }
   function makeTerm(id) {
     if (terms[id]) return terms[id];
-    const t = new window.Terminal({ fontFamily: cssVar('--mono'), fontSize: 13, lineHeight: 1.2, cursorBlink: true, theme: termTheme(), scrollback: 5000 });
+    const t = new window.Terminal({ fontFamily: cssVar('--term-mono'), fontSize: 13, lineHeight: 1.2, cursorBlink: true, theme: termTheme(), scrollback: 5000 });
     const fit = new window.FitAddon.FitAddon();
     t.loadAddon(fit);
     t.open($(`#term-${id}`));

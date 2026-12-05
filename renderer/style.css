@@ -15,6 +15,8 @@
   --term-cursor: #9CC79F;
   --font: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", system-ui, sans-serif;
   --mono: "SF Mono", ui-monospace, Menlo, Monaco, monospace;
+  /* 端末用。ターミナルの飾り文字（Powerlevel10k など）を出すため、Mac に入っている Nerd Font を先に探す */
+  --term-mono: "MesloLGS NF", "MesloLGS Nerd Font", "MesloLGS Nerd Font Mono", "Hack Nerd Font", "JetBrainsMono Nerd Font", "JetBrainsMono NF", "FiraCode Nerd Font", "SauceCodePro Nerd Font", "Symbols Nerd Font Mono", "SF Mono", ui-monospace, Menlo, Monaco, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root {

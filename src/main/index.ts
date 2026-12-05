@@ -175,6 +175,7 @@ function registerIpc(): void {
   handle('claude:permission', (id, allow) => claude.answerPermission(id, allow));
   handle('claude:open', (id) => claude.openConversation(String(id || '')));
   handle('claude:usage', () => claude.usage());
+  handle('claude:authStatus', (profileId) => claude.authStatus(String(profileId || '')));
 
   // 会話の記録（一覧・名前の変更・削除）
   handle('history:list', (kind) => history.list(kind === 'muse' ? 'muse' : 'claude'));

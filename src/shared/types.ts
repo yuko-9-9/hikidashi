@@ -54,6 +54,8 @@ export interface TermStartOpts { kind: TermId; cols?: number; rows?: number; pro
 // ---------- Claude 欄 ----------
 export interface ClaudeSendPayload { text: string; context?: string }
 export interface ClaudeAccountInfo { profileId: string; email: string; organization: string; plan: string }
+// アカウントごとのログインの状態（`claude auth status --json`。会話は始めないので利用枠は使わない）
+export interface ClaudeAuthStatus { ok: boolean; loggedIn: boolean; email: string; organization: string; plan: string; method: string; message?: string }
 
 // ---------- 使用状況 ----------
 export interface UsageRow { label: string; percent: number | null; resetsAt: number | null; status?: string; at?: number }
@@ -161,6 +163,7 @@ export interface InvokeMap {
   'claude:permission': { args: [id: string, allow: boolean]; ret: Ok };
   'claude:open': { args: [id: string]; ret: OpenResult };
   'claude:usage': { args: []; ret: UsageResult };
+  'claude:authStatus': { args: [profileId: string]; ret: ClaudeAuthStatus };
   'history:list': { args: [kind: ConvKind]; ret: ConvMeta[] };
   'history:rename': { args: [id: string, title: string]; ret: RenameResult };
   'history:remove': { args: [id: string]; ret: Ok };
@@ -236,6 +239,7 @@ export interface Desk {
     answer: Invoker<'claude:permission'>;
     open: Invoker<'claude:open'>;
     usage: Invoker<'claude:usage'>;
+    authStatus: Invoker<'claude:authStatus'>;
     onHistory: Listener<'claude:history'>;
     onDelta: Listener<'claude:delta'>;
     onTool: Listener<'claude:tool'>;

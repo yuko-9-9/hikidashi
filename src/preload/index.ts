@@ -41,6 +41,7 @@ const desk: Desk = {
     answer: invoke('claude:permission'),
     open: invoke('claude:open'),
     usage: invoke('claude:usage'),
+    authStatus: invoke('claude:authStatus'),
     onHistory: on('claude:history'),
     onDelta: on('claude:delta'),
     onTool: on('claude:tool'),

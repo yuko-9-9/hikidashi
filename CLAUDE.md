@@ -6,6 +6,7 @@
 
 - Electron 45.3.0 製の自分用 Mac アプリ。言語は TypeScript、画面は React 19、組み立ては electron-vite 6（Vite 8）。左に今日の予定（Googleカレンダー）・Chatwork の未読と自分のタスク・Notion の担当タスク、右に Claude 欄と Muse Code（会話の表示と端末）を並べる。
 - Claude 欄と「Claude経由」のデータ取得は、Claude Agent SDK（0.3.322）を、この Mac でログインした Claude アカウントで動かす。API キーは使わない（第三者の製品で claude.ai ログインを提供するのは不可。自分の Mac で自分のログインの Claude Code を動かすのは可）。
+- Claude のアカウントのログインは、ログイン用の端末で `claude auth login --claudeai` を動かす（会話の画面を開かないので「このフォルダを信頼しますか」が出ない）。設定の各アカウントの下に、`claude auth status --json`（会話を始めないので利用枠は使わない）のメール・組織・プランを出し、ほかのアカウントと同じメールならそのことを出す。
 - Claude のアカウントは複数登録でき、アカウントごとに `CLAUDE_CONFIG_DIR` を分けて右上で切り替える。アカウントには種類（`kind`：`work` 会社＝濃いオレンジ `#C2410C`／`personal` 個人＝紫苑色 `#867BA9`）があり、画面は `body[data-acct]` と CSS の `--acct` 系の変数で色を変える。塗りのボタンの白文字は、読みやすい濃さの `--*-strong` を使う。
 - 画面の色は設定の「画面の色」で変えられる（`settings.json` の `colors`：`work`・`personal`・`accent`。`#RRGGBB` だけを保存し、ほかは捨てる）。`src/renderer/src/lib/colors.ts` が、選んだ1色から明るい表示・暗い表示の `--work-soft`・`--work-ink`・`--work-strong` などを作り、読みやすさ（コントラスト比）が足りるまで濃さを整えて `<style id="user-colors">`（`:root:root`）で上書きする。明るい表示で変える変数は、暗い表示でも必ず変える。
 - Notion の設定（担当者・タスクリスト・列の名前）はアカウントごと（`settings.json` の `byProfile`）。`store.get()`・`publicSettings()` が、選んでいるアカウントの分を `notionUserId` などの名前で上に重ねて返すので、読む側はアカウントを意識しなくてよい。左の欄の Claude 経由の結果も、アカウントを含む key ごとに覚える。

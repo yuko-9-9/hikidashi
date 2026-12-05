@@ -28,7 +28,7 @@ type Action =
   | { t: 'note'; text: string };
 
 const PROBLEM: Record<string, string> = {
-  authentication_failed: 'このアカウントでログインできていません。設定の「ログイン」から /login してください。',
+  authentication_failed: 'このアカウントでログインできていません。設定の「Claudeのアカウント」で、このアカウントの「ログイン」を押してください。',
   oauth_org_not_allowed: 'このアカウントの組織では、ここからClaudeを使えない設定になっています。',
   billing_error: 'プランか支払いの状態のため使えません。claude.aiの設定を確認してください。',
   rate_limit: '利用上限に達しました。時間をおいて送ってください。',
@@ -110,7 +110,7 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, contextText }: 
       c.onProblem(({ code, message, stderr }) => {
         if (code === 'cancelled') { dispatch({ t: 'tail', tail: { cls: 'status', text: '止めました。' } }); return; }
         let msg = PROBLEM[code] || message || '途中で止まりました。もう一度送ってください。';
-        if (/login|log in|authenticat|API key/i.test(`${message || ''} ${stderr || ''}`) && !PROBLEM[code]) msg = 'このアカウントでログインできていないようです。設定の「ログイン」から /login してください。';
+        if (/login|log in|authenticat|API key/i.test(`${message || ''} ${stderr || ''}`) && !PROBLEM[code]) msg = 'このアカウントでログインできていないようです。設定の「Claudeのアカウント」で、このアカウントの「ログイン」を押してください。';
         dispatch({ t: 'tail', tail: { cls: 'err', text: msg } });
       }),
       c.onDone(({ ok, subtype }) => {

@@ -134,7 +134,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
   const openLogin = async (p: Profile) => {
     if (loginRef.current?.isRunning()) { await loginRef.current.kill(); await new Promise((r) => setTimeout(r, 300)); }
     setLoginShown(true);
-    setLoginHint(`「${p.name}」でログインします。初めてのときは、表示に従って進めるとログインまで終わります（ログイン方法は「Claude account with subscription」、最後の「このフォルダを信頼しますか」は No でOK）。入れ直すときは /login。終わったら「閉じる」。`);
+    setLoginHint(`「${p.name}」でログインします。ブラウザが開いたら、出ているアカウントが「${p.name}」で使いたいアカウントか確かめてから「許可」を押します（別のアカウントが出ているときは、ブラウザでそのアカウントに切り替えてから）。端末にログインできた旨が出たら「閉じる」。設定の「Claudeのアカウント」に、ログインしているアカウントが出ます。`);
     setDrawer(false);
     selectTab('login');
     await nextFrame();

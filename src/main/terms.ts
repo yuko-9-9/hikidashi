@@ -63,8 +63,9 @@ export function start(id: TermId, { kind, cols = 100, rows = 30, profileId }: Te
     } else {
       delete env.CLAUDE_CONFIG_DIR;
     }
+    // 会話の画面（「このフォルダを信頼しますか」が出る）を開かず、ログインだけをする（Claude のプラン＝claude.ai のアカウントで）
     const bin = binPath();
-    firstCommand = bin ? shq(bin) : 'claude';
+    firstCommand = `${bin ? shq(bin) : 'claude'} auth login --claudeai`;
   } else {
     return { ok: false, message: '不明な端末の種類です。' };
   }

@@ -1,6 +1,6 @@
 // 設定：はじめにやること（Claude のアカウント・Notion の担当タスク）と、必要なときだけ触るもの。
 import { useEffect, useRef, useState } from 'react';
-import type { AccountKind, ColorKey, ColorPrefs, Profile, PublicSettings, SecretName, SettingsPatch } from '../../../shared/types';
+import type { AccountKind, ClaudeAuthStatus, ColorKey, ColorPrefs, Profile, PublicSettings, SecretName, SettingsPatch } from '../../../shared/types';
 import { AcctChip, useAccount } from '../lib/account';
 import { applyColors, COLOR_LABEL, DEFAULT_COLORS } from '../lib/colors';
 import { desk, KIND_LABEL } from '../lib/format';
@@ -11,6 +11,23 @@ const SECRETS: { name: SecretName; label: string; ph: string }[] = [
   { name: 'chatworkToken', label: 'ChatworkのAPIトークン', ph: '' },
   { name: 'notionToken', label: 'Notionの連携トークン', ph: '' },
 ];
+
+// そのアカウントで、どのアカウントにログインしているか。ほかと同じアカウントなら知らせる
+function AuthLine({ id, all, auth }: { id: string; all: Profile[]; auth: Record<string, ClaudeAuthStatus | null> }) {
+  const st = auth[id];
+  if (st === undefined) return null;
+  if (st === null) return <span className="sub2">ログインを確かめています…</span>;
+  if (!st.ok) return <span className="sub2 warn">{st.message || 'ログインの状態を読めませんでした。'}</span>;
+  if (!st.loggedIn) return <span className="sub2 warn">ログインしていません。「ログイン」から入ってください。</span>;
+  const who = [st.email, st.organization, st.plan].filter(Boolean).join(' / ');
+  const same = st.email ? all.find((p) => p.id !== id && auth[p.id]?.email === st.email && all.indexOf(p) < all.findIndex((x) => x.id === id)) : undefined;
+  return (
+    <>
+      <span className="sub2">{`ログイン中：${who || 'ログイン済み'}`}</span>
+      {same && <span className="sub2 warn">{`「${same.name}」と同じアカウントです。分けたいときは「ログイン」を押し、ブラウザで別のアカウントに切り替えてから「許可」を押してください。`}</span>}
+    </>
+  );
+}
 
 function Result({ r }: { r?: Res }) {
   return <div className={`result${r?.err ? ' err' : ''}`}>{r?.text || ''}</div>;
@@ -63,6 +80,7 @@ export function SettingsDrawer({ open, onClose, settings, save, apply, viaClaude
   const [secret, setSecret] = useState<Record<SecretName, string>>({ icalUrl: '', chatworkToken: '', notionToken: '' });
   const [res, setRes] = useState<Record<string, Res>>({});
   const [about, setAbout] = useState('');
+  const [auth, setAuth] = useState<Record<string, ClaudeAuthStatus | null>>({});
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }));
   const out = (k: string) => (r: Res) => setRes((x) => ({ ...x, [k]: r }));
 
@@ -76,6 +94,11 @@ export function SettingsDrawer({ open, onClose, settings, save, apply, viaClaude
       museDir: settings.museDir, museCmd: settings.museCmd,
     }));
     let alive = true;
+    // アカウントごとに、どのアカウントでログインしているかを確かめる（会話は始めないので利用枠は使わない）
+    setAuth(Object.fromEntries(settings.profiles.map((p) => [p.id, null])));
+    for (const p of settings.profiles) {
+      desk().claude.authStatus(p.id).then((st) => { if (alive) setAuth((a) => ({ ...a, [p.id]: st })); }).catch(() => {});
+    }
     desk().app.info().then((i) => {
       if (!alive) return;
       const how = i.launcher ? 'デスクトップのアイコン（しごと机.app）から開いています' : 'ターミナル（npm start）から開いています';
@@ -147,11 +170,11 @@ export function SettingsDrawer({ open, onClose, settings, save, apply, viaClaude
 
           <h4>① Claudeのアカウント</h4>
           <p className="help">しごと机のClaudeが使うアカウントです。「会社」「個人」を選ぶと、画面の色で見分けられます（会社は濃いオレンジ、個人は紫苑色）。使うアカウントは、右上で切り替えます。</p>
-          <p className="help">「ログイン」を押すと、右に端末が開きます。初めてのときは、表示に従って進めるとログインまで終わります（ログイン方法は「Claude account with subscription」）。</p>
+          <p className="help">「ログイン」を押すと、右に端末が開き、ブラウザで claude.ai の許可の画面が出ます。出ているアカウントが、そのアカウントで使いたいものか確かめてから「許可」を押します。ログインしているアカウントは、下の各アカウントに出ます。</p>
           <ul className="list-plain">
             {settings.profiles.map((p) => (
               <li key={p.id}>
-                <span className="name">{p.name}<span className="sub2">{p.configDir ? `ログイン情報：${p.configDir}` : 'ログイン情報：ふだんのClaude Codeと共通'}</span></span>
+                <span className="name">{p.name}<span className="sub2">{p.configDir ? `ログイン情報：${p.configDir}` : 'ログイン情報：ふだんのClaude Codeと共通'}</span><AuthLine id={p.id} all={settings.profiles} auth={auth} /></span>
                 <span className="kind-pick" role="group" aria-label={`${p.name}の種類`}>
                   {(['work', 'personal'] as AccountKind[]).map((k) => (
                     <button key={k} className={k} type="button" aria-pressed={kindOf(p.id) === k} onClick={() => setKind(p, k)}>{KIND_LABEL[k]}</button>

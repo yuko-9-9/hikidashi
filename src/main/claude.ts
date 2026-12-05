@@ -7,7 +7,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import type { Options, PermissionResult, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type {
-  CalEvent, ChatworkData, ClaudeSendPayload, ConvEntry, ConvMeta, CwRoom, CwTask, DataResult, Emit, ExternalList,
+  CalEvent, ChatworkData, ClaudeAuthStatus, ClaudeSendPayload, ConvEntry, ConvMeta, CwRoom, CwTask, DataResult, Emit, ExternalList,
   NotionList, NotionProps, NotionSource, NotionTask, Ok, OpenResult, Profile, UsageResult, UsageRow,
 } from '../shared/types';
 import { normalizeId, cleanChatworkBody } from './data';
@@ -441,7 +441,7 @@ const SERVICES: Record<LeftKind, Service> = {
 };
 
 const MSG = {
-  notLoggedIn: 'Claudeにログインできていません。設定の「Claudeのアカウント」で、使っているアカウントの「ログイン」から /login してください。',
+  notLoggedIn: 'Claudeにログインできていません。設定の「Claudeのアカウント」で、使っているアカウントの「ログイン」を押してください。',
   notAccount: 'Claudeのアカウントのログインで動いていないため、claude.aiのコネクタを使えません。設定の「Claudeのアカウント」からログインし直してください。',
   timeout: '3分たっても読み終わらなかったので打ち切りました。少し待って「左の欄を更新」を押してください。',
   noShape: 'Claudeから決まった形の返事が来ませんでした。少し待って「左の欄を更新」を押してください。',
@@ -1085,7 +1085,35 @@ async function notionDescribeSource(input: string): Promise<NotionSource> {
   return { id: dsId, name: sstr(r.output.name).trim() || 'タスクリスト' };
 }
 
+// アカウントごとの、ログインしているかと、どのアカウントか。`claude auth status --json` を、そのアカウントの
+// CLAUDE_CONFIG_DIR で動かす（会話は始めないので利用枠は使わない）。項目の名前は版で変わることがあるので、あるものだけ使う
+function authStatus(profileId: string): Promise<ClaudeAuthStatus> {
+  const none = { loggedIn: false, email: '', organization: '', plan: '', method: '' };
+  const profile = store.get().profiles.find((p) => p.id === profileId) || null;
+  if (!profile) return Promise.resolve({ ok: false, ...none, message: 'このアカウントは見つかりません。' });
+  const bin = binPath();
+  if (!bin) return Promise.resolve({ ok: false, ...none, message: 'Claude Code の本体が見つかりません。しごと机のフォルダで npm install をしてください。' });
+  return new Promise((resolve) => {
+    execFile(bin, ['auth', 'status', '--json'], { env: { ...envFor(profile), NO_COLOR: '1' }, cwd: os.homedir(), timeout: 20000 }, (_err, stdout) => {
+      let j: Loose = null;
+      try { j = JSON.parse(String(stdout || '').trim()); } catch { j = null; }
+      if (!j || typeof j !== 'object') { resolve({ ok: false, ...none, message: 'ログインの状態を読めませんでした。' }); return; }
+      const pick = (...vs: unknown[]) => { for (const v of vs) if (typeof v === 'string' && v.trim()) return v.trim().slice(0, 200); return ''; };
+      const acc: Loose = j.account && typeof j.account === 'object' ? j.account : {};
+      resolve({
+        ok: true,
+        loggedIn: !!j.loggedIn,
+        email: pick(j.email, j.emailAddress, acc.email, acc.emailAddress),
+        organization: pick(j.orgName, j.organizationName, j.organization, acc.organizationName, acc.orgName),
+        plan: pick(j.subscriptionType, j.planTier, j.plan, acc.subscriptionType),
+        method: pick(j.authMethod),
+      });
+    });
+  });
+}
+
 export {
+  authStatus,
   init, send, stop, newChat, openConversation, codeSessions, usage, answerPermission, binPath, expandHome, envFor, cleanEnv,
   left, stopLeft, notionFindUser, notionDescribeSource,
 };

@@ -73,6 +73,7 @@ contextBridge.exposeInMainWorld('desk', {
     list: (kind) => ipcRenderer.invoke('history:list', kind),
     rename: (id, title) => ipcRenderer.invoke('history:rename', id, title),
     remove: (id) => ipcRenderer.invoke('history:remove', id),
+    external: (kind) => ipcRenderer.invoke('history:external', kind),
   },
   app: {
     info: () => ipcRenderer.invoke('app:info'),

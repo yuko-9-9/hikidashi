@@ -144,6 +144,8 @@ function registerIpc() {
   ipcMain.handle('history:list', (_e, kind) => history.list(kind === 'muse' ? 'muse' : 'claude'));
   ipcMain.handle('history:rename', (_e, id, title) => history.rename(String(id || ''), title));
   ipcMain.handle('history:remove', (_e, id) => history.remove(String(id || '')));
+  // しごと机の外で話した会話（Claude Code の Codeタブ・ターミナル／Muse Code の端末など）
+  ipcMain.handle('history:external', (_e, kind) => (kind === 'muse' ? muse.externalSessions() : claude.codeSessions()));
 
   // Muse Code の会話（SDK で muse serve を動かす）
   ipcMain.handle('muse:send', (_e, payload) => muse.send(payload));

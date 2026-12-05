@@ -214,7 +214,7 @@
     box.replaceChildren(frag);
   }
 
-  // force：Claude経由の欄も、覚えている結果を使わずに取り直す（「読み込み直す」ボタン）
+  // force：Claude経由の欄も、覚えている結果を使わずに取り直す（「左の欄を更新」ボタン）
   function loadAll(opts) { loadCalendar(opts); loadChatwork(opts); loadNotion(opts); }
 
   // ---------- Claude ----------
@@ -408,7 +408,7 @@
   async function openLogin(profile) {
     if (terms.login && terms.login.running) { await desk.term.kill('login'); await new Promise((r) => setTimeout(r, 300)); }
     $('#tab-login').hidden = false;
-    $('#login-hint').textContent = `「${profile.name}」でログインします。下の端末で /login と入力して、表示に従ってください。終わったら /exit で閉じます。`;
+    $('#login-hint').textContent = `「${profile.name}」でログインします。初めてのときは、表示に従って進めるとログインまで終わります（ログイン方法は「Claude account with subscription」、最後の「このフォルダを信頼しますか」は No でOK）。入れ直すときは /login。終わったら「閉じる」。`;
     closeSettings();
     selectTab('login');
     makeTerm('login').t.clear();
@@ -730,11 +730,24 @@
     $(`#${kind}-hist`).hidden = true;
     $(`#${kind}-hist-btn`).setAttribute('aria-expanded', 'false');
   }
+  const EXT_LABEL = { 'claude-code': 'Claude Code', muse: 'Muse Code（端末など）' };
+  const histSeq = { claude: 0, muse: 0 };
+  // しごと机の記録をすぐに出し、しごと机の外で話した会話（Claude Code・Muse Code の端末など）を読めたら足す
   async function renderHistList(kind) {
+    const seq = ++histSeq[kind];
+    const own = await desk.history.list(kind);
+    drawHistList(kind, own, { loading: true });
+    const ext = await desk.history.external(kind).catch(() => ({ ok: false, items: [] }));
+    if (seq !== histSeq[kind] || $(`#${kind}-hist`).hidden) return;
+    const all = [...own, ...(ext.items || [])].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+    drawHistList(kind, all, { error: ext.ok ? '' : ext.message });
+  }
+  function drawHistList(kind, items, { loading = false, error = '' } = {}) {
     const ul = $(`#${kind}-hist-list`);
-    const items = await desk.history.list(kind);
     ul.replaceChildren();
-    if (!items.length) { ul.append(el('li', 'note', 'まだ会話がありません。送ると、ここに残ります。')); return; }
+    if (loading) ul.append(el('li', 'note hist-loading', kind === 'claude' ? 'Claude Code（Codeタブ・ターミナル）の会話も読み込んでいます…' : 'Muse Code（端末など）の会話も読み込んでいます…'));
+    if (error) ul.append(el('li', 'note', error));
+    if (!items.length && !loading) { ul.append(el('li', 'note', 'まだ会話がありません。送ると、ここに残ります。')); return; }
     for (const m of items) {
       const li = el('li', `hist-item${m.id === hist[kind].current ? ' on' : ''}`);
       const open = el('button', 'hist-open'); open.type = 'button';
@@ -745,9 +758,11 @@
         li.dataset.acct = k;
         when.append(el('span', `hist-acct ${k}`, `${KIND_LABEL[k]}${pr ? `：${pr.name}` : ''}`));
       }
+      if (m.source) when.append(el('span', 'hist-src', EXT_LABEL[m.source] || m.source));
       open.append(el('span', 'hist-title', m.title), when);
-      open.title = m.title;
+      open.title = m.root ? `${m.title}\n${m.root}` : m.title;
       open.onclick = () => openConversation(kind, m.id);
+      if (m.source) { li.append(open); ul.append(li); continue; } // 外の会話は、名前の変更・削除をしない（元の記録はそのまま）
       const acts = el('div', 'hist-acts');
       const ren = el('button', 'btn small', '名前'); ren.type = 'button'; ren.title = '名前を変える';
       ren.onclick = () => startRename(kind, li, m);

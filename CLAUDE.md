@@ -22,6 +22,7 @@
 | `src/appinfo.js` | しごと机そのものの情報（今のコミット・足りない部品）、コードの変更の見張り（「開き直して最新にする」のお知らせ）、デスクトップのアイコンから開いたときの PATH |
 | `tools/make-app.sh` | `npm run app`。`node_modules/electron/dist/Electron.app` を写して `~/Applications/しごと机.app` を作る（中身はこのフォルダの `src/main.js` を読む起動役だけ。名前・アイコン・識別子を変えて自分用に署名）。デスクトップに入口を置く |
 | `build/icon.png`・`icon.svg` | アプリのアイコン（1024px。元は svg） |
+| `src/claude-sessions.mjs` | Claude Code の会話の記録（Codeタブ・ターミナルで話したもの）を Agent SDK の `listSessions`・`getSessionMessages` で読む係。アカウントの `CLAUDE_CONFIG_DIR` を付けて、毎回べつのプロセス（`ELECTRON_RUN_AS_NODE`）で動かす（SDK が設定の場所を覚えてしまうため）。読むだけ |
 | `src/history.js` | 会話の記録（Claude 欄と Muse Code）。userData/conversations に会話ごとの JSON と index.json。続きに使う session id も持つ |
 | `src/muse.js` | Muse Code の会話の表示。`@muse-code/sdk`（1.4.25、ESM なので `import()` で読む）で `muse serve` を動かし、発言・ツール・許可・質問を画面に送る |
 | `renderer/` | 画面（index.html・style.css・app.js） |
@@ -36,6 +37,7 @@
 - トークンや URL を平文でファイルやログに書き出さない。
 - 画面に出すリンクは `https://` のものだけ。外から来た文字列は `textContent` で入れ、`innerHTML` には入れない。
 - Claude 欄では、読む以外の操作（ファイルの変更・コマンドの実行）は毎回許可を聞く。
+- 会話の一覧の外の会話：Claude は `cc:<sessionId>`、Muse Code は `ms:<sessionId>`。開くだけでは記録に写さず、続きを送ったときに写す。元の記録（Claude Code・Muse Code 側）は書き換えない。
 - Muse Code の会話でも、許可の確認（`onApproval`）は自動で答えず、画面のボタンで選んでもらう。選択肢は Muse Code が出したもの（`availableChoices`）だけを使う。
 - 使用状況：Claude は Agent SDK の `usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET`（実験的。名前や形が変わったら `src/claude.js` の `usage` を直す）を、何も送らない入力（空の async generator）で起動して呼ぶ。モデルは呼ばない。Muse Code は `client.readUsage()` と `usage/changed` の通知。
 - `@muse-code/sdk` は Muse Code 本体と同じ版どうしで使う前提。上げるときは package.json と `src/muse.js` の `SDK_VERSION` を一緒に直す。

@@ -5,6 +5,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { execFile } = require('child_process');
 const { normalizeId, cleanChatworkBody } = require('./data');
 const history = require('./history');
 
@@ -15,6 +16,9 @@ let current = null;            // { abort, profileId }
 const sessions = new Map();    // profileId -> session_id（会話の続き）
 const logs = new Map();        // profileId -> 会話の記録の id（history.js）
 const lastRate = new Map();    // profileId -> 返事のときに届いた利用枠の情報（使用状況が取れないときの予備）
+const cwdOverride = new Map(); // profileId -> 一覧から開いた会話の作業フォルダ（Claude Code の会話は、話したフォルダで続ける）
+const pendingImport = new Map(); // profileId -> Claude Code の会話を開いたとき、続きを送ったら記録に写す中身
+const codeInfo = new Map();    // sessionId -> { title, cwd }（一覧に出した Claude Code の会話）
 const pending = new Map();     // 許可待ち id -> 回答関数
 
 // Claude が確認なしで使ってよいもの（読むだけ・調べるだけ）。それ以外は画面で許可を聞く。
@@ -107,7 +111,7 @@ function send({ text, context } = {}) {
 
   const settings = store.get();
   const profile = store.activeProfile();
-  const cwd = expandHome(settings.claudeDir || '~/しごと机');
+  const cwd = cwdOverride.get(profile.id) || expandHome(settings.claudeDir || '~/しごと机');
   try { fs.mkdirSync(cwd, { recursive: true }); } catch (e) { return { ok: false, message: `作業フォルダを作れませんでした：${e.message}` }; }
 
   const abort = new AbortController();
@@ -117,8 +121,11 @@ function send({ text, context } = {}) {
   // 会話の記録：新しい会話なら作り、送った文と、これから書く返事の欄を足す
   let hid = logs.get(profile.id);
   if (!hid || !history.get(hid)) {
-    const meta = history.create('claude', { text: q, sessionId: sessions.get(profile.id) || '', profileId: profile.id, root: cwd });
+    const imp = pendingImport.get(profile.id);
+    const meta = history.create('claude', { text: imp ? imp.title : q, sessionId: sessions.get(profile.id) || '', profileId: profile.id, root: cwd });
     hid = meta.id;
+    // Claude Code で話した会話の続きなら、それまでのやりとりも記録に写す
+    if (imp) { for (const e of imp.entries) history.append(hid, e); pendingImport.delete(profile.id); }
     logs.set(profile.id, hid);
     emit('claude:history', { id: hid, title: meta.title });
   }
@@ -208,17 +215,99 @@ function stop() {
   return { ok: true };
 }
 
-function newChat() {
-  stop();
-  const id = store.activeProfile().id;
+function resetConversation(id) {
   sessions.delete(id);
   logs.delete(id);
+  cwdOverride.delete(id);
+  pendingImport.delete(id);
+}
+function newChat() {
+  stop();
+  resetConversation(store.activeProfile().id);
   return { ok: true };
 }
 
-// 一覧から選んだ会話を開く。同じアカウント・同じ作業フォルダなら、続きから話せるようにする
-function openConversation(id) {
+// ---------- Claude Code の会話（Codeタブ・ターミナルで話したもの）を一覧に出す ----------
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// 記録の読み出しは、アカウントの CLAUDE_CONFIG_DIR を付けた別のプロセス（claude-sessions.mjs）でする
+function runSessions(profile, args) {
+  return new Promise((resolve) => {
+    const env = { ...envFor(profile), ELECTRON_RUN_AS_NODE: '1' };
+    execFile(process.execPath, [path.join(__dirname, 'claude-sessions.mjs'), ...args], { env, timeout: 30000, maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => {
+      try { resolve(JSON.parse(String(stdout || ''))); } catch { resolve({ ok: false, message: err ? String(err.message).slice(0, 200) : '読めませんでした' }); }
+    });
+  });
+}
+const clipTitle = (t) => history.titleFrom(String(t || '').replace(/^<[^>]+>/, ''));
+async function codeSessions() {
+  const profile = store.activeProfile();
+  const r = await runSessions(profile, ['list']);
+  if (!r.ok) return { ok: false, message: `Claude Code の会話を読めませんでした：${r.message || ''}`, items: [] };
+  const known = new Set(history.list('claude').map((m) => m.sessionId).filter(Boolean));
+  const items = [];
+  for (const x of sarr(r.value)) {
+    if (!x || !UUID_RE.test(sstr(x.sessionId)) || known.has(x.sessionId)) continue;
+    const title = clipTitle(x.customTitle || x.summary || x.firstPrompt);
+    const cwd = sstr(x.cwd);
+    codeInfo.set(x.sessionId, { title, cwd });
+    items.push({ id: `cc:${x.sessionId}`, kind: 'claude', source: 'claude-code', title, updatedAt: new Date(snum(x.lastModified) || snum(x.createdAt) || Date.now()).toISOString(), sessionId: x.sessionId, profileId: profile.id, root: cwd });
+  }
+  return { ok: true, items };
+}
+// Claude Code の記録（user・assistant のメッセージ）を、しごと机の吹き出しの形にする
+function textOfContent(c) {
+  if (typeof c === 'string') return c;
+  return sarr(c).filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n\n');
+}
+function toEntries(messages) {
+  const out = [];
+  for (const m of sarr(messages)) {
+    if (!m || m.parent_tool_use_id) continue;
+    const msg = (m.message && typeof m.message === 'object') ? m.message : {};
+    if (m.type === 'user') {
+      const t = textOfContent(msg.content).trim();
+      // ツールの結果だけの発言や、コマンドの出力・システムのお知らせは出さない
+      if (!t || /^<(command-|local-command|system-reminder|bash-|task-notification)/.test(t)) continue;
+      out.push({ role: 'user', text: t });
+    } else if (m.type === 'assistant') {
+      const t = textOfContent(msg.content);
+      const tools = sarr(msg.content).filter((b) => b && b.type === 'tool_use' && b.name).map((b) => sstr(b.name));
+      const last = out[out.length - 1];
+      if (last && last.role === 'assistant') {
+        if (t) last.text = last.text ? `${last.text}\n\n${t}` : t;
+        last.tools.push(...tools);
+      } else out.push({ role: 'assistant', text: t, tools });
+    }
+  }
+  return out;
+}
+async function openCodeSession(sessionId) {
+  const profile = store.activeProfile();
+  let info = codeInfo.get(sessionId);
+  if (!info) { await codeSessions(); info = codeInfo.get(sessionId); }
+  if (!info) return { ok: false, message: 'この会話は見つかりません（別のアカウントのものかもしれません）。' };
+  const r = await runSessions(profile, ['messages', sessionId, ...(info.cwd ? [info.cwd] : [])]);
+  if (!r.ok) return { ok: false, message: `この会話を読めませんでした：${r.message || ''}` };
+  const entries = toEntries(r.value);
+  const log = { id: `cc:${sessionId}`, kind: 'claude', source: 'claude-code', title: info.title, entries, sessionId, profileId: profile.id, root: info.cwd, createdAt: '' };
+  if (!info.cwd || !fs.existsSync(info.cwd)) {
+    return { ok: true, log, readonly: true, note: `Claude Code（Codeタブ・ターミナル）で話した会話です。話したフォルダ（${info.cwd || '不明'}）が見つからないので、表示だけしています。` };
+  }
+  resetConversation(profile.id);
+  sessions.set(profile.id, sessionId);
+  cwdOverride.set(profile.id, info.cwd);
+  pendingImport.set(profile.id, { title: info.title, entries });
+  return { ok: true, log, readonly: false, note: `Claude Code（Codeタブ・ターミナル）で話した会話です。続きを送ると、フォルダ ${info.cwd} で続きから話し、しごと机の一覧にも残ります。` };
+}
+
+// 一覧から選んだ会話を開く。同じアカウントなら、続きから話せるようにする（話したときの作業フォルダで続ける）
+async function openConversation(id) {
   if (current) return { ok: false, message: 'まだ返事の途中です。止めてから開いてください。' };
+  if (String(id).startsWith('cc:')) {
+    const sid = String(id).slice(3);
+    if (!UUID_RE.test(sid)) return { ok: false, message: 'この会話は見つかりません。' };
+    return openCodeSession(sid);
+  }
   const log = history.get(id);
   if (!log || log.kind !== 'claude') return { ok: false, message: 'この会話は見つかりません。' };
   const settings = store.get();
@@ -230,12 +319,14 @@ function openConversation(id) {
     note = `この会話は「${other ? other.name : '別のアカウント'}」で話したものです。続きを話すには、右上でそのアカウントに切り替えてから開き直してください。`;
   } else if (!log.sessionId) {
     note = 'この会話は続きから話せません（Claudeの記録がありません）。';
-  } else if (log.root && path.resolve(log.root) !== path.resolve(cwd)) {
-    note = `この会話は、作業フォルダが今と違うとき（${log.root}）に話したものなので、続きからは話せません。`;
+  } else if (log.root && path.resolve(log.root) !== path.resolve(cwd) && !fs.existsSync(log.root)) {
+    note = `この会話を話したフォルダ（${log.root}）が見つからないので、続きからは話せません。`;
   }
   if (note) return { ok: true, log, readonly: true, note };
+  resetConversation(profile.id);
   sessions.set(profile.id, log.sessionId);
   logs.set(profile.id, log.id);
+  if (log.root && path.resolve(log.root) !== path.resolve(cwd)) cwdOverride.set(profile.id, log.root);
   return { ok: true, log, readonly: false };
 }
 
@@ -327,9 +418,9 @@ const SERVICES = {
 const MSG = {
   notLoggedIn: 'Claudeにログインできていません。設定の「Claudeのアカウント」で、使っているアカウントの「ログイン」から /login してください。',
   notAccount: 'Claudeのアカウントのログインで動いていないため、claude.aiのコネクタを使えません。設定の「Claudeのアカウント」からログインし直してください。',
-  timeout: '3分たっても読み終わらなかったので打ち切りました。少し待って「読み込み直す」を押してください。',
-  noShape: 'Claudeから決まった形の返事が来ませんでした。少し待って「読み込み直す」を押してください。',
-  ended: 'Claudeが途中で止まりました。少し待って「読み込み直す」を押してください。',
+  timeout: '3分たっても読み終わらなかったので打ち切りました。少し待って「左の欄を更新」を押してください。',
+  noShape: 'Claudeから決まった形の返事が来ませんでした。少し待って「左の欄を更新」を押してください。',
+  ended: 'Claudeが途中で止まりました。少し待って「左の欄を更新」を押してください。',
 };
 
 class ConnError extends Error {
@@ -387,7 +478,7 @@ function pickServer(servers, want) {
   if (ok) return { server: ok };
   const L = want.label;
   if (cands.some((s) => s.status === 'needs-auth')) return { error: new ConnError('no_connector', `claude.ai の${L}コネクタの認証が切れています。claude.ai の「設定 → コネクタ」で${L}をつなぎ直してください。`) };
-  if (cands.some((s) => s.status === 'failed' || s.status === 'pending')) return { error: new ConnError('network', `claude.ai の${L}コネクタにつながりませんでした。少し待って「読み込み直す」を押してください。`, true) };
+  if (cands.some((s) => s.status === 'failed' || s.status === 'pending')) return { error: new ConnError('network', `claude.ai の${L}コネクタにつながりませんでした。少し待って「左の欄を更新」を押してください。`, true) };
   if (cands.some((s) => s.status === 'disabled')) return { error: new ConnError('no_connector', `claude.ai の${L}コネクタが無効になっています。claude.ai の「設定 → コネクタ」で有効にしてください。`) };
   if (cands.length) return { error: new ConnError('no_connector', `claude.ai の${L}コネクタに、使うツール（${want.tools.join('・')}）が見つかりませんでした。`) };
   return { error: new ConnError('no_connector', `claude.ai に${L}のコネクタがつながっていません。claude.ai の「設定 → コネクタ」で${L}を追加するか、ここの設定で${want.tokenHint}を入れてください。`) };
@@ -750,7 +841,7 @@ function toNotion(out, sources, props) {
   return sarr(sources).map((src) => {
     const id = normalizeId(src.id);
     const o = got.find((x) => x && normalizeId(x.id) === id);
-    if (!o) return { id: src.id, name: src.name, error: 'このタスクリストは読み込めませんでした。少し待って「読み込み直す」を押してください。' };
+    if (!o) return { id: src.id, name: src.name, error: 'このタスクリストは読み込めませんでした。少し待って「左の欄を更新」を押してください。' };
     if (o.ok === false) return { id: src.id, name: src.name, error: `Notionから読み込めませんでした${sstr(o.error).trim() ? '：' + sstr(o.error).trim().slice(0, 200) : '。'}` };
     const items = sarr(o.rows)
       .filter((r) => r && typeof r === 'object')
@@ -932,8 +1023,8 @@ async function notionDescribeSource(input) {
 }
 
 module.exports = {
-  init, send, stop, newChat, openConversation, usage, answerPermission, binPath, expandHome, envFor, cleanEnv,
+  init, send, stop, newChat, openConversation, codeSessions, usage, answerPermission, binPath, expandHome, envFor, cleanEnv,
   left, stopLeft, notionFindUser, notionDescribeSource,
   // 試験用
-  _test: { shapeUsage, fromRateEvent, SERVICES, pickServer, normName, toolFullName, calendarInput, notionInput, leftCanonical, leftSchema, leftValidate, leftPrompt, toCalendar, toChatwork, toNotion, ConnError },
+  _test: { toEntries, shapeUsage, fromRateEvent, SERVICES, pickServer, normName, toolFullName, calendarInput, notionInput, leftCanonical, leftSchema, leftValidate, leftPrompt, toCalendar, toChatwork, toNotion, ConnError },
 };

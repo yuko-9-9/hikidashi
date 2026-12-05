@@ -24,7 +24,6 @@
       </label>
       <span class="account-who" id="account-who"></span>
       <button class="btn" id="usage-btn" type="button" aria-expanded="false" aria-controls="usage-pop">使用状況</button>
-      <button class="btn" id="reload" type="button">読み込み直す</button>
       <button class="btn" id="open-settings" type="button">設定</button>
     </div>
   </header>
@@ -46,6 +45,7 @@
 
   <div class="body">
     <aside class="rail" aria-label="今日の情報">
+      <div class="rail-head"><span class="rail-title">今日の情報</span><button class="btn small" id="reload" type="button" title="予定・Chatwork・Notionを今すぐ取り直します。Claude経由の欄は1〜2分かかります（ふだんは自動で取り直しています）">左の欄を更新</button></div>
       <section class="sec">
         <div class="sec-head"><h2>今日の予定</h2><span class="stamp" id="st-cal"></span></div>
         <div id="cal-body"><p class="note">読み込み中…</p></div>
@@ -95,7 +95,7 @@
         </div>
         <aside class="hist" id="claude-hist" hidden aria-label="Claudeの会話の一覧">
           <div class="hist-head"><b>会話の一覧</b><span class="spacer"></span><button class="btn small" id="claude-hist-close" type="button">閉じる</button></div>
-          <p class="hist-help">新しい順です。選ぶと開いて、続きから話せます。</p>
+          <p class="hist-help">新しい順です。選ぶと開いて、続きから話せます。右上で選んでいるアカウントの、Claude Code（Codeタブ・ターミナル）の会話も出ます。claude.aiのチャットとCoworkの会話は、Anthropic側にあって取り出せないため出ません。</p>
           <ul class="hist-list" id="claude-hist-list"></ul>
         </aside>
       </section>
@@ -135,7 +135,7 @@
         <div class="termwrap" id="muse-termview" hidden><div class="term" id="term-muse"></div></div>
         <aside class="hist" id="muse-hist" hidden aria-label="Muse Codeの会話の一覧">
           <div class="hist-head"><b>会話の一覧</b><span class="spacer"></span><button class="btn small" id="muse-hist-close" type="button">閉じる</button></div>
-          <p class="hist-help">新しい順です。選ぶと開いて、続きから話せます。</p>
+          <p class="hist-help">新しい順です。選ぶと開いて、続きから話せます。Muse Codeの端末などで話した過去の会話も出ます。</p>
           <ul class="hist-list" id="muse-hist-list"></ul>
         </aside>
       </section>
@@ -156,58 +156,71 @@
 <aside class="drawer" id="drawer" aria-label="設定" aria-hidden="true">
   <button class="btn drawer-close" id="close-settings" type="button">閉じる</button>
   <h2>設定</h2>
+  <p class="help lead">ふだんは触らなくて大丈夫です。最初に「はじめにやること」の2つを済ませれば使えます。</p>
 
-  <h3>Claudeのアカウント</h3>
-  <p class="help">アカウントごとにログイン情報を分けて保存します。「会社」「個人」を選ぶと、画面の色で見分けられます（会社は濃いオレンジ、個人は紫苑色）。「ログイン」を押すと端末が開くので、/login と入力して表示に従ってください。</p>
-  <ul class="list-plain" id="profiles"></ul>
-  <div class="field"><input type="text" id="profile-name" placeholder="例：個人用" autocomplete="off"><button class="btn" id="profile-add" type="button">アカウントを追加</button></div>
-  <div class="field"><label class="lbl" for="claude-dir">Claudeの作業フォルダ</label><input type="text" id="claude-dir" autocomplete="off"></div>
+  <section class="set-group">
+    <h3 class="set-title"><span class="step">はじめにやること</span></h3>
 
-  <h3>左の欄の読みかた</h3>
-  <p class="help">左の欄（予定・Chatwork・Notion）は、下のトークン類を入れた欄はそれで直接読みます。入れていない欄は、右上で選んでいるアカウントのClaudeが、claude.aiでつないだコネクタ経由で読みます（30分ごと。「読み込み直す」でいつでも取り直せます）。Claude経由は読み取りのツールだけを使い、1回に30秒〜2分ほどかかります。</p>
+    <h4>① Claudeのアカウント</h4>
+    <p class="help">しごと机のClaudeが使うアカウントです。「会社」「個人」を選ぶと、画面の色で見分けられます（会社は濃いオレンジ、個人は紫苑色）。使うアカウントは、右上で切り替えます。</p>
+    <p class="help">「ログイン」を押すと、右に端末が開きます。初めてのときは、表示に従って進めるとログインまで終わります（ログイン方法は「Claude account with subscription」）。</p>
+    <ul class="list-plain" id="profiles"></ul>
+    <div class="field"><input type="text" id="profile-name" placeholder="足すアカウントの名前（例：個人用）" autocomplete="off"><button class="btn" id="profile-add" type="button">アカウントを追加</button></div>
 
-  <h3>今日の予定</h3>
-  <p class="help">Googleカレンダーの「iCal形式の非公開アドレス」など、.ics のURLを貼ります。空のままなら、claude.aiの「Google Calendar」コネクタからClaude経由で読みます（キャンセルと自分が辞退した予定は出しません）。</p>
-  <div class="field"><input type="password" id="sec-icalUrl" placeholder="https://…/basic.ics" autocomplete="off"><button class="btn" data-secret="icalUrl" type="button">保存</button></div>
-  <div class="result" id="res-icalUrl"></div>
+    <h4>② Notionの担当タスク <span class="acct-chip" id="notion-acct"></span></h4>
+    <p class="help">左の欄の「Notionの担当タスク」に出すものを決めます。右上で選んでいるアカウントごとに保存します（会社と個人で、見えるNotionが違うため）。</p>
+    <div class="field"><label class="lbl" for="notion-user">自分（担当者）のID</label><input type="text" id="notion-user" autocomplete="off"></div>
+    <div class="field"><input type="text" id="notion-email" placeholder="IDがわからなければ、Notionのメールで探す" autocomplete="off"><button class="btn" id="notion-find" type="button">探す</button></div>
+    <div class="result" id="res-notion-user"></div>
+    <p class="help">タスクを出すNotionのデータベース（タスクリスト）のURLを貼って「追加」します。完了以外で、自分が担当のものが出ます。</p>
+    <ul class="list-plain" id="srcs"></ul>
+    <div class="field"><input type="text" id="src-input" placeholder="https://www.notion.so/…" autocomplete="off"><button class="btn" id="src-add" type="button">追加</button></div>
+    <div class="result" id="res-src"></div>
+  </section>
 
-  <h3>Chatwork</h3>
-  <p class="help">ChatworkのAPIトークンを貼ります。空のままなら、claude.aiの「Chatwork」コネクタからClaude経由で読みます（claude.aiのコネクタとしてつないである必要があります）。</p>
-  <div class="field"><input type="password" id="sec-chatworkToken" autocomplete="off"><button class="btn" data-secret="chatworkToken" type="button">保存</button></div>
-  <div class="result" id="res-chatworkToken"></div>
+  <section class="set-group">
+    <h3 class="set-title"><span class="step">必要なときだけ</span></h3>
 
-  <h3>Notion <span class="acct-chip" id="notion-acct"></span></h3>
-  <p class="help">担当者・タスクリスト・列の名前は、右上で選んでいるClaudeのアカウントごとに保存します（会社と個人で、見えるNotionが違うため）。トークンは全アカウント共通です。</p>
-  <p class="help">Notionの連携（インテグレーション）のトークンを貼ります。タスクリストのデータベースには、Notion側でこの連携を追加しておきます。空のままなら、claude.aiの「Notion」コネクタからClaude経由で読みます。コネクタが会社の共有アカウントでつながっている場合も、下の「担当者のユーザーID」で自分の担当だけに絞ります。メールで探す・タスクリストの追加も、Claude経由になります。</p>
-  <div class="field"><input type="password" id="sec-notionToken" autocomplete="off"><button class="btn" data-secret="notionToken" type="button">保存</button></div>
-  <div class="result" id="res-notionToken"></div>
-  <div class="field"><label class="lbl" for="notion-user">担当者のユーザーID</label><input type="text" id="notion-user" autocomplete="off"></div>
-  <div class="field"><input type="text" id="notion-email" placeholder="またはメールで探す" autocomplete="off"><button class="btn" id="notion-find" type="button">探す</button></div>
-  <div class="result" id="res-notion-user"></div>
-  <p class="help">タスクリストのURLかIDを追加します。完了以外で、自分が担当のものを出します。</p>
-  <ul class="list-plain" id="srcs"></ul>
-  <div class="field"><input type="text" id="src-input" placeholder="https://www.notion.so/…" autocomplete="off"><button class="btn" id="src-add" type="button">追加</button></div>
-  <div class="result" id="res-src"></div>
-  <details class="more">
-    <summary>列の名前</summary>
-    <div class="field"><label class="lbl" for="np-assignee">担当者</label><input type="text" id="np-assignee"></div>
-    <div class="field"><label class="lbl" for="np-status">ステータス</label><input type="text" id="np-status"></div>
-    <div class="field"><label class="lbl" for="np-done">完了の値</label><input type="text" id="np-done"></div>
-    <div class="field"><label class="lbl" for="np-due">期日</label><input type="text" id="np-due"></div>
-    <div class="field"><button class="btn" id="np-save" type="button">列の名前を保存</button></div>
-  </details>
+    <details class="more">
+      <summary>左の欄をClaudeを通さずに読む（トークン）</summary>
+      <p class="help">左の欄は、ふだんは右上のアカウントのClaudeが、claude.aiでつないだコネクタ経由で読みます（30分ごと。プランの利用枠を使います）。下にトークンやURLを入れた欄だけは、Claudeを通さずにそのサービスから直接読みます（速く、利用枠も使いません）。トークンは全アカウント共通です。</p>
+      <div class="field"><label class="lbl" for="sec-icalUrl">予定（.ics のURL）</label><input type="password" id="sec-icalUrl" placeholder="https://…/basic.ics" autocomplete="off"><button class="btn" data-secret="icalUrl" type="button">保存</button></div>
+      <div class="result" id="res-icalUrl"></div>
+      <div class="field"><label class="lbl" for="sec-chatworkToken">ChatworkのAPIトークン</label><input type="password" id="sec-chatworkToken" autocomplete="off"><button class="btn" data-secret="chatworkToken" type="button">保存</button></div>
+      <div class="result" id="res-chatworkToken"></div>
+      <div class="field"><label class="lbl" for="sec-notionToken">Notionの連携トークン</label><input type="password" id="sec-notionToken" autocomplete="off"><button class="btn" data-secret="notionToken" type="button">保存</button></div>
+      <div class="result" id="res-notionToken"></div>
+      <p class="help">予定のURLは、Googleカレンダーの各カレンダーの設定にある「iCal形式の非公開アドレス」です。Notionの連携トークンを使うときは、Notion側でタスクリストに連携を追加しておきます。空にして保存すると、Claude経由に戻ります。</p>
+    </details>
 
-  <h3>Muse Code</h3>
-  <div class="field"><label class="lbl" for="muse-dir">開くフォルダ</label><input type="text" id="muse-dir" autocomplete="off"></div>
-  <div class="field"><label class="lbl" for="muse-cmd">起動コマンド</label><input type="text" id="muse-cmd" autocomplete="off"></div>
-  <div class="field"><button class="btn" id="muse-save" type="button">Muse Codeの設定を保存</button></div>
-  <div class="result" id="res-muse"></div>
+    <details class="more">
+      <summary>Notionのタスクリストの列の名前</summary>
+      <p class="help">タスクリストの列の名前が違うときだけ直します（初期値：担当者・ステータス・完了・対応期日）。</p>
+      <div class="field"><label class="lbl" for="np-assignee">担当者の列</label><input type="text" id="np-assignee"></div>
+      <div class="field"><label class="lbl" for="np-status">ステータスの列</label><input type="text" id="np-status"></div>
+      <div class="field"><label class="lbl" for="np-done">完了を表す値</label><input type="text" id="np-done"></div>
+      <div class="field"><label class="lbl" for="np-due">期日の列</label><input type="text" id="np-due"></div>
+      <div class="field"><button class="btn" id="np-save" type="button">列の名前を保存</button></div>
+    </details>
 
-  <h3>しごと机</h3>
-  <p class="help" id="app-about"></p>
-  <div class="field"><button class="btn" id="app-relaunch" type="button">開き直して最新にする</button></div>
-  <div class="result" id="res-app"></div>
-  <p class="help">デスクトップのアイコンから開くには、ターミナルでしごと机のフォルダに移って <code>npm run app</code> を一度だけ実行します。「しごと机.app」がホームの「アプリケーション」にでき、デスクトップにアイコンが置かれます。コードを直したあとは作り直さず、開き直すだけで反映されます。</p>
+    <details class="more">
+      <summary>作業フォルダ（Claude・Muse Code）</summary>
+      <p class="help">ClaudeとMuse Codeが、ファイルを読んだり作ったりする場所です。</p>
+      <div class="field"><label class="lbl" for="claude-dir">Claudeの作業フォルダ</label><input type="text" id="claude-dir" autocomplete="off"></div>
+      <div class="field"><label class="lbl" for="muse-dir">Muse Codeのフォルダ</label><input type="text" id="muse-dir" autocomplete="off"></div>
+      <div class="field"><label class="lbl" for="muse-cmd">Muse Codeの起動コマンド</label><input type="text" id="muse-cmd" autocomplete="off"></div>
+      <div class="field"><button class="btn" id="muse-save" type="button">Muse Codeの設定を保存</button></div>
+      <div class="result" id="res-muse"></div>
+    </details>
+  </section>
+
+  <section class="set-group">
+    <h3 class="set-title"><span class="step">しごと机</span></h3>
+    <p class="help" id="app-about"></p>
+    <div class="field"><button class="btn" id="app-relaunch" type="button">開き直して最新にする</button></div>
+    <div class="result" id="res-app"></div>
+    <p class="help">デスクトップのアイコンは、ターミナルでしごと机のフォルダに移って <code>npm run app</code> を一度だけ実行すると作れます。コードを直したあとは作り直さず、開き直すだけで反映されます。</p>
+  </section>
 </aside>
 
 <script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>

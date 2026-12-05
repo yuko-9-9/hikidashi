@@ -28,6 +28,8 @@ let gen = 0;            // 会話を開き直すたびに増やす（古い会�
 let sessionResumed = false;
 let museLog = null;     // 今の会話の記録の id（history.js）
 let lastUsage = null;   // 最後に届いた使用状況
+let museImport = null;  // Muse Code 側の会話を開いたとき、続きを送ったら記録に写す中身 { title, entries }
+const museInfo = new Map(); // sessionId -> title（一覧に出した Muse Code 側の会話）
 const approvals = new Map(); // approvalId -> { resolve, gen }
 const askedInputs = new Set();
 
@@ -327,8 +329,10 @@ async function send({ text } = {}) {
     return { ok: false, message: e.userMessage || `Muse Code で会話を始められませんでした：${clip(e && e.message, 200)}` };
   }
   if (!museLog || !history.get(museLog)) {
-    const meta = history.create('muse', { text: body, sessionId: s.sessionId, root: sessionRoot });
+    const meta = history.create('muse', { text: museImport ? museImport.title : body, sessionId: s.sessionId, root: sessionRoot });
     museLog = meta.id;
+    // Muse Code 側で話した会話の続きなら、それまでのやりとりも記録に写す
+    if (museImport) { for (const e of museImport.entries) history.upsert(museLog, e); museImport = null; }
     emit('muse:history', { id: meta.id, title: meta.title });
   }
   let t;
@@ -385,6 +389,7 @@ function dropLocal() {
   sessionRoot = '';
   sessionResumed = false;
   museLog = null;
+  museImport = null;
   activeTurn = null;
   gen += 1;
   approvals.clear();
@@ -399,29 +404,86 @@ async function dropSession() {
 }
 async function newChat() { await dropSession(); return { ok: true }; }
 
+// ---------- Muse Code 側の会話（端末などで話したもの）を一覧に出す ----------
+const SID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+async function externalSessions() {
+  let r;
+  try {
+    const c = client || await startHost();
+    r = await c.listSessions({ limit: 100 });
+  } catch (e) {
+    return { ok: false, message: (e && e.userMessage) || `Muse Code の会話を読めませんでした：${clip(e && e.message, 200)}`, items: [] };
+  }
+  const known = new Set(history.list('muse').map((m) => m.sessionId).filter(Boolean));
+  if (session) known.add(session.sessionId);
+  const items = [];
+  for (const x of (r && Array.isArray(r.sessions) ? r.sessions : [])) {
+    if (!x || !SID_RE.test(String(x.sessionId || '')) || known.has(x.sessionId)) continue;
+    if (x.kind && x.kind !== 'root') continue; // サブエージェントの会話は出さない
+    if (!x.turnCount && !x.firstUserPrompt) continue; // 何も話していない会話は出さない
+    const title = history.titleFrom(x.name || x.generatedName || x.title || x.firstUserPrompt);
+    museInfo.set(x.sessionId, title);
+    items.push({ id: `ms:${x.sessionId}`, kind: 'muse', source: 'muse', title, updatedAt: x.lastActivityAt || x.updatedAt || x.createdAt || new Date().toISOString(), sessionId: x.sessionId, root: '' });
+  }
+  return { ok: true, items };
+}
+
+// Muse Code の会話を開き直す（excludeItems=false なら、Muse Code 側の発言も受け取る）
+async function resumeInto(sessionId, withItems) {
+  await dropSession();
+  const c = client || await startHost();
+  const g = ++gen;
+  const s = await c.resumeSession({
+    sessionId,
+    excludeItems: !withItems,
+    ...(withItems ? { history: 'inline' } : {}),
+    onApproval: approvalHandler(g),
+    onApprovalError: () => { if (g === gen) emit('muse:problem', { message: '許可の返事を Muse Code に送れませんでした。' }); },
+  });
+  if (g !== gen) throw problem('busy', '別の会話を開いている途中でした。もう一度選んでください。');
+  session = s;
+  sessionResumed = true;
+  pump(s);
+  offerQuestions(s);
+  return s;
+}
+
+async function openExternal(sessionId) {
+  const title = museInfo.get(sessionId) || '無題の会話';
+  let s;
+  try { s = await resumeInto(sessionId, true); } catch (e) {
+    return { ok: false, message: `Muse Code の会話を開けませんでした：${clip((e && (e.userMessage || e.message)) || '不明', 150)}` };
+  }
+  const h = s.opening && s.opening.result && s.opening.result.history;
+  const entries = [];
+  for (const it of (h && Array.isArray(h.items) ? h.items : [])) {
+    const v = viewItem(it);
+    if (v) entries.push({ ...v, at: v.at || '' });
+  }
+  sessionRoot = '';
+  museImport = { title, entries };
+  const log = { id: `ms:${sessionId}`, kind: 'muse', source: 'muse', title, entries, sessionId, root: '', createdAt: (s.opening && s.opening.result && s.opening.result.session && s.opening.result.session.createdAt) || '' };
+  const note = h && h.mode !== 'inline'
+    ? 'Muse Code 側で話した会話です。長い会話なので、前の発言はここには出せません。続きは話せます。'
+    : 'Muse Code 側（端末など）で話した会話です。続きを送ると、しごと机の一覧にも残ります。';
+  return { ok: true, log, readonly: false, note };
+}
+
 // 一覧から選んだ会話を開く。Muse Code の会話（session）を開き直して、続きから話せるようにする
 async function openConversation(id) {
   if (activeTurn) return { ok: false, message: 'Muse Code の返事の途中です。止めてから開いてください。' };
+  if (String(id).startsWith('ms:')) {
+    const sid = String(id).slice(3);
+    if (!SID_RE.test(sid)) return { ok: false, message: 'この会話は見つかりません。' };
+    return openExternal(sid);
+  }
   const log = history.get(id);
   if (!log || log.kind !== 'muse') return { ok: false, message: 'この会話は見つかりません。' };
   if (!log.sessionId) return { ok: true, log, readonly: true, note: 'この会話は続きから話せません（Muse Code の記録がありません）。' };
   try {
-    await dropSession();
-    const c = client || await startHost();
-    const g = ++gen;
-    const s = await c.resumeSession({
-      sessionId: log.sessionId,
-      excludeItems: true, // 表示はこちらの記録を使う
-      onApproval: approvalHandler(g),
-      onApprovalError: () => { if (g === gen) emit('muse:problem', { message: '許可の返事を Muse Code に送れませんでした。' }); },
-    });
-    if (g !== gen) return { ok: false, message: '別の会話を開いている途中でした。もう一度選んでください。' };
-    session = s;
+    await resumeInto(log.sessionId, false); // 表示はこちらの記録を使う
     sessionRoot = log.root || '';
-    sessionResumed = true;
     museLog = log.id;
-    pump(s);
-    offerQuestions(s);
     return { ok: true, log, readonly: false };
   } catch (e) {
     return { ok: true, log, readonly: true, note: `Muse Code で続きを開けませんでした（${clip((e && (e.userMessage || e.message)) || '不明', 150)}）。記録の表示だけしています。` };
@@ -458,6 +520,6 @@ async function shutdown() {
 }
 
 module.exports = {
-  init, send, stop, newChat, openConversation, usage, answerApproval, answerQuestion, shutdown,
+  init, send, stop, newChat, openConversation, externalSessions, usage, answerApproval, answerQuestion, shutdown,
   _test: { shapeUsage, firstWord, viewItem, toolLabel, toolDetail, choiceLabel, approvalTitle, approvalDetail, approvalView, turnErrorMessage, startProblem, exitMessage, SDK_VERSION },
 };

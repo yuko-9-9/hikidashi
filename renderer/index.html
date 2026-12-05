@@ -19,6 +19,7 @@
     <div class="top-actions">
       <label class="account">
         <span class="account-label">Claude</span>
+        <span class="acct-chip" id="acct-chip" aria-hidden="true">会社</span>
         <select id="profile" aria-label="使うClaudeアカウント"></select>
       </label>
       <span class="account-who" id="account-who"></span>
@@ -29,7 +30,7 @@
   </header>
   <div class="usage-pop" id="usage-pop" role="dialog" aria-label="使用状況" hidden>
     <section class="usage-sec">
-      <div class="usage-head"><h3>Claude</h3><span class="usage-who" id="usage-claude-who"></span><span class="spacer"></span><button class="btn small" id="usage-claude-btn" type="button">最新にする</button></div>
+      <div class="usage-head"><h3>Claude</h3><span class="acct-chip" id="usage-claude-acct"></span><span class="usage-who" id="usage-claude-who"></span><span class="spacer"></span><button class="btn small" id="usage-claude-btn" type="button">最新にする</button></div>
       <div class="usage-body" id="usage-claude"></div>
     </section>
     <section class="usage-sec">
@@ -68,6 +69,8 @@
         <div class="term-bar">
           <button class="btn small" id="claude-hist-btn" type="button" aria-expanded="false" aria-controls="claude-hist">会話の一覧</button>
           <span class="conv-title" id="claude-title">新しい会話</span>
+          <span class="spacer"></span>
+          <span class="acct-chip" id="claude-acct"></span>
         </div>
         <div class="chat" id="chat">
           <div class="empty-chat" id="chat-empty">
@@ -150,7 +153,7 @@
   <h2>設定</h2>
 
   <h3>Claudeのアカウント</h3>
-  <p class="help">アカウントごとにログイン情報を分けて保存します。「ログイン」を押すと端末が開くので、/login と入力して表示に従ってください。</p>
+  <p class="help">アカウントごとにログイン情報を分けて保存します。「会社」「個人」を選ぶと、画面の色で見分けられます（会社は濃いオレンジ、個人は紫苑色）。「ログイン」を押すと端末が開くので、/login と入力して表示に従ってください。</p>
   <ul class="list-plain" id="profiles"></ul>
   <div class="field"><input type="text" id="profile-name" placeholder="例：個人用" autocomplete="off"><button class="btn" id="profile-add" type="button">アカウントを追加</button></div>
   <div class="field"><label class="lbl" for="claude-dir">Claudeの作業フォルダ</label><input type="text" id="claude-dir" autocomplete="off"></div>
@@ -168,7 +171,8 @@
   <div class="field"><input type="password" id="sec-chatworkToken" autocomplete="off"><button class="btn" data-secret="chatworkToken" type="button">保存</button></div>
   <div class="result" id="res-chatworkToken"></div>
 
-  <h3>Notion</h3>
+  <h3>Notion <span class="acct-chip" id="notion-acct"></span></h3>
+  <p class="help">担当者・タスクリスト・列の名前は、右上で選んでいるClaudeのアカウントごとに保存します（会社と個人で、見えるNotionが違うため）。トークンは全アカウント共通です。</p>
   <p class="help">Notionの連携（インテグレーション）のトークンを貼ります。タスクリストのデータベースには、Notion側でこの連携を追加しておきます。空のままなら、claude.aiの「Notion」コネクタからClaude経由で読みます。コネクタが会社の共有アカウントでつながっている場合も、下の「担当者のユーザーID」で自分の担当だけに絞ります。メールで探す・タスクリストの追加も、Claude経由になります。</p>
   <div class="field"><input type="password" id="sec-notionToken" autocomplete="off"><button class="btn" data-secret="notionToken" type="button">保存</button></div>
   <div class="result" id="res-notionToken"></div>

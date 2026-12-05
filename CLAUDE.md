@@ -6,7 +6,8 @@
 
 - Electron 45.3.0 製の自分用 Mac アプリ。左に今日の予定（Googleカレンダー）・Chatwork の未読と自分のタスク・Notion の担当タスク、右に Claude 欄と Muse Code（会話の表示と端末）を並べる。
 - Claude 欄と「Claude経由」のデータ取得は、Claude Agent SDK（0.3.322）を、この Mac でログインした Claude アカウントで動かす。API キーは使わない（第三者の製品で claude.ai ログインを提供するのは不可。自分の Mac で自分のログインの Claude Code を動かすのは可）。
-- Claude のアカウントは複数登録でき、アカウントごとに `CLAUDE_CONFIG_DIR` を分けて右上で切り替える。
+- Claude のアカウントは複数登録でき、アカウントごとに `CLAUDE_CONFIG_DIR` を分けて右上で切り替える。アカウントには種類（`kind`：`work` 会社＝濃いオレンジ `#C2410C`／`personal` 個人＝紫苑色 `#867BA9`）があり、画面は `body[data-acct]` と CSS の `--acct` 系の変数で色を変える。塗りのボタンの白文字は、読みやすい濃さの `--*-strong` を使う。
+- Notion の設定（担当者・タスクリスト・列の名前）はアカウントごと（`settings.json` の `byProfile`）。`store.get()`・`publicSettings()` が、選んでいるアカウントの分を `notionUserId` などの名前で上に重ねて返すので、読む側はアカウントを意識しなくてよい。左の欄の Claude 経由の結果も、アカウントを含む key ごとに覚える。
 
 ## ファイル
 

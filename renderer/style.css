@@ -15,6 +15,10 @@
   --term-fg: #D9E0E8;
   --term-cursor: #9DB4CC;
   --scrim: rgba(12, 16, 22, .35);
+  /* Claude のアカウントの色：会社は濃いオレンジ、個人は紫苑色（#867BA9） */
+  --work: #C2410C; --work-soft: #FBE7D9; --work-ink: #9A3412; --work-strong: #C2410C;
+  --personal: #867BA9; --personal-soft: #ECE8F4; --personal-ink: #5B4F86; --personal-strong: #6E6299;
+  --on-strong: #FFFFFF; /* 塗りのボタンの文字（白文字でも読みやすい濃さにしてある） */
   /* Muse Code の会話（LINE風）：背景と、自分の吹き出し */
   --line-bg: #D9E0E7;
   --me-bubble: #BCD0E4;
@@ -29,6 +33,9 @@
     --bg: #12161B; --surface: #1A2027; --surface-2: #20272F; --ink: #E2E7EC; --muted: #96A1AD;
     --line: #2E3742; --accent: #97B1CD; --accent-ink: #0E141A; --accent-soft: #24303D; --warn: #E38E8E;
     --term-bg: #0D1115; --term-fg: #D5DCE4; --term-cursor: #97B1CD; --scrim: rgba(4, 6, 9, .5);
+    --work: #E8773D; --work-soft: #3A2418; --work-ink: #F5A878; --work-strong: #E8773D;
+    --personal: #A399C8; --personal-soft: #2A2638; --personal-ink: #CBC4E6; --personal-strong: #A399C8;
+    --on-strong: #10141A;
     --line-bg: #0F1317; --me-bubble: #3E5A78; --me-ink: #F1F5F9;
   }
 }
@@ -254,3 +261,36 @@ header.top button, header.top select, header.top label { -webkit-app-region: no-
 .usage-stamp { font-size: 11px; color: var(--muted); margin-top: 4px; }
 .usage-body .err { color: var(--warn); font-size: 12.5px; margin: 4px 0; }
 .usage-body .note { font-size: 12.5px; }
+
+/* ---------- Claude のアカウントの色分け（会社＝濃いオレンジ／個人＝紫苑色） ---------- */
+body, body[data-acct="work"] { --acct: var(--work); --acct-soft: var(--work-soft); --acct-ink: var(--work-ink); --acct-strong: var(--work-strong); }
+body[data-acct="personal"] { --acct: var(--personal); --acct-soft: var(--personal-soft); --acct-ink: var(--personal-ink); --acct-strong: var(--personal-strong); }
+header.top { box-shadow: inset 0 4px 0 var(--acct); }
+.acct-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; line-height: 1; padding: 4px 8px; border-radius: 999px; background: var(--acct-soft); color: var(--acct-ink); border: 1px solid var(--acct); white-space: nowrap; }
+.acct-chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--acct); }
+.acct-chip.work { --acct: var(--work); --acct-soft: var(--work-soft); --acct-ink: var(--work-ink); }
+.acct-chip.personal { --acct: var(--personal); --acct-soft: var(--personal-soft); --acct-ink: var(--personal-ink); }
+.account select { border-color: var(--acct); box-shadow: 0 0 0 1px var(--acct); }
+#tab-claude[aria-selected="true"] { border-bottom-color: var(--acct); }
+#p-claude > .term-bar { box-shadow: inset 3px 0 0 var(--acct); }
+#p-claude .msg.user { background: var(--acct-soft); color: var(--ink); }
+#send.btn.primary { background: var(--acct-strong); border-color: var(--acct-strong); color: var(--on-strong); }
+/* 左の欄：Claude 経由で読んだ欄は、そのアカウントの色の線と札を付ける */
+.sec[data-acct] { box-shadow: inset 4px 0 0 var(--sec-acct); }
+.sec[data-acct="work"] { --sec-acct: var(--work); }
+.sec[data-acct="personal"] { --sec-acct: var(--personal); }
+.stamp .acct-chip { margin-left: 4px; font-size: 10px; padding: 2px 6px; }
+.stamp .acct-chip::before { width: 6px; height: 6px; }
+/* 会話の一覧：どのアカウントの会話か */
+.hist-item[data-acct] { box-shadow: inset 3px 0 0 var(--h-acct); }
+.hist-item[data-acct="work"] { --h-acct: var(--work); }
+.hist-item[data-acct="personal"] { --h-acct: var(--personal); }
+.hist-acct { font-size: 10px; font-weight: 700; margin-left: 6px; }
+.hist-acct.work { color: var(--work-ink); }
+.hist-acct.personal { color: var(--personal-ink); }
+/* 設定：アカウントの種類 */
+.kind-pick { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.kind-pick button { border: 0; background: var(--surface); font-size: 12px; padding: 3px 10px; cursor: pointer; color: var(--muted); }
+.kind-pick button + button { border-left: 1px solid var(--line); }
+.kind-pick button.work[aria-pressed="true"] { background: var(--work-strong); color: var(--on-strong); font-weight: 700; }
+.kind-pick button.personal[aria-pressed="true"] { background: var(--personal-strong); color: var(--on-strong); font-weight: 700; }

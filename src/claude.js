@@ -768,13 +768,13 @@ function sectionError(label, part) {
 }
 
 // ---------- 左の欄：まとめて1回で読み、30分覚えておく ----------
-const leftCache = {}; // kind -> { key, at, result, transient }
+const leftCache = {}; // kind -> Map(key -> { at, result, transient })。key にアカウントが入るので、切り替えて戻ったときも覚えている結果を使える
 let leftRun = null;   // { keys: { kind: key }, promise }
 
 function leftPlan(now = new Date()) {
   const s = store.get();
   const profile = store.activeProfile();
-  const plan = { now, kinds: {} };
+  const plan = { now, profileId: profile.id, kinds: {} };
   if (!store.getSecret('icalUrl')) plan.kinds.calendar = { key: `${profile.id}|${ymdLocal(now)}` };
   if (!store.getSecret('chatworkToken')) plan.kinds.chatwork = { key: `${profile.id}` };
   if (!store.getSecret('notionToken')) {
@@ -787,8 +787,8 @@ function leftPlan(now = new Date()) {
 }
 
 function isFresh(kind, p) {
-  const c = leftCache[kind];
-  return !!c && c.key === p.key && Date.now() - c.at < (c.transient ? LEFT_RETRY_AFTER : LEFT_EVERY);
+  const c = leftCache[kind] && leftCache[kind].get(p.key);
+  return !!c && Date.now() - c.at < (c.transient ? LEFT_RETRY_AFTER : LEFT_EVERY);
 }
 
 function asResult(e, at) {
@@ -832,7 +832,11 @@ async function fetchLeft(plan, kinds) {
   }
   // 時刻は「読みに行き始めた時」。画面側も同じ時刻から30分を数えるので、ずれて間が空くことがない
   for (const k of kinds) {
-    leftCache[k] = { key: plan.kinds[k].key, at, result: out[k], transient: !out[k].ok && !!out[k].transient };
+    out[k].profileId = plan.profileId;
+    const m = leftCache[k] || (leftCache[k] = new Map());
+    m.delete(plan.kinds[k].key);
+    m.set(plan.kinds[k].key, { at, result: out[k], transient: !out[k].ok && !!out[k].transient });
+    while (m.size > 8) m.delete(m.keys().next().value);
   }
   return out;
 }
@@ -847,7 +851,7 @@ async function left(kind, { force = false } = {}) {
       if (!p.userId) return { ok: false, code: 'not_configured', message: 'NotionのユーザーID（担当者）が未設定です。', via: 'claude' };
       if (!p.sources.length) return { ok: true, value: [], via: 'claude', at: Date.now() };
     }
-    if (!force && isFresh(kind, p)) return leftCache[kind].result;
+    if (!force && isFresh(kind, p)) return leftCache[kind].get(p.key).result;
     if (leftRun) {
       // 同じ中身を読んでいる途中なら、それを待つ（3つの欄の読み込みを1回にまとめる）
       if (leftRun.keys[kind] === p.key) return (await leftRun.promise)[kind];

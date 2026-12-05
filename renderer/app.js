@@ -17,6 +17,21 @@
   let settings = null;
   const state = { events: null, cw: null, notion: null };
 
+  // ---------- Claude のアカウントの見分け（会社＝濃いオレンジ／個人＝紫苑色） ----------
+  const KIND_LABEL = { work: '会社', personal: '個人' };
+  const profileOf = (id) => (settings && settings.profiles.find((p) => p.id === id)) || null;
+  const kindOf = (id) => { const p = profileOf(id); return p && p.kind === 'personal' ? 'personal' : 'work'; };
+  function setChip(node, id, text) { const k = kindOf(id); node.className = `acct-chip ${k}`; node.textContent = text(KIND_LABEL[k], profileOf(id)); }
+  function applyAccount() {
+    const id = settings.activeProfile;
+    document.body.dataset.acct = kindOf(id);
+    setChip($('#acct-chip'), id, (k) => k);
+    setChip($('#claude-acct'), id, (k, p) => `${k}のClaude${p ? `（${p.name}）` : ''}`);
+    setChip($('#usage-claude-acct'), id, (k) => k);
+    setChip($('#notion-acct'), id, (k, p) => `${k}${p ? `：${p.name}` : ''}`);
+    $('#profile').title = `${KIND_LABEL[kindOf(id)]}のアカウント`;
+  }
+
   // ---------- 時計 ----------
   let today = ymd(new Date());
   function tick() {
@@ -39,20 +54,28 @@
 
   function stamp(id, r) {
     const s = $(id);
-    s.textContent = `${hm(new Date((r && r.at) || Date.now()))} 更新${r && r.via === 'claude' ? '（Claude経由）' : ''}`;
+    s.replaceChildren(document.createTextNode(`${hm(new Date((r && r.at) || Date.now()))} 更新`));
+    const sec = s.closest('.sec');
+    if (r && r.via === 'claude') {
+      // どのアカウントの Claude で読んだかを、札と欄の左の線の色で見せる
+      const pid = r.profileId || settings.activeProfile;
+      const chip = el('span'); setChip(chip, pid, (k) => `${k}のClaude経由`);
+      s.append(chip);
+      sec.dataset.acct = kindOf(pid);
+    } else delete sec.dataset.acct;
     s.title = '';
   }
   // 一時的に読めなかったときは、前回の内容を残したまま、そのことだけ示す
   function stampFail(id, r) {
     const s = $(id);
-    if (s.textContent && !s.textContent.endsWith(FAILED)) s.textContent += FAILED;
+    if (s.textContent && !s.textContent.endsWith(FAILED)) s.append(document.createTextNode(FAILED));
     s.title = r.message || '';
   }
   // Claude経由は時間がかかるので、読んでいる間は「読み込み中」と出す
   async function fetchPane(k, stampId, call) {
     last[k] = Date.now();
     const s = $(stampId);
-    const prev = s.textContent;
+    const prev = [...s.childNodes];
     const t = viaClaude(k) ? setTimeout(() => { s.textContent = LOADING; }, 400) : null;
     try {
       const r = await call();
@@ -63,7 +86,7 @@
       return { ok: false, code: 'error', message: String((e && e.message) || e) };
     } finally {
       if (t) clearTimeout(t);
-      if (s.textContent === LOADING) s.textContent = prev;
+      if (s.textContent === LOADING) s.replaceChildren(...prev);
     }
   }
   function updateCounts() {
@@ -715,7 +738,14 @@
     for (const m of items) {
       const li = el('li', `hist-item${m.id === hist[kind].current ? ' on' : ''}`);
       const open = el('button', 'hist-open'); open.type = 'button';
-      open.append(el('span', 'hist-title', m.title), el('span', 'hist-when', whenLabel(m.updatedAt)));
+      const when = el('span', 'hist-when', whenLabel(m.updatedAt));
+      if (kind === 'claude' && m.profileId) {
+        // どのアカウントで話した会話か（線の色と、会社／個人の札）
+        const k = kindOf(m.profileId); const pr = profileOf(m.profileId);
+        li.dataset.acct = k;
+        when.append(el('span', `hist-acct ${k}`, `${KIND_LABEL[k]}${pr ? `：${pr.name}` : ''}`));
+      }
+      open.append(el('span', 'hist-title', m.title), when);
       open.title = m.title;
       open.onclick = () => openConversation(kind, m.id);
       const acts = el('div', 'hist-acts');
@@ -919,6 +949,18 @@
     await claudeReset();
     usageDone.claude = false;
     if (!$('#usage-pop').hidden) { usageWho(); refreshUsage('claude'); }
+    applyAccount();
+    if ($('#drawer').classList.contains('open')) openSettings();
+    // 前のアカウントで読んだ中身が混ざらないよう、Claude 経由の欄は空にしてから読み直す
+    const p = profileOf(settings.activeProfile);
+    const note = `「${p ? p.name : ''}」のClaude経由で読み込み中です…`;
+    if (viaClaude('cal')) { state.events = null; $('#cal-body').replaceChildren(el('p', 'note', note)); $('#st-cal').replaceChildren(); }
+    if (viaClaude('cw')) { state.cw = null; $('#cw-rooms').replaceChildren(el('p', 'note', note)); $('#cw-tasks').replaceChildren(); $('#st-cw').replaceChildren(); }
+    { state.notion = null; // Notion の設定はアカウントごとなので、トークンで読む場合も読み直す
+      $('#notion-body').replaceChildren(el('p', 'note', note)); $('#st-notion').replaceChildren(); }
+    for (const sec of document.querySelectorAll('.rail .sec')) delete sec.dataset.acct;
+    updateCounts();
+    loadAll();
   };
   function renderProfiles() {
     const ul = $('#profiles'); ul.replaceChildren();
@@ -927,7 +969,17 @@
       const name = el('span', 'name', p.name);
       name.append(el('span', 'sub2', p.configDir ? `ログイン情報：${p.configDir}` : 'ログイン情報：ふだんのClaude Codeと共通'));
       const login = el('button', 'btn small', 'ログイン'); login.type = 'button'; login.onclick = () => openLogin(p);
-      li.append(name, login);
+      const pick = el('span', 'kind-pick'); pick.setAttribute('role', 'group'); pick.setAttribute('aria-label', `${p.name}の種類`);
+      for (const k of ['work', 'personal']) {
+        const b = el('button', k, KIND_LABEL[k]); b.type = 'button'; b.setAttribute('aria-pressed', String(kindOf(p.id) === k));
+        b.onclick = async () => {
+          settings = await desk.settings.save({ profiles: settings.profiles.map((x) => (x.id === p.id ? { ...x, kind: k } : x)) });
+          renderProfiles(); applyAccount();
+          for (const id of ['#st-cal', '#st-cw', '#st-notion']) { const c = $(id).querySelector('.acct-chip'); if (c) { const pid = settings.activeProfile; setChip(c, pid, (kk) => `${kk}のClaude経由`); $(id).closest('.sec').dataset.acct = kindOf(pid); } }
+        };
+        pick.append(b);
+      }
+      li.append(name, pick, login);
       if (p.id !== 'default') {
         const rm = el('button', 'btn small', '外す'); rm.type = 'button';
         rm.onclick = async () => { settings = await desk.settings.save({ profiles: settings.profiles.filter((x) => x.id !== p.id) }); renderProfiles(); renderProfileSelect(); };
@@ -940,7 +992,7 @@
     const name = $('#profile-name').value.trim();
     if (!name) return;
     const id = `p${Date.now().toString(36)}`;
-    const profiles = [...settings.profiles, { id, name, configDir: `~/.claude-shigoto-${id}` }];
+    const profiles = [...settings.profiles, { id, name, configDir: `~/.claude-shigoto-${id}`, kind: 'personal' }];
     settings = await desk.settings.save({ profiles });
     $('#profile-name').value = '';
     renderProfiles(); renderProfileSelect();
@@ -1046,6 +1098,7 @@
     $('#share-ctx').checked = !!settings.shareCtx;
     $('#muse-where').textContent = settings.museDir;
     setMuseView(museView);
+    applyAccount();
     renderProfileSelect();
     tick(); setInterval(tick, 30000);
     const firstNote = 'Claude経由で読み込み中です（1〜2分かかることがあります）…';

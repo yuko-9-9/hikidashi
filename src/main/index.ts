@@ -191,7 +191,7 @@ function registerIpc(): void {
   handle('muse:approval', (id, choiceId) => muse.answerApproval(id, choiceId));
   handle('muse:question', (id, answers) => muse.answerQuestion(id, answers));
   handle('muse:open', (id) => muse.openConversation(String(id || '')));
-  handle('muse:usage', () => muse.usage());
+  handle('muse:usage', (opts) => muse.usage({ refresh: !!(opts && opts.refresh) }));
 
   // しごと机そのもの（今の版・開き直し）
   handle('app:info', () => appinfo.info());
@@ -218,7 +218,7 @@ app.whenReady().then(() => {
   history.init(app.getPath('userData'));
   claude.init(send, store);
   terms.init(send, store);
-  muse.init(send, store, { expandHome: claude.expandHome, appVersion: app.getVersion() });
+  muse.init(send, store, { expandHome: claude.expandHome, appVersion: app.getVersion(), dataDir: app.getPath('userData') });
   registerIpc();
   createWindow();
   // デスクトップのアイコンから開いたとき、最新のコードを組み立てられなかったら、そのことを画面に出す

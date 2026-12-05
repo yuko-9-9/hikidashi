@@ -71,6 +71,7 @@ export interface UsageResult {
   rows?: UsageRow[];
   extra?: UsageExtra | null;
   observedAt?: number | null;
+  note?: string;             // 取り方の説明（「前回の情報です」など）
   last?: UsageRow | null;    // 取れなかったとき、最後の返事で届いていた情報
 }
 
@@ -174,7 +175,7 @@ export interface InvokeMap {
   'muse:approval': { args: [id: string, choiceId: string]; ret: Ok };
   'muse:question': { args: [id: string, answers: QuestionAnswer[]]; ret: Ok };
   'muse:open': { args: [id: string]; ret: OpenResult };
-  'muse:usage': { args: []; ret: UsageResult };
+  'muse:usage': { args: [opts?: { refresh?: boolean }]; ret: UsageResult };
   'app:info': { args: []; ret: AppInfo };
   'app:relaunch': { args: []; ret: Ok };
 }
@@ -209,6 +210,7 @@ export interface EventMap {
   'muse:host': { version: string; sdk: string; mismatch: boolean };
   'muse:ended': { message: string };
   'muse:problem': { message: string };
+  'muse:notice': { message: string };
   'app:changed': CodeChange;
   'app:problem': Ok;
   'menu:settings': Record<string, never>;
@@ -269,6 +271,7 @@ export interface Desk {
     onHost: Listener<'muse:host'>;
     onEnded: Listener<'muse:ended'>;
     onProblem: Listener<'muse:problem'>;
+    onNotice: Listener<'muse:notice'>;
   };
   history: { list: Invoker<'history:list'>; rename: Invoker<'history:rename'>; remove: Invoker<'history:remove'>; external: Invoker<'history:external'> };
   app: { info: Invoker<'app:info'>; relaunch: Invoker<'app:relaunch'>; onChanged: Listener<'app:changed'>; onProblem: Listener<'app:problem'>; onSettings: Listener<'menu:settings'> };

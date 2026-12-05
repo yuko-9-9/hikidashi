@@ -54,6 +54,18 @@ try {
   assert.strictEqual(history.get('../../etc/passwd'), null);
   assert.throws(() => history.create('other' as ConvKind, { text: 'x' }));
 
+  // 外の会話（Muse Code の端末など）の名前は、しごと机の中だけで持つ。続きを送って記録に写すときに引き継ぐ
+  const MS = 'ms:019a0000-0000-7000-8000-000000000001';
+  assert.strictEqual(history.externalTitle(MS), '');
+  assert.strictEqual(history.rename(MS, '  GitHub と連携したい  ').title, 'GitHub と連携したい');
+  assert.strictEqual(history.rename('ms:../../etc', 'x').ok, false, 'おかしな id は受け付けない');
+  history.init(tmp);
+  assert.strictEqual(history.externalTitle(MS), 'GitHub と連携したい', '開き直しても残る');
+  const imp = history.create('muse', { text: 'willow-iapetus', sessionId: '019a0000-0000-7000-8000-000000000001', fromExternal: MS });
+  assert.strictEqual(imp.title, 'GitHub と連携したい');
+  assert.strictEqual(imp.titleSet, true);
+  history.remove(imp.id);
+
   history.flush();
   history.init(tmp);
   assert.deepStrictEqual(history.list().map((m) => m.title), ['予定の相談']);

@@ -34,6 +34,7 @@ function Body({ r }: { r: UsageResult }) {
       {r.ok && !rows.length && <p className="note">利用枠の情報はありませんでした。</p>}
       {rows.map((w, i) => <Row key={i} w={w} />)}
       {ex && <p className="note">{`追加の利用：${ex.percent == null ? '—' : `${ex.percent}%`}${money}`}</p>}
+      {r.ok && r.note && <p className="note">{r.note}</p>}
       {stamp && <div className="usage-stamp">{stamp}</div>}
     </>
   );
@@ -47,10 +48,11 @@ export function UsagePopover({ open, onClose, epoch }: { open: boolean; onClose(
   const done = useRef<Record<Kind, boolean>>({ claude: false, muse: false });
   const box = useRef<HTMLDivElement>(null);
 
-  const refresh = async (kind: Kind) => {
+  // again：「最新にする」を押したとき（Muse Code は、古ければ短く問い合わせて取り直す）
+  const refresh = async (kind: Kind, again = false) => {
     setLoading((l) => ({ ...l, [kind]: true }));
     let r: UsageResult;
-    try { r = await desk()[kind].usage(); } catch (e) { r = { ok: false, at: Date.now(), message: `使用状況を取れませんでした：${errText(e)}` }; }
+    try { r = kind === 'muse' ? await desk().muse.usage({ refresh: again }) : await desk().claude.usage(); } catch (e) { r = { ok: false, at: Date.now(), message: `使用状況を取れませんでした：${errText(e)}` }; }
     setRes((x) => ({ ...x, [kind]: r }));
     setLoading((l) => ({ ...l, [kind]: false }));
     done.current[kind] = true;
@@ -90,7 +92,7 @@ export function UsagePopover({ open, onClose, epoch }: { open: boolean; onClose(
         {kind === 'claude' && <AcctChip text={(k) => k} />}
         {kind === 'claude' && <span className="usage-who">{p ? `（${p.name}）` : ''}</span>}
         <span className="spacer" />
-        <button className="btn small" type="button" disabled={loading[kind]} onClick={() => refresh(kind)}>{loading[kind] ? '取得中…' : '最新にする'}</button>
+        <button className="btn small" type="button" disabled={loading[kind]} onClick={() => refresh(kind, true)}>{loading[kind] ? '取得中…' : '最新にする'}</button>
       </div>
       <div className="usage-body">
         {loading[kind] ? <p className="note">{kind === 'claude' ? 'Claudeに問い合わせています（数秒〜十数秒）…' : 'Muse Codeに問い合わせています…'}</p>

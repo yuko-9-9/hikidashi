@@ -1,5 +1,5 @@
 // 会話の一覧（Claude と Muse Code で共通）。新しい順に並べ、選ぶと開いて続きから話せる。
-// しごと机の外で話した会話（Claude Code・Muse Code の端末など）も出す。外の会話は名前の変更・削除をしない。
+// しごと机の外で話した会話（Claude Code・Muse Code の端末など）も出す。外の会話は削除しない。名前はしごと机の中だけで変えられる（元の記録はそのまま）。
 import { useEffect, useRef, useState } from 'react';
 import type { ConvKind, ConvMeta } from '../../../shared/types';
 import { useAccount } from '../lib/account';
@@ -74,17 +74,17 @@ function Item({ kind, m, current, onPick, onChanged, onRemoved, onRenamed }: {
           {m.source && <span className="hist-src">{EXT_LABEL[m.source] || m.source}</span>}
         </span>
       </button>
-      {!m.source && (
-        <div className="hist-acts">
-          <button className="btn small" type="button" title="名前を変える" onClick={() => { done.current = false; setRenaming(true); }}>名前</button>
+      <div className="hist-acts">
+        <button className="btn small" type="button" title={m.source ? '名前を変える（しごと机の中だけ。元の記録はそのまま）' : '名前を変える'} onClick={() => { done.current = false; setRenaming(true); }}>名前</button>
+        {!m.source && (
           <button className={`btn small${confirm ? ' confirm' : ''}`} type="button" onClick={async () => {
             if (!confirm) { setConfirm(true); return; }
             await desk().history.remove(m.id);
             onRemoved(m.id);
             onChanged();
           }}>{confirm ? '削除する' : '削除'}</button>
-        </div>
-      )}
+        )}
+      </div>
     </li>
   );
 }

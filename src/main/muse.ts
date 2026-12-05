@@ -42,12 +42,31 @@ let museImport: { title: string; entries: ConvEntry[] } | null = null;  // Muse 
 const museInfo = new Map<string, string>(); // sessionId -> title（一覧に出した Muse Code 側の会話）
 const approvals = new Map<string, { resolve: (v: { choiceId: string }) => void; gen: number }>();
 const askedInputs = new Set<string>();
+// 要約（compaction）が終わるのを待っているとき、その結果を渡す
+let compactWait: ((outcome: string) => void) | null = null;
+// 送り直しのあいだ activeTurn に入れておく目印（idle を出さない・ほかから送らせない）
+interface Recovering { recovering: true }
 
-export function init(send: Emit, settingsStore: MuseStore, helpers: { expandHome?: (p: string) => string; appVersion?: string } = {}): void {
+let usageFile = '';  // 最後に届いた使用状況を、しごと机を閉じても覚えておく（userData/muse-usage.json）
+
+export function init(send: Emit, settingsStore: MuseStore, helpers: { expandHome?: (p: string) => string; appVersion?: string; dataDir?: string } = {}): void {
   emit = send;
   store = settingsStore;
   if (helpers.expandHome) expandHome = helpers.expandHome;
   if (helpers.appVersion) appVersion = helpers.appVersion;
+  if (helpers.dataDir) {
+    usageFile = path.join(helpers.dataDir, 'muse-usage.json');
+    try {
+      const u = JSON.parse(fs.readFileSync(usageFile, 'utf8'));
+      if (u && typeof u === 'object' && Number(u.observedAtMs) > 0) lastUsage = u;
+    } catch { /* まだ無い */ }
+  }
+}
+function keepUsage(u: Loose): void {
+  if (!u || typeof u !== 'object') return;
+  lastUsage = u;
+  if (!usageFile) return;
+  try { fs.writeFileSync(usageFile, JSON.stringify(u)); } catch { /* 書けなくても続ける */ }
 }
 function settings(): Settings {
   if (!store) throw problem('init', 'しごと机の準備がまだです。');
@@ -136,7 +155,7 @@ async function startHost(): Promise<Loose> {
     c = await mod.MuseClient.spawn({ museBin: bin, args: ['serve'], cwd: os.homedir(), env, clientInfo: { name: CLIENT_NAME, version: appVersion } });
   } catch (e) { throw startProblem(e); }
   client = c;
-  try { c.onNotification((n: Loose) => { if (n && n.method === 'usage/changed' && n.params) lastUsage = n.params; }); } catch { /* 古い版 */ }
+  try { c.onNotification((n: Loose) => { if (n && n.method === 'usage/changed' && n.params) keepUsage(n.params); }); } catch { /* 古い版 */ }
   const info = c.initializeResult && c.initializeResult.serverInfo;
   const ver = (info && info.version) || '';
   emit('muse:host', { version: ver, sdk: SDK_VERSION, mismatch: !!ver && minor(ver) !== minor(SDK_VERSION) });
@@ -206,8 +225,11 @@ function viewItem(it: Loose): MuseItemView | null {
       return { ...base, role: 'tool', label: 'シェル', detail: clip(it.commandText, 160), reason: '' };
     case 'subagent':
       return { ...base, role: 'tool', label: `サブエージェント${it.role ? `（${it.role}）` : ''}`, detail: clip(it.objective, 160), reason: it.failureReason ? clip(it.failureReason, 200) : '' };
-    case 'compaction':
-      return it.status === 'inProgress' ? null : { ...base, role: 'notice', text: '会話が長くなったので、前半を要約しました。' };
+    case 'compaction': {
+      if (it.status === 'inProgress' || it.outcome === 'noop') return null;
+      const ok = it.outcome === 'compacted' || (!it.outcome && it.status === 'completed');
+      return { ...base, role: 'notice', text: ok ? '会話の前半を要約しました。' : '会話の要約ができませんでした。' };
+    }
     case 'systemNotice': {
       const t = it.text || it.fallbackText;
       return t ? { ...base, role: 'notice', text: clip(t, 300) } : null;
@@ -269,11 +291,17 @@ function approvalHandler(g: number) {
   });
 }
 
+// 時間がたった会話の続きを送ると、Muse Code 側で前の考えた内容（encrypted_content）の期限切れになることがある
+const EXPIRED_RE = /encrypted_content[\s\S]*expired|expired[\s\S]*encrypted_content/i;
+const EXPIRED_MSG = 'Muse Code 側で、前の続きに使う情報の期限が切れていて送れませんでした（時間がたった会話で起きます）。「新しい会話」で始めてください（この会話は一覧に残っています）。';
+function isExpired(err: Loose, reason?: string): boolean { return EXPIRED_RE.test(`${(err && err.message) || ''} ${reason || ''}`); }
+
 function turnErrorMessage(err: Loose, reason?: string): string {
   if (!err) return reason ? `途中で止まりました（${clip(reason, 200)}）。` : '途中で止まりました。';
   if (err.kind === 'authRequired') return 'Muse Code にログインしていません。上の「端末」に切り替えて Muse Code を起動し、ログインしてから送り直してください。';
   if (err.kind === 'stepLimit') return '手順が長くなりすぎたので止まりました。続けるなら「続けて」と送ってください。';
   if (err.quota) return 'Muse Code の利用上限に達しました。時間をおいて送ってください。';
+  if (isExpired(err, reason)) return EXPIRED_MSG;
   return `途中で止まりました：${clip(err.message, 300)}`;
 }
 
@@ -297,7 +325,13 @@ function handleEvent(s: Loose, ev: Loose): void {
   const method: string = (ev.frame && ev.frame.method) || '';
   const p = (ev.frame && ev.frame.params) || {};
   if (method.startsWith('item/')) {
-    const v = viewItem(ev.item);
+    const it = ev.item;
+    if (it && it.kind === 'compaction' && it.status !== 'inProgress' && compactWait) {
+      const done = compactWait;
+      compactWait = null;
+      done(it.outcome === 'compacted' || (!it.outcome && it.status === 'completed') ? 'compacted' : String(it.outcome || it.status || 'failed'));
+    }
+    const v = viewItem(it);
     if (v) {
       emit('muse:item', v);
       if (museLog) history.upsert(museLog, { ...v, at: v.at || new Date().toISOString() });
@@ -342,12 +376,17 @@ export async function send({ text }: { text?: string } = {}): Promise<Ok> {
     return { ok: false, message: (e as MuseProblem).userMessage || `Muse Code で会話を始められませんでした：${clip(msgOf(e), 200)}` };
   }
   if (!museLog || !history.get(museLog)) {
-    const meta = history.create('muse', { text: museImport ? museImport.title : body, sessionId: s.sessionId, root: sessionRoot });
+    const meta = history.create('muse', { text: museImport ? museImport.title : body, sessionId: s.sessionId, root: sessionRoot, fromExternal: museImport ? `ms:${s.sessionId}` : '' });
     museLog = meta.id;
     // Muse Code 側で話した会話の続きなら、それまでのやりとりも記録に写す
     if (museImport) { for (const e of museImport.entries) history.upsert(museLog, e); museImport = null; }
     emit('muse:history', { id: meta.id, title: meta.title });
   }
+  return startTurn(s, body, false);
+}
+
+// 1回分のやりとりを送る。前の考えた内容の期限切れで止まったら、1回だけ要約してから送り直す
+async function startTurn(s: Loose, body: string, retried: boolean): Promise<Ok> {
   let t: Loose;
   try { t = await s.sendUserTurn({ input: [{ type: 'text', text: body }] }); } catch (e) {
     return { ok: false, message: `Muse Code に送れませんでした：${clip(msgOf(e), 200)}` };
@@ -357,6 +396,12 @@ export async function send({ text }: { text?: string } = {}): Promise<Ok> {
     if (activeTurn !== t) return;
     if (o && o.kind === 'completed') {
       const p = o.params || {};
+      if (p.terminal === 'failed' && !retried && s === session && isExpired(p.error, p.reason)) {
+        const hold: Recovering = { recovering: true };
+        activeTurn = hold;
+        recover(s, body, hold);
+        return;
+      }
       if (p.terminal === 'failed') emit('muse:done', { ok: false, message: turnErrorMessage(p.error, p.reason) });
       else if (p.terminal === 'cancelled') emit('muse:done', { ok: false, cancelled: true, message: '止めました。' });
       else emit('muse:done', { ok: true });
@@ -366,9 +411,40 @@ export async function send({ text }: { text?: string } = {}): Promise<Ok> {
   return { ok: true };
 }
 
+// 会話を要約（compaction）してから、同じ内容を送り直す
+async function recover(s: Loose, body: string, hold: Recovering): Promise<void> {
+  const end = (message: string) => {
+    if (activeTurn !== hold) return;
+    activeTurn = null;
+    emit('muse:done', { ok: false, message });
+    emit('muse:idle', {});
+  };
+  emit('muse:notice', { message: '前の続きに使う情報の期限が切れていたので（時間がたった会話で起きます）、会話を要約してから送り直します…' });
+  let outcome = 'failed';
+  try {
+    const waiting = new Promise<string>((resolve) => {
+      compactWait = resolve;
+      setTimeout(() => { if (compactWait === resolve) { compactWait = null; resolve('timedOut'); } }, 3 * 60000);
+    });
+    const r = await s.compact();
+    if (r && r.status === 'noop') { compactWait = null; outcome = 'noop'; } else outcome = await waiting;
+  } catch { compactWait = null; outcome = 'failed'; }
+  if (activeTurn !== hold || s !== session) return;
+  if (outcome !== 'compacted') { end(EXPIRED_MSG); return; }
+  const r = await startTurn(s, body, true);
+  if (!r.ok && activeTurn === hold) end(r.message || '送り直せませんでした。');
+}
+
 export async function stop(): Promise<Ok> {
   const t = activeTurn;
   if (!t) return { ok: true };
+  if ((t as Recovering).recovering) {
+    activeTurn = null;
+    if (compactWait) { const done = compactWait; compactWait = null; done('cancelled'); }
+    emit('muse:done', { ok: false, cancelled: true, message: '止めました。' });
+    emit('muse:idle', {});
+    return { ok: true };
+  }
   try { await t.interrupt(); } catch { try { await t.cancel(); } catch { /* もう終わっている */ } }
   return { ok: true };
 }
@@ -404,6 +480,7 @@ function dropLocal(): void {
   museLog = null;
   museImport = null;
   activeTurn = null;
+  if (compactWait) { const done = compactWait; compactWait = null; done('cancelled'); }
   gen += 1;
   approvals.clear();
   askedInputs.clear();
@@ -434,7 +511,8 @@ export async function externalSessions(): Promise<ExternalList> {
     if (!x || !SID_RE.test(String(x.sessionId || '')) || known.has(x.sessionId)) continue;
     if (x.kind && x.kind !== 'root') continue; // サブエージェントの会話は出さない
     if (!x.turnCount && !x.firstUserPrompt) continue; // 何も話していない会話は出さない
-    const title = history.titleFrom(x.name || x.generatedName || x.title || x.firstUserPrompt);
+    // Muse Code が自動で付ける名前（willow-iapetus のような英語の言葉）より、自分の最初の発言を先に使う
+    const title = history.externalTitle(`ms:${x.sessionId}`) || history.titleFrom(x.firstUserPrompt || x.generatedName || x.name || x.title);
     museInfo.set(x.sessionId, title);
     const when = String(x.lastActivityAt || x.updatedAt || x.createdAt || new Date().toISOString());
     items.push({ id: `ms:${x.sessionId}`, kind: 'muse', source: 'muse', title, createdAt: String(x.createdAt || when), updatedAt: when, sessionId: x.sessionId, root: '' });
@@ -463,7 +541,7 @@ async function resumeInto(sessionId: string, withItems: boolean): Promise<Loose>
 }
 
 async function openExternal(sessionId: string): Promise<OpenResult> {
-  const title = museInfo.get(sessionId) || '無題の会話';
+  const title = history.externalTitle(`ms:${sessionId}`) || museInfo.get(sessionId) || '無題の会話';
   let s: Loose;
   try { s = await resumeInto(sessionId, true); } catch (e) {
     const pe = e as MuseProblem;
@@ -518,16 +596,50 @@ function shapeUsage(u: Loose): Pick<UsageResult, 'plan' | 'observedAt' | 'rows'>
   if (wk.usedPercent != null || wk.resetsAtMs) rows.push({ label: '1週間の枠', percent: wk.usedPercent == null ? null : Number(wk.usedPercent), resetsAt: wk.resetsAtMs || null });
   return { plan: (u && u.tier) || '', observedAt: (u && u.observedAtMs) || null, rows };
 }
-export async function usage(): Promise<UsageResult> {
+// Muse Code の使用状況は、Muse Code がモデルを呼んだときの返事に乗ってくる（usage/read は「最後に届いたもの」を返すだけ）。
+// なので「最新にする」のときは、ごく短い問い合わせ（model/complete、出力1トークン）を1回して、届いた状況を読む
+async function probeUsage(c: Loose): Promise<void> {
+  const settled = new Promise<void>((resolve) => {
+    let off: () => void = () => {};
+    const done = () => { clearTimeout(timer); try { off(); } catch { /* 済み */ } resolve(); };
+    const timer = setTimeout(done, 30000);
+    try {
+      off = c.onNotification((n: Loose) => {
+        if (n && n.method === 'usage/changed') done();
+        else if (n && n.method === 'model/completed') setTimeout(done, 1000);
+      });
+    } catch { done(); }
+  });
+  await c.command('model/complete', { maxTokens: 1, messages: [{ role: 'user', text: 'ok' }] });
+  await settled;
+}
+
+export async function usage({ refresh = false }: { refresh?: boolean } = {}): Promise<UsageResult> {
+  let note = '';
   try {
     const c = client || await startHost();
-    const r = await c.readUsage();
-    if (r && r.usage) lastUsage = r.usage;
+    let r = await c.readUsage();
+    if (r && r.usage) keepUsage(r.usage);
+    // 2分より古い（または何も届いていない）ときだけ、問い合わせて取り直す
+    const fresh = lastUsage && Date.now() - Number(lastUsage.observedAtMs || 0) < 2 * 60000;
+    if (refresh && !fresh) {
+      try {
+        await probeUsage(c);
+        r = await c.readUsage();
+        if (r && r.usage) keepUsage(r.usage);
+        note = 'Muse Code に短く問い合わせて取りました（利用枠をほんの少し使います）。';
+      } catch (e) {
+        note = `問い合わせられなかったので、前に届いた情報を出しています（${clip(msgOf(e), 120)}）。`;
+      }
+    }
   } catch (e) {
     if (!lastUsage) return { ok: false, at: Date.now(), message: (e as MuseProblem)?.userMessage || `使用状況を取れませんでした：${clip(msgOf(e), 200)}` };
   }
-  if (!lastUsage) return { ok: false, info: true, at: Date.now(), message: 'まだ使用状況が届いていません。Muse Code に一度送ると、そのときの状況が出ます。' };
-  return { ok: true, at: Date.now(), ...shapeUsage(lastUsage) };
+  if (!lastUsage) {
+    return { ok: false, info: true, at: Date.now(), message: refresh ? 'Muse Code から使用状況が返ってきませんでした。Muse Code に一度送ると、そのときの状況が出ます。' : 'まだ使用状況が届いていません。「最新にする」を押すと、Muse Code に短く問い合わせて取ります。' };
+  }
+  if (!note && Date.now() - Number(lastUsage.observedAtMs || 0) > 10 * 60000) note = '前に届いた情報です。「最新にする」で取り直せます。';
+  return { ok: true, at: Date.now(), ...shapeUsage(lastUsage), ...(note ? { note } : {}) };
 }
 export async function shutdown(): Promise<void> {
   const c = client;
@@ -537,4 +649,4 @@ export async function shutdown(): Promise<void> {
 }
 
 // 試験用
-export const _test = { shapeUsage, firstWord, viewItem, toolLabel, toolDetail, choiceLabel, approvalTitle, approvalDetail, approvalView, turnErrorMessage, startProblem, exitMessage, SDK_VERSION };
+export const _test = { isExpired, shapeUsage, firstWord, viewItem, toolLabel, toolDetail, choiceLabel, approvalTitle, approvalDetail, approvalView, turnErrorMessage, startProblem, exitMessage, SDK_VERSION };

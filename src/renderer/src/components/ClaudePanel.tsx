@@ -6,6 +6,7 @@ import { AcctChip } from '../lib/account';
 import { autosize, desk, toolLabel } from '../lib/format';
 import { Markdown } from '../lib/Markdown';
 import { HistoryPanel } from './HistoryPanel';
+import { ConvTitle } from './ConvTitle';
 
 type Tail = { cls: 'err' | 'status'; text: string };
 type Item =
@@ -164,7 +165,7 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, contextText }: 
     <section className={`panel${active ? ' on' : ''}`} id="p-claude" role="tabpanel" aria-labelledby="tab-claude">
       <div className="term-bar">
         <button className="btn small" type="button" aria-expanded={histOpen} aria-controls="claude-hist" onClick={() => setHistOpen((o) => !o)}>会話の一覧</button>
-        <span className="conv-title" id="claude-title">{hist.title || '新しい会話'}</span>
+        <ConvTitle domId="claude-title" convId={hist.current} title={hist.title} onRenamed={(title) => setHist((h) => ({ ...h, title }))} />
         <span className="spacer" />
         <AcctChip id="claude-acct" text={(k, p) => `${k}のClaude${p ? `（${p.name}）` : ''}`} />
       </div>

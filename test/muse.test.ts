@@ -34,6 +34,9 @@ const t = muse._test;
   assert.strictEqual(t.toolDetail({ args: '{"path":"src/app.js"}' }), 'src/app.js');
   assert.strictEqual(t.viewItem({ itemId: 'c1', kind: 'compaction', status: 'inProgress', revision: 1 }), null);
   assert.strictEqual(t.viewItem({ itemId: 'c1', kind: 'compaction', status: 'completed', revision: 2 }).role, 'notice');
+  assert.strictEqual(t.viewItem({ itemId: 'c1', kind: 'compaction', status: 'completed', outcome: 'compacted', revision: 2 }).text, '会話の前半を要約しました。');
+  assert.strictEqual(t.viewItem({ itemId: 'c1', kind: 'compaction', status: 'failed', outcome: 'failed', revision: 2 }).text, '会話の要約ができませんでした。');
+  assert.strictEqual(t.viewItem({ itemId: 'c1', kind: 'compaction', status: 'completed', outcome: 'noop', revision: 2 }), null, '要約するものが無かったときは出さない');
   assert.strictEqual(t.viewItem({ itemId: 'n1', kind: 'systemNotice', status: 'completed', fallbackText: 'お知らせ', revision: 1 }).text, 'お知らせ');
 
   // ---------- 許可の確認：選択肢は Muse Code が出したものだけ。ラベルは日本語にする ----------
@@ -64,6 +67,11 @@ const t = muse._test;
   assert.ok(t.turnErrorMessage({ kind: 'authRequired', message: 'x', retryable: false }).includes('ログイン'));
   assert.ok(t.turnErrorMessage({ kind: 'stepLimit', message: 'x', retryable: false }).includes('続けて'));
   assert.ok(t.turnErrorMessage({ kind: 'modelError', message: 'x', retryable: true, quota: {} }).includes('利用上限'));
+  // 時間がたった会話の続き：前の考えた内容の期限切れ（2026-12-05 に実際に出た文言）
+  const expired = 'API error 400 [request_id=a3a7281c]: reasoning `encrypted_content` has expired (invalid_request_error)';
+  assert.ok(t.turnErrorMessage({ kind: 'modelError', message: expired, retryable: false }).includes('期限が切れて'));
+  assert.ok(t.isExpired({ message: expired }), '期限切れとわかる');
+  assert.ok(!t.isExpired({ message: 'API error 500' }), 'ほかのエラーは期限切れにしない');
   assert.strictEqual(t.startProblem({ failure: { kind: 'spawnFailed', error: { code: 'ENOENT' } } }).code, 'noMuse');
   assert.strictEqual(t.startProblem({ failure: { kind: 'hostExited', exit: { kind: 'sdkSurfaceUnavailable', exitCode: 5, stderrTail: [] } } }).code, 'noSdkSurface');
   assert.ok(t.startProblem({ failure: { kind: 'hostExited', exit: { kind: 'configError', exitCode: 3, stderrTail: ['a', 'bad config'] } } }).message.includes('bad config'));

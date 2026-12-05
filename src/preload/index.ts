@@ -71,6 +71,7 @@ const desk: Desk = {
     onHost: on('muse:host'),
     onEnded: on('muse:ended'),
     onProblem: on('muse:problem'),
+    onNotice: on('muse:notice'),
   },
   history: {
     list: invoke('history:list'),

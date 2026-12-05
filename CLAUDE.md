@@ -43,9 +43,10 @@
 - トークンや URL を平文でファイルやログに書き出さない。
 - 画面に出すリンクは `https://` のものだけ。外から来た文字列は React の `{文字列}` で入れ、`dangerouslySetInnerHTML` は使わない（返事の書式は `src/renderer/src/lib/Markdown.tsx` で要素として組み立てる）。
 - Claude 欄では、読む以外の操作（ファイルの変更・コマンドの実行）は毎回許可を聞く。
-- 会話の一覧の外の会話：Claude は `cc:<sessionId>`、Muse Code は `ms:<sessionId>`。開くだけでは記録に写さず、続きを送ったときに写す。元の記録（Claude Code・Muse Code 側）は書き換えない。
+- 会話の一覧の外の会話：Claude は `cc:<sessionId>`、Muse Code は `ms:<sessionId>`。開くだけでは記録に写さず、続きを送ったときに写す。元の記録（Claude Code・Muse Code 側）は書き換えない。外の会話の名前を変えたときは、userData/conversations/titles.json にだけ持ち（`history.rename`・`externalTitle`）、Muse Code の `session/rename` は使わない。続きを送って記録に写すとき、その名前を引き継ぐ。Muse Code 側の会話の名前は `firstUserPrompt`（最初の発言）を、自動の名前（`generatedName`・`name`）より先に使う。
+- Muse Code で、時間がたった会話の続きが `encrypted_content … expired` で止まったら、1回だけ `session.compact()` で要約し、終わったら同じ内容を送り直す（`src/main/muse.ts` の `recover`）。要約できなければ「新しい会話」を案内する。
 - Muse Code の会話でも、許可の確認（`onApproval`）は自動で答えず、画面のボタンで選んでもらう。選択肢は Muse Code が出したもの（`availableChoices`）だけを使う。
-- 使用状況：Claude は Agent SDK の `usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET`（実験的。名前や形が変わったら `src/main/claude.ts` の `usage` を直す）を、何も送らない入力（空の async generator）で起動して呼ぶ。モデルは呼ばない。Muse Code は `client.readUsage()` と `usage/changed` の通知。
+- 使用状況：Claude は Agent SDK の `usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET`（実験的。名前や形が変わったら `src/main/claude.ts` の `usage` を直す）を、何も送らない入力（空の async generator）で起動して呼ぶ。モデルは呼ばない。Muse Code は `client.readUsage()` と `usage/changed` の通知（Muse Code がモデルを呼んだときに届く）。最後に届いたものを userData/muse-usage.json に覚える。「最新にする」のときだけ、届いた情報が2分より古ければ `model/complete`（`maxTokens: 1`）を1回送ってから読む（利用枠をほんの少し使うので、自動ではしない）。
 - `@muse-code/sdk` は Muse Code 本体と同じ版どうしで使う前提。上げるときは package.json と `src/main/muse.ts` の `SDK_VERSION` を一緒に直す。
 - 画面の文言は日本語で、丁寧だけど堅苦しくない口調。エラーは、何が起きたかと直し方を書く。
 - `node_modules/electron/dist` の Electron 本体は手で入れたもの。消さない。

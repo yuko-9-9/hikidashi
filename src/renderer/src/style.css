@@ -322,3 +322,9 @@ header.top { box-shadow: inset 0 4px 0 var(--acct); }
 .color-hex { font-family: var(--mono); font-size: 12px; color: var(--muted); }
 .color-default { font-size: 11px; color: var(--muted); }
 .list-plain li .sub2.warn { color: var(--warn); }
+/* 会話の名前（押すと変えられる） */
+.conv-title-btn { border: 0; background: none; padding: 2px 6px; margin: 0 -6px; border-radius: 6px; cursor: text; color: inherit; font: inherit; font-size: 13px; font-weight: 600; text-align: left; display: inline-flex; align-items: center; gap: 4px; }
+.conv-title-btn:hover, .conv-title-btn:focus-visible { background: var(--surface-2); }
+.conv-edit { font-size: 11px; color: var(--muted); opacity: 0; }
+.conv-title-btn:hover .conv-edit, .conv-title-btn:focus-visible .conv-edit { opacity: 1; }
+.conv-title-input { min-width: 16em; max-width: 40ch; border: 1px solid var(--accent); border-radius: 6px; padding: 3px 6px; background: var(--bg); font-size: 13px; font-weight: 600; }

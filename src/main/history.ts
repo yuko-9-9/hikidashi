@@ -18,6 +18,10 @@ const dirty = new Set<string>();
 let timer: NodeJS.Timeout | null = null;
 
 const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// しごと机の外で話した会話（Claude Code は cc:、Muse Code は ms:）。名前を変えても元の記録は書き換えず、ここ（titles.json）にだけ持つ
+const EXT_RE = /^(cc|ms):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_TITLES = 1000;
+let titles: Record<string, string> = {};
 const now = () => new Date().toISOString();
 const META_KEYS = ['id', 'kind', 'title', 'titleSet', 'createdAt', 'updatedAt', 'sessionId', 'profileId', 'root'] as const;
 const metaOf = (o: ConvMeta): ConvMeta => Object.fromEntries(META_KEYS.map((k) => [k, o[k]])) as unknown as ConvMeta;
@@ -31,7 +35,15 @@ export function init(userDataDir: string): void {
     const a = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8'));
     index = Array.isArray(a) ? (a as ConvMeta[]).filter((m) => m && ID_RE.test(m.id) && KINDS.includes(m.kind)).map(metaOf) : [];
   } catch { index = []; }
+  try {
+    const t = JSON.parse(fs.readFileSync(path.join(dir, 'titles.json'), 'utf8'));
+    titles = {};
+    if (t && typeof t === 'object') for (const [k, v] of Object.entries(t)) if (EXT_RE.test(k) && typeof v === 'string' && v.trim()) titles[k] = v.slice(0, 80);
+  } catch { titles = {}; }
 }
+
+// 外の会話に、しごと机で付けた名前（無ければ空）
+export function externalTitle(id: string): string { return titles[String(id)] || ''; }
 
 function fileOf(id: string): string {
   if (!ID_RE.test(String(id))) throw new Error('会話のIDが正しくありません');
@@ -63,10 +75,12 @@ function clean(e: any): ConvEntry {
   return out as unknown as ConvEntry;
 }
 
-export function create(kind: ConvKind, { text = '', sessionId = '', profileId = '', root = '' }: { text?: string; sessionId?: string; profileId?: string; root?: string } = {}): ConvMeta {
+// fromExternal：外の会話（cc:・ms:）の続きを送って記録に写すとき。しごと机で付けた名前があれば、それを引き継ぐ
+export function create(kind: ConvKind, { text = '', sessionId = '', profileId = '', root = '', fromExternal = '' }: { text?: string; sessionId?: string; profileId?: string; root?: string; fromExternal?: string } = {}): ConvMeta {
   if (!KINDS.includes(kind)) throw new Error('不明な会話の種類です');
   const t = now();
-  const meta: ConvMeta = { id: crypto.randomUUID(), kind, title: titleFrom(text), titleSet: false, createdAt: t, updatedAt: t, sessionId: str(sessionId, 200), profileId: str(profileId, 200), root: str(root, 2000) };
+  const named = fromExternal ? externalTitle(fromExternal) : '';
+  const meta: ConvMeta = { id: crypto.randomUUID(), kind, title: named || titleFrom(text), titleSet: !!named, createdAt: t, updatedAt: t, sessionId: str(sessionId, 200), profileId: str(profileId, 200), root: str(root, 2000) };
   index.unshift(meta);
   logs.set(meta.id, { ...meta, entries: [] });
   prune(kind);
@@ -123,6 +137,13 @@ export function get(id: string): ConvLog | null {
 export function rename(id: string, title: string): RenameResult {
   const t = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 80);
   if (!t) return { ok: false, message: '名前が空です。' };
+  if (EXT_RE.test(String(id))) {
+    titles[String(id)] = t;
+    const keys = Object.keys(titles);
+    for (const k of keys.slice(0, Math.max(0, keys.length - MAX_TITLES))) delete titles[k];
+    try { writeAtomic(path.join(dir, 'titles.json'), JSON.stringify(titles)); } catch { return { ok: false, message: '名前を保存できませんでした。' }; }
+    return { ok: true, title: t };
+  }
   const meta = index.find((m) => m.id === id);
   if (!meta) return { ok: false, message: 'この会話は見つかりません。' };
   meta.title = t; meta.titleSet = true;

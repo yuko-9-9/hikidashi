@@ -138,7 +138,7 @@ function send({ text, context }: Partial<ClaudeSendPayload> = {}): Ok {
   let hid = logs.get(profile.id) || '';
   if (!hid || !history.get(hid)) {
     const imp = pendingImport.get(profile.id);
-    const meta = history.create('claude', { text: imp ? imp.title : q, sessionId: sessions.get(profile.id) || '', profileId: profile.id, root: cwd });
+    const meta = history.create('claude', { text: imp ? imp.title : q, sessionId: sessions.get(profile.id) || '', profileId: profile.id, root: cwd, fromExternal: imp ? `cc:${sessions.get(profile.id) || ''}` : '' });
     hid = meta.id;
     // Claude Code で話した会話の続きなら、それまでのやりとりも記録に写す
     if (imp) { for (const e of imp.entries) history.append(hid, e); pendingImport.delete(profile.id); }
@@ -268,7 +268,7 @@ async function codeSessions(): Promise<ExternalList> {
   const items: ConvMeta[] = [];
   for (const x of sarr(r.value)) {
     if (!x || !UUID_RE.test(sstr(x.sessionId)) || known.has(x.sessionId)) continue;
-    const title = clipTitle(x.customTitle || x.summary || x.firstPrompt);
+    const title = history.externalTitle(`cc:${x.sessionId}`) || clipTitle(x.customTitle || x.summary || x.firstPrompt);
     const cwd = sstr(x.cwd);
     codeInfo.set(x.sessionId, { title, cwd });
     const updatedAt = new Date(snum(x.lastModified) || snum(x.createdAt) || Date.now()).toISOString();
@@ -311,7 +311,7 @@ async function openCodeSession(sessionId: string): Promise<OpenResult> {
   const r = await runSessions(profile, ['messages', sessionId, ...(info.cwd ? [info.cwd] : [])]);
   if (!r.ok) return { ok: false, message: `この会話を読めませんでした：${r.message || ''}` };
   const entries = toEntries(r.value);
-  const log = { id: `cc:${sessionId}`, kind: 'claude' as const, source: 'claude-code' as const, title: info.title, entries, sessionId, profileId: profile.id, root: info.cwd, createdAt: '', updatedAt: '' };
+  const log = { id: `cc:${sessionId}`, kind: 'claude' as const, source: 'claude-code' as const, title: history.externalTitle(`cc:${sessionId}`) || info.title, entries, sessionId, profileId: profile.id, root: info.cwd, createdAt: '', updatedAt: '' };
   if (!info.cwd || !fs.existsSync(info.cwd)) {
     return { ok: true, log, readonly: true, note: `Claude Code（Codeタブ・ターミナル）で話した会話です。話したフォルダ（${info.cwd || '不明'}）が見つからないので、表示だけしています。` };
   }

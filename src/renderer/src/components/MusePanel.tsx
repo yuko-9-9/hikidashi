@@ -6,6 +6,7 @@ import type { ApprovalView, ConvEntry, ConvLog, MuseItemView, PublicSettings, Qu
 import { autosize, desk, DOW, hm } from '../lib/format';
 import { Markdown } from '../lib/Markdown';
 import { HistoryPanel } from './HistoryPanel';
+import { ConvTitle } from './ConvTitle';
 import { XTerm } from './XTerm';
 import type { TermHandle } from './XTerm';
 
@@ -286,6 +287,7 @@ export function MusePanel({ ref, active, settings, onShowMe }: {
       }),
       m.onEnded(({ message }) => { setConn({ connected: false, version: '' }); setBusy(false); dispatch({ t: 'notice', text: message }); }),
       m.onProblem(({ message }) => dispatch({ t: 'err', text: message })),
+      m.onNotice(({ message }) => dispatch({ t: 'notice', text: message })),
       m.onHistory(({ id, title }) => setHist((h) => ({ ...h, current: id, title }))),
     ];
     return () => { for (const off of offs) off(); };
@@ -404,7 +406,7 @@ export function MusePanel({ ref, active, settings, onShowMe }: {
           <button className="seg-btn" type="button" aria-pressed={view === 'term'} onClick={() => setView('term')}>端末</button>
         </div>
         <button className="btn small chat-only" type="button" hidden={view !== 'chat'} aria-expanded={histOpen} aria-controls="muse-hist" onClick={() => setHistOpen((o) => !o)}>会話の一覧</button>
-        <span className="conv-title chat-only" id="muse-title" hidden={view !== 'chat'}>{hist.title || '新しい会話'}</span>
+        {view === 'chat' && <ConvTitle domId="muse-title" convId={hist.current} title={hist.title} onRenamed={(title) => setHist((h) => ({ ...h, title }))} />}
         <button className="btn primary term-only" type="button" hidden={view !== 'term'} disabled={term.running} onClick={startTerm}>Muse Codeを起動</button>
         <button className="btn term-only" type="button" hidden={view !== 'term'} disabled={!term.running} onClick={() => termRef.current?.kill()}>終了</button>
         <span className="where" id="muse-where">{settings.museDir}</span>

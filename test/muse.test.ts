@@ -1,7 +1,7 @@
-'use strict';
 // Muse Code の会話表示の試験（Muse Code は起動せず、画面に送る形と決まりごとを確かめる）。npm test で実行。
-const assert = require('assert');
-const muse = require('../src/muse');
+import assert from 'node:assert';
+import * as muse from '../src/main/muse';
+import type { Settings } from '../src/main/store';
 const t = muse._test;
 
 (async () => {
@@ -78,7 +78,7 @@ const t = muse._test;
   assert.deepStrictEqual(t.shapeUsage(null).rows, []);
 
   // ---------- 送る前の確かめ（Muse Code は起動しない） ----------
-  muse.init(() => {}, { get: () => ({ museDir: '~', museCmd: 'muse' }) });
+  muse.init(() => {}, { get: () => ({ museDir: '~', museCmd: 'muse' }) as unknown as Settings });
   assert.strictEqual((await muse.send({ text: '   ' })).ok, false, '空の発言は送らない');
   assert.strictEqual(muse.answerApproval('nope', 'allow_once').ok, false, '知らない確認には答えない');
   assert.strictEqual((await muse.answerQuestion('nope', [])).ok, false);

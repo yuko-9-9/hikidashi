@@ -1,7 +1,6 @@
-'use strict';
 // 左の欄の「Claude経由」の処理の試験（Claude もネットも呼ばず、整形と決まりごとを確かめる）。npm test で実行。
-const assert = require('assert');
-const claude = require('../src/claude');
+import assert from 'node:assert';
+import * as claude from '../src/main/claude';
 const t = claude._test;
 
 // ---------- 環境変数：親の Claude Code やAPIキーの変数は渡さない ----------
@@ -39,7 +38,8 @@ assert.deepStrictEqual(t.calendarInput(new Date(2026, 11, 31, 9)), { startTime: 
 const props = { assignee: '担当者', status: 'ステータス', done: '完了', due: '対応期日' };
 const plan = {
   now,
-  kinds: { calendar: { fetch: true }, chatwork: { fetch: true }, notion: { fetch: true, userId: '119d872b-594c-810b-99cd-0002f424b85f', props, sources: [{ id: '54aa2d51-5076-8355-9ded-87ffdd9eed9a', name: 'ISO' }] } },
+  profileId: 'default',
+  kinds: { calendar: { key: 'c', fetch: true }, chatwork: { key: 'w', fetch: true }, notion: { key: 'n', fetch: true, userId: '119d872b-594c-810b-99cd-0002f424b85f', props, sources: [{ id: '54aa2d51-5076-8355-9ded-87ffdd9eed9a', name: 'ISO' }] } },
 };
 const canon = t.leftCanonical(plan);
 assert.deepStrictEqual(canon('calendar', 'list_events', { startTime: '2020-01-01' }), t.calendarInput(now));
@@ -60,7 +60,7 @@ assert.strictEqual(canon('notion', 'notion-create-pages', {}), null, '書き込�
 // ---------- 答えの形と質問文 ----------
 const schema = t.leftSchema(['calendar', 'notion']);
 assert.deepStrictEqual(schema.required, ['calendar', 'notion']);
-assert.strictEqual(schema.properties.chatwork, undefined);
+assert.strictEqual((schema.properties as Record<string, unknown>).chatwork, undefined);
 assert.ok(t.leftValidate({ calendar: { events: [] }, notion: { sources: [] } }, ['calendar', 'notion']));
 assert.ok(!t.leftValidate({ calendar: { events: [] } }, ['calendar', 'notion']));
 const p = t.leftPrompt(plan, ['calendar', 'notion']);

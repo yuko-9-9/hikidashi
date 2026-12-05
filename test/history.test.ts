@@ -1,10 +1,10 @@
-'use strict';
-// 会話の記録（history.js）の試験。一時フォルダに書いて、読み直せるかを確かめる。npm test で実行。
-const assert = require('assert');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const history = require('../src/history');
+// 会話の記録（history.ts）の試験。一時フォルダに書いて、読み直せるかを確かめる。npm test で実行。
+import assert from 'node:assert';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import * as history from '../src/main/history';
+import type { ConvEntry, ConvKind } from '../src/shared/types';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shigoto-hist-'));
 try {
@@ -25,7 +25,7 @@ try {
 
   const b = history.create('muse', { text: 'Museの会話', sessionId: 'm-1', root: '/tmp/y' });
   history.upsert(b.id, { id: 'i1', role: 'muse', text: '途中', status: 'inProgress' });
-  history.upsert(b.id, { id: 'i1', role: 'muse', text: '途中まで書いた返事', status: 'completed', bogus: 'x' });
+  history.upsert(b.id, { id: 'i1', role: 'muse', text: '途中まで書いた返事', status: 'completed', bogus: 'x' } as Partial<ConvEntry>);
   history.upsert(b.id, { id: 't1', role: 'tool', label: 'Read', detail: 'a.js', status: 'completed' });
 
   assert.deepStrictEqual(history.list('claude').map((m) => m.title), ['一つ目の会話']);
@@ -41,7 +41,7 @@ try {
   const gb = history.get(b.id);
   assert.strictEqual(gb.entries.length, 2, '同じ id は上書きする');
   assert.strictEqual(gb.entries[0].text, '途中まで書いた返事');
-  assert.strictEqual(gb.entries[0].bogus, undefined, '決まった項目だけ残す');
+  assert.strictEqual((gb.entries[0] as unknown as Record<string, unknown>).bogus, undefined, '決まった項目だけ残す');
 
   // 名前の変更と削除
   assert.strictEqual(history.rename(a.id, '  予定の相談  ').title, '予定の相談');
@@ -52,7 +52,7 @@ try {
   assert.strictEqual(fs.existsSync(path.join(tmp, 'conversations', `${b.id}.json`)), false);
   assert.strictEqual(history.remove('../../etc/passwd').ok, false, 'おかしな id は受け付けない');
   assert.strictEqual(history.get('../../etc/passwd'), null);
-  assert.throws(() => history.create('other', { text: 'x' }));
+  assert.throws(() => history.create('other' as ConvKind, { text: 'x' }));
 
   history.flush();
   history.init(tmp);

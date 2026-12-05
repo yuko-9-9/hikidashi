@@ -1,0 +1,182 @@
+// 左の欄：今日の予定・Chatwork・Notion の担当タスク。
+import type { ReactNode } from 'react';
+import type { CalEvent, ChatworkData, NotionList } from '../../../shared/types';
+import { AcctChip, useAccount } from '../lib/account';
+import { desk, hm, isHttps, ymd } from '../lib/format';
+import { PLAIN_LOADING } from '../lib/useLeftData';
+import type { LeftData, PaneState } from '../lib/useLeftData';
+
+function LinkBtn({ label, url, cls = 'item' }: { label: string; url: string; cls?: string }) {
+  const ok = isHttps(url);
+  return <button type="button" className={cls} disabled={!ok} onClick={ok ? () => desk().openExternal(url) : undefined}>{label}</button>;
+}
+
+function Stamp<T>({ pane }: { pane: PaneState<T> }) {
+  if (pane.loading) return <span className="stamp">Claudeで読み込み中…</span>;
+  if (!pane.stamp) return <span className="stamp" />;
+  const st = pane.stamp;
+  return (
+    <span className="stamp" title={pane.failMsg || ''}>
+      {`${hm(new Date(st.at))} 更新`}
+      {st.via === 'claude' && <AcctChip profileId={st.profileId} text={(k) => `${k}のClaude経由`} />}
+      {pane.failMsg != null && '・更新できませんでした'}
+    </span>
+  );
+}
+
+function Section<T>({ title, pane, children }: { title: string; pane: PaneState<T>; children: ReactNode }) {
+  const { kindOf } = useAccount();
+  // どのアカウントの Claude で読んだかを、札と欄の左の線の色で見せる
+  const acct = pane.stamp?.via === 'claude' ? kindOf(pane.stamp.profileId) : undefined;
+  return (
+    <section className="sec" data-acct={acct}>
+      <div className="sec-head"><h2>{title}</h2><Stamp pane={pane} /></div>
+      {children}
+    </section>
+  );
+}
+
+// 中身が無いとき：理由か案内を出す。設定で直せるものには「設定を開く」を付ける
+function Placeholder<T>({ pane, onSettings }: { pane: PaneState<T>; onSettings: () => void }) {
+  const e = pane.error;
+  if (!e) return pane.note ? <p className="note">{pane.note}</p> : null;
+  const setup = e.code === 'not_configured' || e.code === 'setup';
+  const fixable = setup || e.code === 'not_logged_in' || e.code === 'no_connector';
+  return (
+    <>
+      <p className={setup ? 'note' : 'note err'}>{e.message}</p>
+      {fixable && <button className="btn small" type="button" onClick={onSettings}>設定を開く</button>}
+    </>
+  );
+}
+
+function Calendar({ events, now }: { events: CalEvent[]; now: Date }) {
+  if (!events.length) return <p className="note">今日の予定はありません。</p>;
+  const items: ReactNode[] = [];
+  let lineDrawn = false;
+  events.forEach((raw, i) => {
+    const start = new Date(raw.start);
+    const end = raw.end ? new Date(raw.end) : null;
+    if (!raw.allDay && !lineDrawn && start > now) {
+      items.push(<li key="now"><div className="nowline">{`いま ${hm(now)}`}</div></li>);
+      lineDrawn = true;
+    }
+    const cls: string[] = [];
+    if (!raw.allDay && end && end <= now) cls.push('past');
+    if (!raw.allDay && end && start <= now && now < end) { cls.push('now'); lineDrawn = true; }
+    const meta: ReactNode[] = [];
+    if (!raw.allDay && end) meta.push(<span key="e">{`〜${hm(end)}`}</span>);
+    if (raw.location) meta.push(<span key="l">{raw.location}</span>);
+    if (isHttps(raw.join)) meta.push(<LinkBtn key="j" label="会議に入る" url={raw.join} cls="linkish" />);
+    items.push(
+      <li key={i} className={cls.join(' ') || undefined}>
+        <div className="t">{raw.allDay ? '終日' : hm(start)}</div>
+        <div className="ev">
+          <div className="title">{raw.title}</div>
+          {meta.length > 0 && <div className="meta">{meta}</div>}
+        </div>
+      </li>,
+    );
+  });
+  return <ul className="tl">{items}</ul>;
+}
+
+function Chatwork({ cw }: { cw: ChatworkData }) {
+  const now = Date.now() / 1000;
+  return (
+    <>
+      <div className="sub">未読のあるチャット</div>
+      {!cw.rooms.length ? <p className="note">未読はありません。</p> : (
+        <ul className="list">
+          {cw.rooms.map((r) => (
+            <li key={r.id}>
+              <div className="main"><LinkBtn label={r.name || '（名前なし）'} url={`https://www.chatwork.com/#!rid${encodeURIComponent(r.id)}`} /></div>
+              {r.mention > 0 && <span className="pill mention">{`To ${r.mention}`}</span>}
+              <span className="pill">{`未読 ${r.unread}`}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="sub">自分のタスク</div>
+      {!cw.tasks.length ? <p className="note">未完了のタスクはありません。</p> : (
+        <ul className="list">
+          {cw.tasks.map((t) => {
+            const body = t.body || '（本文なし）';
+            const url = t.roomId ? `https://www.chatwork.com/#!rid${encodeURIComponent(t.roomId)}${t.messageId ? `-${encodeURIComponent(t.messageId)}` : ''}` : '';
+            const d = t.limit ? new Date(t.limit * 1000) : null;
+            return (
+              <li key={t.id}>
+                <div className="main">
+                  <LinkBtn label={body.length > 70 ? `${body.slice(0, 70)}…` : body} url={url} />
+                  {t.roomName && <div className="meta">{t.roomName}</div>}
+                </div>
+                {d && <span className={`due${t.limit < now ? ' over' : ''}`}>{`${d.getMonth() + 1}/${d.getDate()}`}</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function Notion({ lists }: { lists: NotionList[] }) {
+  const todayStr = ymd(new Date());
+  return (
+    <>
+      {lists.map((src) => (
+        <div key={src.id}>
+          {lists.length > 1 && <div className="sub">{src.name || 'タスクリスト'}</div>}
+          {src.error ? <p className="note err">{src.error}</p>
+            : !src.items?.length ? <p className="note">担当の未完了タスクはありません。</p>
+              : (
+                <ul className="list">
+                  {src.items.map((t, i) => {
+                    const ds = t.due ? t.due.slice(0, 10) : '';
+                    const [, m, d] = ds.split('-');
+                    return (
+                      <li key={i}>
+                        <div className="main">
+                          <LinkBtn label={t.title} url={t.url} />
+                          <div className="meta">{t.status || 'ステータス未設定'}</div>
+                        </div>
+                        {ds && <span className={`due${ds < todayStr ? ' over' : ''}`}>{`${Number(m)}/${Number(d)}`}</span>}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+        </div>
+      ))}
+    </>
+  );
+}
+
+export function Rail({ left, now, onSettings }: { left: LeftData; now: Date; onSettings: () => void }) {
+  const { cal, cw, notion } = left;
+  return (
+    <aside className="rail" aria-label="今日の情報">
+      <div className="rail-head">
+        <span className="rail-title">今日の情報</span>
+        <button className="btn small" id="reload" type="button" onClick={() => left.loadAll({ force: true })}
+          title="予定・Chatwork・Notionを今すぐ取り直します。Claude経由の欄は1〜2分かかります（ふだんは自動で取り直しています）">左の欄を更新</button>
+      </div>
+      <Section title="今日の予定" pane={cal}>
+        {cal.value ? <Calendar events={cal.value} now={now} /> : <Placeholder pane={cal} onSettings={onSettings} />}
+      </Section>
+      <Section title="Chatwork" pane={cw}>
+        {cw.value ? <Chatwork cw={cw.value} /> : (
+          <>
+            <div className="sub">未読のあるチャット</div>
+            <Placeholder pane={cw} onSettings={onSettings} />
+            <div className="sub">自分のタスク</div>
+            {!cw.error && cw.note === PLAIN_LOADING && <p className="note">{PLAIN_LOADING}</p>}
+          </>
+        )}
+      </Section>
+      <Section title="Notionの担当タスク" pane={notion}>
+        {notion.value ? <Notion lists={notion.value} /> : <Placeholder pane={notion} onSettings={onSettings} />}
+      </Section>
+    </aside>
+  );
+}

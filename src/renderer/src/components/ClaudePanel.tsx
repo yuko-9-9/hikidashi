@@ -1,0 +1,224 @@
+// Claude 欄：右上で選んでいるアカウントの Claude と話す。読む以外の操作は毎回ここで許可を聞く。
+import { useEffect, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import type { Ref } from 'react';
+import type { ConvLog, PublicSettings } from '../../../shared/types';
+import { AcctChip } from '../lib/account';
+import { autosize, desk, toolLabel } from '../lib/format';
+import { Markdown } from '../lib/Markdown';
+import { HistoryPanel } from './HistoryPanel';
+
+type Tail = { cls: 'err' | 'status'; text: string };
+type Item =
+  | { k: 'user'; id: number; text: string }
+  | { k: 'bot'; id: number; tools: string[]; text: string; thinking: boolean; tail: Tail[] }
+  | { k: 'perm'; id: number; permId: string; tool: string; detail: string; result: string | null }
+  | { k: 'note'; id: number; text: string };
+interface State { items: Item[]; cur: number | null; seq: number }
+type Action =
+  | { t: 'reset' }
+  | { t: 'replay'; log: ConvLog }
+  | { t: 'user'; text: string }
+  | { t: 'delta'; text: string }
+  | { t: 'tool'; name: string }
+  | { t: 'perm'; permId: string; tool: string; detail: string }
+  | { t: 'permResult'; permId: string; text: string; onlyOpen?: boolean }
+  | { t: 'tail'; tail: Tail; endTurn?: boolean }
+  | { t: 'settle' }
+  | { t: 'idle' }
+  | { t: 'note'; text: string };
+
+const PROBLEM: Record<string, string> = {
+  authentication_failed: 'このアカウントでログインできていません。設定の「ログイン」から /login してください。',
+  oauth_org_not_allowed: 'このアカウントの組織では、ここからClaudeを使えない設定になっています。',
+  billing_error: 'プランか支払いの状態のため使えません。claude.aiの設定を確認してください。',
+  rate_limit: '利用上限に達しました。時間をおいて送ってください。',
+  overloaded: 'Claudeが混み合っています。少し待って送ってください。',
+  account_on_hold: 'アカウントが保留中になっています。',
+};
+
+// 返事を書いている吹き出しが無ければ作る
+function withBot(s: State, fn: (b: Extract<Item, { k: 'bot' }>) => Extract<Item, { k: 'bot' }>): State {
+  let { items, cur, seq } = s;
+  if (cur == null) {
+    cur = ++seq;
+    items = [...items, { k: 'bot', id: cur, tools: [], text: '', thinking: true, tail: [] }];
+  }
+  return { seq, cur, items: items.map((it) => (it.id === cur && it.k === 'bot' ? fn(it) : it)) };
+}
+
+function reducer(s: State, a: Action): State {
+  switch (a.t) {
+    case 'reset': return { items: [], cur: null, seq: s.seq };
+    case 'replay': {
+      let seq = s.seq;
+      const items: Item[] = [];
+      for (const e of a.log.entries) {
+        if (e.role === 'user') items.push({ k: 'user', id: ++seq, text: e.text || '' });
+        else if (e.role === 'assistant') items.push({ k: 'bot', id: ++seq, tools: e.tools || [], text: e.text || '', thinking: false, tail: e.error ? [{ cls: 'err', text: e.error }] : [] });
+      }
+      return { items, cur: null, seq };
+    }
+    case 'user': {
+      const u = s.seq + 1;
+      const b = s.seq + 2;
+      return { seq: b, cur: b, items: [...s.items, { k: 'user', id: u, text: a.text }, { k: 'bot', id: b, tools: [], text: '', thinking: true, tail: [] }] };
+    }
+    case 'delta': return withBot(s, (b) => ({ ...b, thinking: false, text: b.text + a.text }));
+    case 'tool': return withBot(s, (b) => ({ ...b, tools: [...b.tools, a.name], text: b.text && !b.text.endsWith('\n\n') ? `${b.text}\n\n` : b.text }));
+    case 'perm': return { ...s, seq: s.seq + 1, items: [...s.items, { k: 'perm', id: s.seq + 1, permId: a.permId, tool: a.tool, detail: a.detail, result: null }] };
+    case 'permResult':
+      return { ...s, items: s.items.map((it) => (it.k === 'perm' && it.permId === a.permId && (!a.onlyOpen || it.result == null) ? { ...it, result: a.text } : it)) };
+    case 'tail': {
+      const n = withBot(s, (b) => ({ ...b, thinking: false, tail: [...b.tail, a.tail] }));
+      return a.endTurn ? { ...n, cur: null } : n;
+    }
+    case 'settle': return withBot(s, (b) => ({ ...b, thinking: false }));
+    case 'idle': return { ...s, cur: null, items: s.items.map((it) => (it.id === s.cur && it.k === 'bot' ? { ...it, thinking: false } : it)) };
+    case 'note': return { ...s, seq: s.seq + 1, items: [...s.items, { k: 'note', id: s.seq + 1, text: a.text }] };
+    default: return s;
+  }
+}
+
+export interface ClaudeHandle { reset(): Promise<void>; isBusy(): boolean }
+
+export function ClaudePanel({ ref, active, settings, onShareCtx, contextText }: {
+  ref?: Ref<ClaudeHandle>;
+  active: boolean;
+  settings: PublicSettings;
+  onShareCtx(on: boolean): void;
+  contextText(): string;
+}) {
+  const [st, dispatch] = useReducer(reducer, { items: [], cur: null, seq: 0 });
+  const [busy, setBusy] = useState(false);
+  const [text, setText] = useState('');
+  const [hist, setHist] = useState({ current: '', readonly: false, title: '' });
+  const [histOpen, setHistOpen] = useState(false);
+  const chatRef = useRef<HTMLDivElement>(null);
+  const askRef = useRef<HTMLTextAreaElement>(null);
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+
+  useLayoutEffect(() => { const c = chatRef.current; if (c) c.scrollTop = c.scrollHeight; }, [st.items]);
+
+  useEffect(() => {
+    const c = desk().claude;
+    const offs = [
+      c.onDelta(({ text: t }) => dispatch({ t: 'delta', text: t })),
+      c.onTool(({ name }) => dispatch({ t: 'tool', name })),
+      c.onPermission(({ id, tool, detail }) => dispatch({ t: 'perm', permId: id, tool, detail })),
+      c.onPermissionClosed(({ id }) => dispatch({ t: 'permResult', permId: id, text: '取り消されました。', onlyOpen: true })),
+      c.onProblem(({ code, message, stderr }) => {
+        if (code === 'cancelled') { dispatch({ t: 'tail', tail: { cls: 'status', text: '止めました。' } }); return; }
+        let msg = PROBLEM[code] || message || '途中で止まりました。もう一度送ってください。';
+        if (/login|log in|authenticat|API key/i.test(`${message || ''} ${stderr || ''}`) && !PROBLEM[code]) msg = 'このアカウントでログインできていないようです。設定の「ログイン」から /login してください。';
+        dispatch({ t: 'tail', tail: { cls: 'err', text: msg } });
+      }),
+      c.onDone(({ ok, subtype }) => {
+        if (!ok && subtype && subtype !== 'success') {
+          const msg = subtype === 'error_max_turns' ? '手順が長くなりすぎたので止まりました。続けるなら「続けて」と送ってください。' : '最後まで答えられませんでした。';
+          dispatch({ t: 'tail', tail: { cls: 'err', text: msg } });
+        } else dispatch({ t: 'settle' });
+      }),
+      c.onIdle(() => { dispatch({ t: 'idle' }); setBusy(false); askRef.current?.focus(); }),
+      c.onHistory(({ id, title }) => setHist((h) => ({ ...h, current: id, title }))),
+    ];
+    return () => { for (const off of offs) off(); };
+  }, []);
+
+  const reset = async () => {
+    await desk().claude.newChat();
+    dispatch({ t: 'reset' });
+    setHist({ current: '', readonly: false, title: '' });
+  };
+  useImperativeHandle(ref, () => ({ reset, isBusy: () => busyRef.current }));
+
+  const send = async () => {
+    const q = text.trim();
+    if (!q || busy || hist.readonly) return;
+    dispatch({ t: 'user', text: q });
+    setText('');
+    requestAnimationFrame(() => autosize(askRef.current));
+    setBusy(true);
+    const r = await desk().claude.send({ text: q, context: settings.shareCtx ? contextText() : '' });
+    if (!r.ok) { dispatch({ t: 'tail', tail: { cls: 'err', text: r.message || '送れませんでした。' }, endTurn: true }); setBusy(false); }
+  };
+
+  const pick = async (id: string): Promise<string | null> => {
+    if (busy) return '返事の途中なので開けません。止めてから選んでください。';
+    const r = await desk().claude.open(id);
+    if (!r.ok || !r.log) return r.message || 'この会話は開けませんでした。';
+    dispatch({ t: 'replay', log: r.log });
+    if (r.note) dispatch({ t: 'note', text: r.note });
+    setHist({ current: r.log.id, title: r.log.title, readonly: !!r.readonly });
+    setHistOpen(false);
+    if (!r.readonly) setTimeout(() => askRef.current?.focus(), 0);
+    return null;
+  };
+
+  const answer = (permId: string, tool: string, allow: boolean) => {
+    desk().claude.answer(permId, allow);
+    dispatch({ t: 'permResult', permId, text: `${allow ? '許可しました' : '許可しませんでした'}：${toolLabel(tool)}` });
+  };
+
+  return (
+    <section className={`panel${active ? ' on' : ''}`} id="p-claude" role="tabpanel" aria-labelledby="tab-claude">
+      <div className="term-bar">
+        <button className="btn small" type="button" aria-expanded={histOpen} aria-controls="claude-hist" onClick={() => setHistOpen((o) => !o)}>会話の一覧</button>
+        <span className="conv-title" id="claude-title">{hist.title || '新しい会話'}</span>
+        <span className="spacer" />
+        <AcctChip id="claude-acct" text={(k, p) => `${k}のClaude${p ? `（${p.name}）` : ''}`} />
+      </div>
+      <div className="chat" id="chat" ref={chatRef}>
+        {!st.items.length && (
+          <div className="empty-chat">
+            <p>ここで聞いたことは、右上で選んでいるアカウントのClaudeが答えます。claude.aiでつないだコネクタも使えます。</p>
+            <p>ファイルの変更やコマンドの実行など、読む以外のことをするときは、その都度ここで許可を聞きます。</p>
+          </div>
+        )}
+        {st.items.map((it) => {
+          if (it.k === 'user') return <div key={it.id} className="msg user">{it.text}</div>;
+          if (it.k === 'note') return <div key={it.id} className="hist-note">{it.text}</div>;
+          if (it.k === 'perm') {
+            return (
+              <div key={it.id} className="ask-card" data-id={it.permId}>
+                {it.result != null ? <div className="status">{it.result}</div> : (
+                  <>
+                    <div className="what">{`Claudeが「${toolLabel(it.tool)}」を使おうとしています`}</div>
+                    {it.detail && <pre>{it.detail}</pre>}
+                    <div className="row">
+                      <button className="btn primary" type="button" autoFocus onClick={() => answer(it.permId, it.tool, true)}>許可する</button>
+                      <button className="btn" type="button" onClick={() => answer(it.permId, it.tool, false)}>許可しない</button>
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          }
+          return (
+            <div key={it.id} className="msg bot">
+              {it.tools.length > 0 && <div className="tools">{it.tools.map((n, i) => <span key={i} className="tool-chip">{toolLabel(n)}</span>)}</div>}
+              <div><Markdown text={it.text} /></div>
+              {it.thinking && <div className="status">考えています…</div>}
+              {it.tail.map((x, i) => <div key={i} className={x.cls}>{x.text}</div>)}
+            </div>
+          );
+        })}
+      </div>
+      <div className={`composer${hist.readonly ? ' readonly' : ''}`}>
+        <textarea id="ask" ref={askRef} rows={2} placeholder="Claudeに聞く（Enterで改行、⌘Enterで送る）" value={text} disabled={hist.readonly}
+          onChange={(e) => { setText(e.target.value); autosize(e.target); }}
+          onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } }} />
+        <div className="row">
+          <label><input type="checkbox" checked={!!settings.shareCtx} onChange={(e) => onShareCtx(e.target.checked)} /> 今日の予定とタスクを添える</label>
+          <span className="spacer" />
+          <button className="btn" type="button" onClick={reset}>新しい会話</button>
+          <button className="btn" type="button" hidden={!busy} onClick={() => desk().claude.stop()}>止める</button>
+          <button className="btn primary" id="send" type="button" disabled={busy || hist.readonly} onClick={send}>送る</button>
+        </div>
+      </div>
+      <HistoryPanel kind="claude" open={histOpen} current={hist.current} onClose={() => setHistOpen(false)} onPick={pick}
+        onRemoved={(id) => { if (id === hist.current) reset(); }}
+        onRenamed={(id, title) => { if (id === hist.current) setHist((h) => ({ ...h, title })); }} />
+    </section>
+  );
+}

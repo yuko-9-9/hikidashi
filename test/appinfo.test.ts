@@ -1,10 +1,9 @@
-'use strict';
-// しごと机そのものの情報（appinfo.js）の試験。一時フォルダに .git と package.json を作って確かめる。npm test で実行。
-const assert = require('assert');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const a = require('../src/appinfo');
+// しごと机そのものの情報（appinfo.ts）の試験。一時フォルダに .git と package.json を作って確かめる。npm test で実行。
+import assert from 'node:assert';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import * as a from '../src/main/appinfo';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shigoto-app-'));
 (async () => {

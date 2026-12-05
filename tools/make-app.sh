@@ -1,6 +1,6 @@
 #!/bin/bash
 # しごと机を、ダブルクリックで開ける Mac のアプリ（しごと机.app）にする。
-# できるアプリは、このフォルダのコードをそのまま読むので、コードを直したあとは開き直すだけで反映される。
+# できるアプリは、このフォルダのコードを組み立てたもの（out/）を読む。コードを直したあとは、開き直すと組み立て直して反映される。
 # 作り直しが要るのは、このフォルダを移したとき・Electron の版を上げたとき・アイコンを変えたときだけ。
 # 使い方：このフォルダで  npm run app
 set -euo pipefail
@@ -17,21 +17,24 @@ LSREG=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchService
 if [ "$(uname)" != "Darwin" ]; then echo "Mac のターミナルで実行してください。"; exit 1; fi
 if [ ! -d "$SRC" ]; then echo "Electron が見つかりません。先にこのフォルダで npm install を実行してください。"; exit 1; fi
 if [ ! -f "$ICON" ]; then echo "アイコン（build/icon.png）が見つかりません。"; exit 1; fi
+if [ ! -f "$ROOT/node_modules/electron-vite/bin/electron-vite.js" ]; then echo "組み立ての部品が見つかりません。先にこのフォルダで npm install を実行してください。"; exit 1; fi
 if pgrep -f "$APP/Contents/MacOS/" >/dev/null 2>&1; then
   echo "しごと机.app が開いています。終了（⌘Q）してから、もう一度実行してください。"; exit 1
 fi
 
+echo "しごと机を組み立てています…"
+(cd "$ROOT" && npm run build --silent)
 echo "しごと机.app を作っています…"
 mkdir -p "$APPS"
 rm -rf "$APP"
 ditto "$SRC" "$APP"
 
-# 中身：このフォルダの src/main.js を読むだけの起動役を入れる
+# 中身：このフォルダの out/main/index.js（組み立てたもの）を読むだけの起動役を入れる
 RES="$APP/Contents/Resources"
 rm -f "$RES/default_app.asar"
 mkdir -p "$RES/app"
-ROOT_JSON="$(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$ROOT")"
 VERSION="$(node -p 'require(process.argv[1]).version' "$ROOT/package.json")"
+node -e 'process.stdout.write(JSON.stringify({ root: process.argv[1] }))' "$ROOT" > "$RES/app/root.json"
 
 cat > "$RES/app/package.json" <<EOF
 {
@@ -43,22 +46,53 @@ cat > "$RES/app/package.json" <<EOF
 }
 EOF
 
-cat > "$RES/app/index.js" <<EOF
+cat > "$RES/app/index.js" <<'EOF'
 'use strict';
-// しごと机の起動役（tools/make-app.sh が作ったもの）。コードは次のフォルダのものをそのまま使う。
+// しごと机の起動役（tools/make-app.sh が作ったもの）。コードは root.json のフォルダのものをそのまま使う。
+// 組み立てたもの（out/）が無いか、src・package.json より古いときは、先に組み立て直してから開く。
 const fs = require('fs');
 const path = require('path');
-const root = $ROOT_JSON;
-const main = path.join(root, 'src', 'main.js');
-if (fs.existsSync(main)) {
-  process.env.SHIGOTO_LAUNCHER = '1';
-  require(main);
-} else {
+const { execFileSync } = require('child_process');
+const { root } = require('./root.json');
+const main = path.join(root, 'out', 'main', 'index.js');
+const cli = path.join(root, 'node_modules', 'electron-vite', 'bin', 'electron-vite.js');
+
+function newest(p) {
+  let t = 0;
+  try {
+    const st = fs.statSync(p);
+    if (!st.isDirectory()) return st.mtimeMs;
+    for (const name of fs.readdirSync(p)) if (!name.startsWith('.')) t = Math.max(t, newest(path.join(p, name)));
+  } catch { /* 無いものは数えない */ }
+  return t;
+}
+function stale() {
+  if (!fs.existsSync(main)) return true;
+  const built = fs.statSync(main).mtimeMs;
+  return newest(path.join(root, 'src')) > built || newest(path.join(root, 'package.json')) > built;
+}
+function fail(message) {
   const { app, dialog } = require('electron');
-  app.whenReady().then(() => {
-    dialog.showErrorBox('しごと机', 'しごと机のフォルダが見つかりません：' + root + '\\nフォルダを移したときは、移した先で npm run app をもう一度実行してください。');
-    app.quit();
-  });
+  app.whenReady().then(() => { dialog.showErrorBox('しごと机', message); app.quit(); });
+}
+
+if (!fs.existsSync(path.join(root, 'package.json'))) {
+  fail(`しごと机のフォルダが見つかりません：${root}\nフォルダを移したときは、移した先で npm run app をもう一度実行してください。`);
+} else {
+  let built = true;
+  if (stale()) {
+    try {
+      execFileSync(process.execPath, [cli, 'build'], { cwd: root, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore', timeout: 5 * 60000 });
+    } catch { built = false; }
+  }
+  if (!fs.existsSync(main)) {
+    fail(`しごと机を組み立てられませんでした。ターミナルで ${root} に移って npm install と npm run build を実行してから、もう一度開いてください。`);
+  } else {
+    process.env.SHIGOTO_LAUNCHER = '1';
+    process.env.SHIGOTO_ROOT = root;
+    if (!built) process.env.SHIGOTO_BUILD_FAILED = '1'; // 前に組み立てたもので開く（画面にお知らせを出す）
+    require(main);
+  }
 }
 EOF
 

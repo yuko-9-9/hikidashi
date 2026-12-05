@@ -1,15 +1,18 @@
-'use strict';
 // アプリの中の端末。Muse Code 用と、Claude アカウントのログイン用の2つを扱う。
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { IPty } from 'node-pty';
+import type { Emit, Ok, TermId, TermStartOpts } from '../shared/types';
+import type { StoreLike } from './claude';
+import { binPath, cleanEnv, expandHome } from './claude';
 
 // node-pty は端末を開くときに spawn-helper を実行する。npm の入れ方によっては実行権限が付かず、
 // 「posix_spawnp failed」で端末が開けないので、起動時に権限を付けておく。
 // .app にしたときは asar の外（app.asar.unpacked）にあるものを使う。
-function ensureSpawnHelper() {
+function ensureSpawnHelper(): void {
   if (process.platform === 'win32') return;
-  let root;
+  let root: string;
   try { root = path.dirname(require.resolve('node-pty/package.json')); } catch { return; }
   root = root.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
   for (const dir of [`prebuilds/${process.platform}-${process.arch}`, 'build/Release', 'build/Debug']) {
@@ -22,57 +25,57 @@ function ensureSpawnHelper() {
 }
 ensureSpawnHelper();
 
-let pty = null;
-try { pty = require('node-pty'); } catch (e) { pty = null; }
+// 部品が入っていなくてもアプリ全体は動くように、ここだけ読み込みに失敗しても続ける
+let pty: typeof import('node-pty') | null = null;
+try { pty = require('node-pty') as typeof import('node-pty'); } catch { pty = null; }
 
-let emit = () => {};
-let store = null;
-let claude = null;
-const sessions = new Map(); // id -> pty
+let emit: Emit = () => {};
+let store: StoreLike | null = null;
+const sessions = new Map<TermId, IPty>();
 
-function init(send, settingsStore, claudeModule) { emit = send; store = settingsStore; claude = claudeModule; }
+export function init(send: Emit, settingsStore: StoreLike): void { emit = send; store = settingsStore; }
 
-const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+const shq = (s: string) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
-function start(id, { kind, cols = 100, rows = 30, profileId } = {}) {
-  if (!pty) return { ok: false, message: '端末の部品（node-pty）を読み込めませんでした。README の「困ったとき」を見てください。' };
-  if (!['muse', 'login'].includes(id)) return { ok: false, message: '不明な端末です。' };
+export function start(id: TermId, { kind, cols = 100, rows = 30, profileId }: TermStartOpts): Ok & { already?: boolean } {
+  if (!pty || !store) return { ok: false, message: '端末の部品（node-pty）を読み込めませんでした。README の「困ったとき」を見てください。' };
+  if (id !== 'muse' && id !== 'login') return { ok: false, message: '不明な端末です。' };
   if (sessions.has(id)) return { ok: true, already: true };
 
   const settings = store.get();
-  let env = { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: process.env.LANG || 'ja_JP.UTF-8' };
+  let env: NodeJS.ProcessEnv = { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: process.env.LANG || 'ja_JP.UTF-8' };
   delete env.ELECTRON_RUN_AS_NODE;
   let cwd = os.homedir();
   let firstCommand = '';
 
   if (kind === 'muse') {
-    cwd = claude.expandHome(settings.museDir || '~');
+    cwd = expandHome(settings.museDir || '~');
     if (!fs.existsSync(cwd)) return { ok: false, message: `Muse Code で開くフォルダが見つかりません：${cwd}` };
     firstCommand = settings.museCmd || 'muse';
   } else if (kind === 'login') {
     const profile = settings.profiles.find((p) => p.id === profileId) || store.activeProfile();
     // API キーや、ほかの Claude Code から受け継いだ変数を外して、アカウントのログインだけで動かす
-    env = claude.cleanEnv(env);
+    env = cleanEnv(env);
     if (profile.configDir) {
-      const dir = claude.expandHome(profile.configDir);
+      const dir = expandHome(profile.configDir);
       fs.mkdirSync(dir, { recursive: true });
       env.CLAUDE_CONFIG_DIR = dir;
     } else {
       delete env.CLAUDE_CONFIG_DIR;
     }
-    const bin = claude.binPath();
+    const bin = binPath();
     firstCommand = bin ? shq(bin) : 'claude';
   } else {
     return { ok: false, message: '不明な端末の種類です。' };
   }
 
   const shell = process.env.SHELL || '/bin/zsh';
-  let p;
+  let p: IPty;
   try {
     // ログインシェルで開くので、ふだんのターミナルと同じ PATH で muse や claude が見つかる
-    p = pty.spawn(shell, ['-l'], { name: 'xterm-256color', cols, rows, cwd, env });
+    p = pty.spawn(shell, ['-l'], { name: 'xterm-256color', cols, rows, cwd, env: env as Record<string, string> });
   } catch (e) {
-    return { ok: false, message: `端末を開けませんでした：${e.message}` };
+    return { ok: false, message: `端末を開けませんでした：${(e as Error).message}` };
   }
   sessions.set(id, p);
   let sent = false;
@@ -90,12 +93,10 @@ function start(id, { kind, cols = 100, rows = 30, profileId } = {}) {
   return { ok: true };
 }
 
-function write(id, data) { const p = sessions.get(id); if (p && typeof data === 'string') p.write(data); }
-function resize(id, cols, rows) {
+export function write(id: TermId, data: string): void { const p = sessions.get(id); if (p && typeof data === 'string') p.write(data); }
+export function resize(id: TermId, cols: number, rows: number): void {
   const p = sessions.get(id);
   if (p && cols > 1 && rows > 0) { try { p.resize(Math.min(cols, 500), Math.min(rows, 300)); } catch { /* 閉じた後 */ } }
 }
-function kill(id) { const p = sessions.get(id); if (p) { try { p.kill(); } catch { /* 閉じた後 */ } } return { ok: true }; }
-function killAll() { for (const id of [...sessions.keys()]) kill(id); }
-
-module.exports = { init, start, write, resize, kill, killAll };
+export function kill(id: TermId): Ok { const p = sessions.get(id); if (p) { try { p.kill(); } catch { /* 閉じた後 */ } } return { ok: true }; }
+export function killAll(): void { for (const id of [...sessions.keys()]) kill(id); }

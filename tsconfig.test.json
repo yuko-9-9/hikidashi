@@ -1,0 +1,9 @@
+{
+  // 試験はわざとおかしな値を渡して確かめるので、null の確かめなどは緩める（形の違いは見る）
+  "extends": "./tsconfig.node.json",
+  "compilerOptions": {
+    "strict": false,
+    "noImplicitAny": false
+  },
+  "include": ["src/main/**/*", "src/shared/**/*", "test/**/*"]
+}

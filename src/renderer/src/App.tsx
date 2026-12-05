@@ -1,0 +1,227 @@
+// しごと机の画面全体：上の帯（日付・件数・アカウント）、左の欄、右の Claude／Muse Code／ログイン。
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Profile, PublicSettings, SettingsPatch } from '../../shared/types';
+import { AccountContext, AcctChip, makeAccount } from './lib/account';
+import { desk, DOW, hm, KIND_LABEL, nextFrame, ymd } from './lib/format';
+import { useLeftData } from './lib/useLeftData';
+import { applyColors } from './lib/colors';
+import type { LeftData } from './lib/useLeftData';
+import { Rail } from './components/Rail';
+import { ClaudePanel } from './components/ClaudePanel';
+import type { ClaudeHandle } from './components/ClaudePanel';
+import { MusePanel } from './components/MusePanel';
+import type { MuseHandle } from './components/MusePanel';
+import { UsagePopover } from './components/UsagePopover';
+import { SettingsDrawer } from './components/SettingsDrawer';
+import { XTerm } from './components/XTerm';
+import type { TermHandle } from './components/XTerm';
+
+type Tab = 'claude' | 'muse' | 'login';
+type Res = { text: string; err?: boolean };
+
+// Claude に添える「今日の情報」
+function contextFrom(left: LeftData): string {
+  const lines = [`参考：しごと机に出ている今日の情報（${new Date().toLocaleString('ja-JP')}時点）`];
+  const events = left.cal.value;
+  const cw = left.cw.value;
+  const notion = left.notion.value;
+  if (events) {
+    lines.push('予定：');
+    if (!events.length) lines.push('- なし');
+    for (const ev of events) {
+      const s = new Date(ev.start);
+      const e = ev.end ? new Date(ev.end) : null;
+      lines.push(`- ${ev.allDay ? '終日' : hm(s) + (e ? `〜${hm(e)}` : '')} ${ev.title}`);
+    }
+  }
+  if (cw) {
+    lines.push(`Chatworkの未読：${cw.rooms.length ? cw.rooms.map((r) => `${r.name}（${r.unread}件）`).join('、') : 'なし'}`);
+    lines.push('Chatworkの自分のタスク：');
+    if (!cw.tasks.length) lines.push('- なし');
+    for (const t of cw.tasks) lines.push(`- ${t.body.slice(0, 80)}${t.limit ? `（期限 ${new Date(t.limit * 1000).toLocaleDateString('ja-JP')}）` : ''}`);
+  }
+  if (notion) {
+    lines.push('Notionの担当タスク：');
+    const all = notion.flatMap((s) => s.items || []);
+    if (!all.length) lines.push('- なし');
+    for (const t of all) lines.push(`- ${t.title}（${t.status || '未設定'}${t.due ? `、期日 ${t.due.slice(0, 10)}` : ''}）`);
+  }
+  return lines.length > 1 ? lines.join('\n') : '';
+}
+
+function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicSettings): void }) {
+  const settingsRef = useRef<PublicSettings | null>(settings);
+  settingsRef.current = settings;
+  const left = useLeftData(settingsRef);
+  const account = useMemo(() => makeAccount(settings), [settings]);
+  const [now, setNow] = useState(() => new Date());
+  const [tab, setTab] = useState<Tab>('claude');
+  const [loginShown, setLoginShown] = useState(false);
+  const [loginHint, setLoginHint] = useState('');
+  const [drawer, setDrawer] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
+  const [usageEpoch, setUsageEpoch] = useState(0);
+  const [who, setWho] = useState('');
+  const [update, setUpdate] = useState<{ text: string; canGo: boolean } | null>(null);
+  const claudeRef = useRef<ClaudeHandle>(null);
+  const museRef = useRef<MuseHandle>(null);
+  const loginRef = useRef<TermHandle>(null);
+
+  const save = useCallback(async (patch: SettingsPatch) => desk().settings.save(patch), []);
+  const kind = account.kindOf();
+
+  // 画面の色を、選んでいるアカウントの種類に合わせる。自分で選んだ色があれば当てる
+  useEffect(() => { document.body.dataset.acct = kind; }, [kind]);
+  const colorKey = JSON.stringify(settings.colors || {});
+  useEffect(() => { applyColors(settings.colors || {}); }, [colorKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 起動：左の欄を読み、時計を動かす。日付が変わったら予定を読み直す
+  useEffect(() => {
+    left.start();
+    let today = ymd(new Date());
+    const timer = setInterval(() => {
+      const d = new Date();
+      setNow(d);
+      if (ymd(d) !== today) { today = ymd(d); left.loadCalendar(); }
+    }, 30000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const a = desk().app;
+    const offs = [
+      desk().claude.onAccount(({ profileId, email, organization, plan }) => {
+        if (profileId !== settingsRef.current?.activeProfile) return;
+        setWho([email, organization, plan].filter(Boolean).join(' / '));
+      }),
+      a.onChanged(({ commit, missing }) => setUpdate(missing && missing.length
+        ? { text: `部品が増えました（${missing.join('、')}）。ターミナルで npm install をしてから開き直してください。`, canGo: false }
+        : { text: `しごと机が更新されました${commit ? `（${commit}）` : ''}。開き直すと反映されます。`, canGo: true })),
+      a.onProblem(({ message }) => setUpdate({ text: message || '開き直せませんでした。', canGo: false })),
+      a.onSettings(() => setDrawer(true)),
+    ];
+    return () => { for (const off of offs) off(); };
+  }, []);
+
+  // タブを替えたら、その欄の入力か端末にフォーカスを移す
+  const selectTab = (t: Tab) => {
+    setTab(t);
+    if (t === 'muse') museRef.current?.focusView();
+    if (t === 'login') setTimeout(() => { loginRef.current?.refit(); loginRef.current?.focus(); }, 0);
+  };
+
+  // 開き直す：このフォルダのいまのコードを組み立て直して起動し直す
+  const relaunch = async (out: (r: Res) => void) => {
+    if (claudeRef.current?.isBusy() || museRef.current?.isBusy()) { out({ text: '返事の途中です。止めてから開き直してください。', err: true }); return; }
+    out({ text: '組み立て直しています（数十秒かかることがあります）…' });
+    const r = await desk().app.relaunch();
+    if (!r.ok) out({ text: r.message || '開き直せませんでした。', err: true });
+  };
+
+  const changeProfile = async (id: string) => {
+    const s = await save({ activeProfile: id });
+    settingsRef.current = s;
+    apply(s);
+    setWho('');
+    // アカウントを替えたら、Claude 欄は新しい会話から。使用状況もそのアカウントで取り直す
+    await claudeRef.current?.reset();
+    setUsageEpoch((e) => e + 1);
+    const p = s.profiles.find((x) => x.id === s.activeProfile);
+    left.switchAccount(p ? p.name : '');
+  };
+
+  const openLogin = async (p: Profile) => {
+    if (loginRef.current?.isRunning()) { await loginRef.current.kill(); await new Promise((r) => setTimeout(r, 300)); }
+    setLoginShown(true);
+    setLoginHint(`「${p.name}」でログインします。初めてのときは、表示に従って進めるとログインまで終わります（ログイン方法は「Claude account with subscription」、最後の「このフォルダを信頼しますか」は No でOK）。入れ直すときは /login。終わったら「閉じる」。`);
+    setDrawer(false);
+    selectTab('login');
+    await nextFrame();
+    loginRef.current?.clear();
+    loginRef.current?.start({ kind: 'login', profileId: p.id });
+  };
+  const closeLogin = async () => { await loginRef.current?.kill(); setLoginShown(false); selectTab('claude'); };
+
+  const applyAndKeep = (s: PublicSettings) => { settingsRef.current = s; apply(s); };
+
+  const counts = {
+    cal: left.cal.value ? left.cal.value.length : '–',
+    cw: left.cw.value ? left.cw.value.unreadTotal : '–',
+    task: left.notion.value || left.cw.value
+      ? (left.notion.value || []).reduce((n, x) => n + (x.items ? x.items.length : 0), 0) + (left.cw.value ? left.cw.value.tasks.length : 0)
+      : '–',
+  };
+
+  return (
+    <AccountContext.Provider value={account}>
+      <div className="app">
+        <header className="top">
+          <div className="date">
+            <span className="day">{`${now.getMonth() + 1}月${now.getDate()}日`}</span>
+            <span className="dow">{`${DOW[now.getDay()]}曜日`}</span>
+            <span className="clock">{hm(now)}</span>
+          </div>
+          <div className="counts" aria-live="polite">
+            <span>予定 <b>{counts.cal}</b></span>
+            <span>未読 <b>{counts.cw}</b></span>
+            <span>担当タスク <b>{counts.task}</b></span>
+          </div>
+          <div className="top-actions">
+            <label className="account">
+              <span className="account-label">Claude</span>
+              <span aria-hidden="true"><AcctChip id="acct-chip" text={(k) => k} /></span>
+              <select id="profile" aria-label="使うClaudeアカウント" title={`${KIND_LABEL[kind]}のアカウント`} value={settings.activeProfile} onChange={(e) => changeProfile(e.target.value)}>
+                {settings.profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </label>
+            <span className="account-who">{who}</span>
+            <button className="btn" id="usage-btn" type="button" aria-expanded={usageOpen} aria-controls="usage-pop" onClick={() => setUsageOpen((o) => !o)}>使用状況</button>
+            <button className="btn" type="button" onClick={() => setDrawer(true)}>設定</button>
+          </div>
+        </header>
+        {update && (
+          <div className="update-bar" role="status">
+            <span id="update-text">{update.text}</span>
+            <button className="btn small primary" type="button" disabled={!update.canGo}
+              onClick={() => relaunch((r) => setUpdate({ text: r.text, canGo: !!r.err }))}>開き直して最新にする</button>
+            <button className="btn small" type="button" onClick={() => setUpdate(null)}>あとで</button>
+          </div>
+        )}
+        <UsagePopover open={usageOpen} onClose={() => setUsageOpen(false)} epoch={usageEpoch} />
+
+        <div className="body">
+          <Rail left={left} now={now} onSettings={() => setDrawer(true)} />
+          <main className="work">
+            <div className="tabs" role="tablist">
+              <button className="tab" role="tab" id="tab-claude" aria-selected={tab === 'claude'} aria-controls="p-claude" type="button" onClick={() => selectTab('claude')}>Claude</button>
+              <button className="tab" role="tab" id="tab-muse" aria-selected={tab === 'muse'} aria-controls="p-muse" type="button" onClick={() => selectTab('muse')}>Muse Code</button>
+              <button className="tab" role="tab" id="tab-login" aria-selected={tab === 'login'} aria-controls="p-login" type="button" hidden={!loginShown} onClick={() => selectTab('login')}>ログイン</button>
+            </div>
+            <ClaudePanel ref={claudeRef} active={tab === 'claude'} settings={settings} contextText={() => contextFrom(left)}
+              onShareCtx={async (on) => applyAndKeep(await save({ shareCtx: on }))} />
+            <MusePanel ref={museRef} active={tab === 'muse'} settings={settings} onShowMe={() => selectTab('muse')} />
+            <section className={`panel${tab === 'login' ? ' on' : ''}`} id="p-login" role="tabpanel" aria-labelledby="tab-login">
+              <div className="term-bar">
+                <span className="where">{loginHint}</span>
+                <span className="spacer" />
+                <button className="btn" type="button" onClick={closeLogin}>閉じる</button>
+              </div>
+              <div className="termwrap"><XTerm id="login" ref={loginRef} /></div>
+            </section>
+          </main>
+        </div>
+      </div>
+      <SettingsDrawer open={drawer} onClose={() => setDrawer(false)} settings={settings} save={save} apply={applyAndKeep}
+        viaClaudeNotion={left.viaClaude('notion')} onLogin={openLogin}
+        onReloadNotion={() => left.loadNotion()} onLoadAll={() => left.loadAll()} onRelaunch={relaunch} />
+    </AccountContext.Provider>
+  );
+}
+
+export function App() {
+  const [settings, setSettings] = useState<PublicSettings | null>(null);
+  useEffect(() => { desk().settings.get().then(setSettings); }, []);
+  if (!settings) return null;
+  return <Shell settings={settings} apply={setSettings} />;
+}

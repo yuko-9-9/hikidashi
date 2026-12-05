@@ -1,50 +1,50 @@
-'use strict';
 // 会話の記録（Claude 欄と Muse Code の会話）。会話ごとに1つの JSON ファイルにし、
 // 一覧（タイトル・日時・続きから話すための session id）は index.json にまとめる。置き場所は userData/conversations。
-const fs = require('fs');
-const path = require('path');
-const crypto = require('crypto');
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import type { ConvEntry, ConvKind, ConvLog, ConvMeta, Ok, RenameResult } from '../shared/types';
 
-const KINDS = ['claude', 'muse'];
+const KINDS: ConvKind[] = ['claude', 'muse'];
 const MAX_PER_KIND = 300;   // これより古い会話は、一覧と記録から消す
 const MAX_ENTRIES = 2000;   // 1つの会話に残す発言の数
 const MAX_TEXT = 200000;
 const FLUSH_MS = 1000;
 
 let dir = '';
-let index = [];
-const logs = new Map();     // 読み込んだ・書きかけの会話
-const dirty = new Set();
-let timer = null;
+let index: ConvMeta[] = [];
+const logs = new Map<string, ConvLog>(); // 読み込んだ・書きかけの会話
+const dirty = new Set<string>();
+let timer: NodeJS.Timeout | null = null;
 
 const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const now = () => new Date().toISOString();
-const META_KEYS = ['id', 'kind', 'title', 'titleSet', 'createdAt', 'updatedAt', 'sessionId', 'profileId', 'root'];
-const metaOf = (o) => Object.fromEntries(META_KEYS.map((k) => [k, o[k]]));
-const str = (v, n) => { const s = typeof v === 'string' ? v : v == null ? '' : String(v); return s.length > n ? s.slice(0, n) : s; };
+const META_KEYS = ['id', 'kind', 'title', 'titleSet', 'createdAt', 'updatedAt', 'sessionId', 'profileId', 'root'] as const;
+const metaOf = (o: ConvMeta): ConvMeta => Object.fromEntries(META_KEYS.map((k) => [k, o[k]])) as unknown as ConvMeta;
+const str = (v: unknown, n: number): string => { const s = typeof v === 'string' ? v : v == null ? '' : String(v); return s.length > n ? s.slice(0, n) : s; };
 
-function init(userDataDir) {
+export function init(userDataDir: string): void {
   dir = path.join(userDataDir, 'conversations');
   fs.mkdirSync(dir, { recursive: true });
   logs.clear(); dirty.clear();
   try {
     const a = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8'));
-    index = Array.isArray(a) ? a.filter((m) => m && ID_RE.test(m.id) && KINDS.includes(m.kind)).map(metaOf) : [];
+    index = Array.isArray(a) ? (a as ConvMeta[]).filter((m) => m && ID_RE.test(m.id) && KINDS.includes(m.kind)).map(metaOf) : [];
   } catch { index = []; }
 }
 
-function fileOf(id) {
+function fileOf(id: string): string {
   if (!ID_RE.test(String(id))) throw new Error('会話のIDが正しくありません');
   return path.join(dir, `${id}.json`);
 }
-function writeAtomic(file, text) {
+function writeAtomic(file: string, text: string): void {
   const tmp = `${file}.tmp`;
   fs.writeFileSync(tmp, text);
   fs.renameSync(tmp, file);
 }
 
 // 最初に送った文からタイトルを作る（40文字まで）
-function titleFrom(text) {
+export function titleFrom(text: unknown): string {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
   if (!t) return '無題の会話';
   const chars = [...t];
@@ -52,19 +52,21 @@ function titleFrom(text) {
 }
 
 // 記録に残す項目だけを取り出す（画面に出す文字列だけ。長すぎるものは切る）
-function clean(e) {
-  const out = {};
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function clean(e: any): ConvEntry {
+  const out: Record<string, unknown> = {};
   for (const k of ['id', 'role', 'text', 'label', 'detail', 'status', 'at', 'error', 'reason']) if (e[k] != null && e[k] !== '') out[k] = str(e[k], MAX_TEXT);
   if (e.sub) out.sub = true;
   if (e.retracted) out.retracted = true;
-  if (Array.isArray(e.tools)) out.tools = e.tools.slice(0, 200).map((x) => str(x, 200));
-  return out;
+  if (Array.isArray(e.tools)) out.tools = e.tools.slice(0, 200).map((x: unknown) => str(x, 200));
+  if (!out.role) out.role = 'notice';
+  return out as unknown as ConvEntry;
 }
 
-function create(kind, { text = '', sessionId = '', profileId = '', root = '' } = {}) {
+export function create(kind: ConvKind, { text = '', sessionId = '', profileId = '', root = '' }: { text?: string; sessionId?: string; profileId?: string; root?: string } = {}): ConvMeta {
   if (!KINDS.includes(kind)) throw new Error('不明な会話の種類です');
   const t = now();
-  const meta = { id: crypto.randomUUID(), kind, title: titleFrom(text), titleSet: false, createdAt: t, updatedAt: t, sessionId: str(sessionId, 200), profileId: str(profileId, 200), root: str(root, 2000) };
+  const meta: ConvMeta = { id: crypto.randomUUID(), kind, title: titleFrom(text), titleSet: false, createdAt: t, updatedAt: t, sessionId: str(sessionId, 200), profileId: str(profileId, 200), root: str(root, 2000) };
   index.unshift(meta);
   logs.set(meta.id, { ...meta, entries: [] });
   prune(kind);
@@ -72,21 +74,21 @@ function create(kind, { text = '', sessionId = '', profileId = '', root = '' } =
   return { ...meta };
 }
 
-function load(id) {
-  if (logs.has(id)) return logs.get(id);
+function load(id: string): ConvLog | null {
+  if (logs.has(id)) return logs.get(id) ?? null;
   const meta = index.find((m) => m.id === id);
   if (!meta) return null;
-  let entries = [];
+  let entries: ConvEntry[] = [];
   try {
     const o = JSON.parse(fs.readFileSync(fileOf(id), 'utf8'));
-    if (Array.isArray(o.entries)) entries = o.entries.filter((e) => e && typeof e === 'object').map(clean);
+    if (Array.isArray(o.entries)) entries = (o.entries as unknown[]).filter((e) => e && typeof e === 'object').map(clean);
   } catch { /* 記録が無い・壊れているときは空 */ }
-  const log = { ...meta, entries };
+  const log: ConvLog = { ...meta, entries };
   logs.set(id, log);
   return log;
 }
 
-function change(id, fn) {
+function change(id: string, fn: (log: ConvLog, meta: ConvMeta) => void): boolean {
   const meta = index.find((m) => m.id === id);
   const log = meta && load(id);
   if (!log) return false;
@@ -97,28 +99,28 @@ function change(id, fn) {
   touch(id);
   return true;
 }
-const append = (id, entry) => change(id, (log) => { log.entries.push(clean(entry)); });
-const patchLast = (id, fn) => change(id, (log) => {
+export const append = (id: string, entry: Partial<ConvEntry>): boolean => change(id, (log) => { log.entries.push(clean(entry)); });
+export const patchLast = (id: string, fn: (e: ConvEntry) => void): boolean => change(id, (log) => {
   const e = log.entries[log.entries.length - 1];
   if (e) { fn(e); Object.assign(e, clean(e)); }
 });
-const upsert = (id, entry) => change(id, (log) => {
+export const upsert = (id: string, entry: Partial<ConvEntry>): boolean => change(id, (log) => {
   const e = clean(entry);
   const i = e.id ? log.entries.findIndex((x) => x.id === e.id) : -1;
   if (i >= 0) log.entries[i] = e; else log.entries.push(e);
 });
-const setSession = (id, sessionId) => change(id, (_log, meta) => { meta.sessionId = str(sessionId, 200); });
+export const setSession = (id: string, sessionId: string): boolean => change(id, (_log, meta) => { meta.sessionId = str(sessionId, 200); });
 
-function list(kind) {
+export function list(kind?: ConvKind): ConvMeta[] {
   return index.filter((m) => !kind || m.kind === kind)
     .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
     .map((m) => ({ ...m }));
 }
-function get(id) {
+export function get(id: string): ConvLog | null {
   const log = load(String(id));
   return log ? { ...log, entries: log.entries.map((e) => ({ ...e })) } : null;
 }
-function rename(id, title) {
+export function rename(id: string, title: string): RenameResult {
   const t = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 80);
   if (!t) return { ok: false, message: '名前が空です。' };
   const meta = index.find((m) => m.id === id);
@@ -129,7 +131,7 @@ function rename(id, title) {
   touch(id);
   return { ok: true, title: t };
 }
-function remove(id) {
+export function remove(id: string): Ok {
   const i = index.findIndex((m) => m.id === id);
   if (i < 0) return { ok: false, message: 'この会話は見つかりません。' };
   index.splice(i, 1);
@@ -139,17 +141,17 @@ function remove(id) {
   return { ok: true };
 }
 
-function prune(kind) {
+function prune(kind: ConvKind): void {
   const mine = index.filter((m) => m.kind === kind).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
   for (const m of mine.slice(MAX_PER_KIND)) remove(m.id);
 }
 
-function touch(id) {
+function touch(id: string): void {
   dirty.add(id);
   if (!timer) timer = setTimeout(flush, FLUSH_MS);
 }
-function writeIndex() { writeAtomic(path.join(dir, 'index.json'), JSON.stringify(index)); }
-function flush() {
+function writeIndex(): void { writeAtomic(path.join(dir, 'index.json'), JSON.stringify(index)); }
+export function flush(): void {
   if (timer) { clearTimeout(timer); timer = null; }
   if (!dir) return;
   for (const id of dirty) {
@@ -160,4 +162,3 @@ function flush() {
   try { writeIndex(); } catch { /* 書けなくても続ける */ }
 }
 
-module.exports = { init, create, append, patchLast, upsert, setSession, list, get, rename, remove, flush, titleFrom };

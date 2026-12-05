@@ -1,0 +1,272 @@
+// 裏方（main）と画面（renderer）のあいだでやりとりする形。ここを直すと、両方で型の食い違いがわかる。
+
+// ---------- 設定 ----------
+export type AccountKind = 'work' | 'personal';
+export interface Profile { id: string; name: string; configDir: string; kind: AccountKind }
+export interface NotionSource { id: string; name: string }
+export interface NotionProps { assignee: string; status: string; done: string; due: string }
+export type SecretName = 'icalUrl' | 'chatworkToken' | 'notionToken';
+export interface NotionSettings {
+  notionUserId: string;
+  notionUserName: string;
+  notionSources: NotionSource[];
+  notionProps: NotionProps;
+}
+// 画面の色（自分で選んだもの）。空の項目は初期の色。#RRGGBB だけを受け付ける
+export type ColorKey = 'work' | 'personal' | 'accent';
+export type ColorPrefs = Partial<Record<ColorKey, string>>;
+export interface PublicSettings extends NotionSettings {
+  claudeDir: string;
+  colors: ColorPrefs;
+  museDir: string;
+  museCmd: string;
+  shareCtx: boolean;
+  profiles: Profile[];
+  activeProfile: string;
+  secretsSet: Record<SecretName, boolean>;
+}
+export type SettingsPatch = Partial<Pick<PublicSettings,
+  'claudeDir' | 'museDir' | 'museCmd' | 'shareCtx' | 'colors' | 'profiles' | 'activeProfile' |
+  'notionUserId' | 'notionUserName' | 'notionSources' | 'notionProps'>>;
+
+// ---------- 共通の返事 ----------
+export interface Ok { ok: boolean; message?: string }
+export type Wrapped<T> = { ok: true; value: T } | { ok: false; code: string; message: string };
+
+// ---------- 左の欄 ----------
+export interface CalEvent { title: string; allDay: boolean; start: string; end: string | null; location: string; join: string }
+export interface CwRoom { id: number; name: string; unread: number; mention: number; updated: number }
+export interface CwTask { id: number; body: string; roomId?: number; roomName: string; messageId: string | number; limit: number }
+export interface ChatworkData { rooms: CwRoom[]; tasks: CwTask[]; unreadTotal: number }
+export interface NotionTask { title: string; status: string; due: string; url: string }
+export interface NotionList { id: string; name: string; items?: NotionTask[]; error?: string }
+export type Via = 'token' | 'claude';
+interface DataMeta { via?: Via; at?: number; profileId?: string }
+export type DataResult<T> =
+  | ({ ok: true; value: T } & DataMeta)
+  | ({ ok: false; code?: string; message: string; transient?: boolean } & DataMeta);
+export interface LoadOpts { force?: boolean }
+
+// ---------- 端末 ----------
+export type TermId = 'muse' | 'login';
+export interface TermStartOpts { kind: TermId; cols?: number; rows?: number; profileId?: string }
+
+// ---------- Claude 欄 ----------
+export interface ClaudeSendPayload { text: string; context?: string }
+export interface ClaudeAccountInfo { profileId: string; email: string; organization: string; plan: string }
+
+// ---------- 使用状況 ----------
+export interface UsageRow { label: string; percent: number | null; resetsAt: number | null; status?: string; at?: number }
+export interface UsageExtra { percent: number | null; used?: number | null; limit?: number | null; currency: string }
+export interface UsageResult {
+  ok: boolean;
+  info?: boolean;            // 失敗ではなく「まだ無い」などのお知らせ
+  message?: string;
+  at: number;
+  profileId?: string;
+  plan?: string;
+  available?: boolean;
+  rows?: UsageRow[];
+  extra?: UsageExtra | null;
+  observedAt?: number | null;
+  last?: UsageRow | null;    // 取れなかったとき、最後の返事で届いていた情報
+}
+
+// ---------- 会話の記録 ----------
+export type ConvKind = 'claude' | 'muse';
+export type ConvSource = 'claude-code' | 'muse';
+export interface ConvMeta {
+  id: string;
+  kind: ConvKind;
+  title: string;
+  titleSet?: boolean;
+  createdAt: string;
+  updatedAt: string;
+  sessionId: string;
+  profileId?: string;
+  root: string;
+  source?: ConvSource;       // しごと机の外で話した会話（Claude Code・Muse Code の端末など）
+}
+export type EntryRole = 'user' | 'assistant' | 'muse' | 'tool' | 'notice';
+export interface ConvEntry {
+  id?: string;
+  role: EntryRole;
+  text?: string;
+  label?: string;
+  detail?: string;
+  status?: string;
+  at?: string;
+  error?: string;
+  reason?: string;
+  sub?: boolean;
+  retracted?: boolean;
+  cutOff?: boolean;
+  tools?: string[];
+}
+export interface ConvLog extends ConvMeta { entries: ConvEntry[] }
+export interface OpenResult { ok: boolean; message?: string; log?: ConvLog; readonly?: boolean; note?: string }
+export interface ExternalList { ok: boolean; message?: string; items: ConvMeta[] }
+export interface RenameResult { ok: boolean; title?: string; message?: string }
+
+// ---------- Muse Code ----------
+export type MuseRole = 'user' | 'muse' | 'tool' | 'notice';
+export interface MuseItemView {
+  id: string;
+  role: MuseRole;
+  status: string;
+  at: string;
+  text?: string;
+  retracted?: boolean;
+  sub?: boolean;
+  cutOff?: boolean;
+  label?: string;
+  detail?: string;
+  reason?: string;
+}
+export interface ApprovalChoiceView { id: string; label: string; raw: string; approve: boolean; preview: string }
+export interface ApprovalView {
+  id: string;
+  itemId: string;
+  title: string;
+  detail: string;
+  reason: string;
+  protectedWrite: boolean;
+  choices: ApprovalChoiceView[];
+}
+export interface QuestionOption { label: string; description: string }
+export interface QuestionView { id: string; header: string; question: string; mode: 'single' | 'multiple'; options: QuestionOption[] }
+export interface QuestionSet { id: string; questions: QuestionView[] }
+export interface QuestionAnswer { questionId: string; selectedLabel?: string; selectedLabels?: string[]; freeText?: string; note?: string }
+
+// ---------- しごと机そのもの ----------
+export interface AppInfo { version: string; commit: string; root: string; launcher: boolean; missing: string[] }
+export interface CodeChange { commit: string; missing: string[] }
+
+// ---------- 画面 → 裏方（返事を待つもの） ----------
+export interface InvokeMap {
+  'settings:get': { args: []; ret: PublicSettings };
+  'settings:save': { args: [patch: SettingsPatch]; ret: PublicSettings };
+  'secret:set': { args: [name: SecretName, value: string]; ret: Wrapped<PublicSettings> };
+  'data:calendar': { args: [opts?: LoadOpts]; ret: DataResult<CalEvent[]> };
+  'data:chatwork': { args: [opts?: LoadOpts]; ret: DataResult<ChatworkData> };
+  'data:notion': { args: [opts?: LoadOpts]; ret: DataResult<NotionList[]> };
+  'notion:findUser': { args: [email: string]; ret: Wrapped<{ id: string; name: string }> };
+  'notion:describeSource': { args: [input: string]; ret: Wrapped<NotionSource> };
+  'open:external': { args: [url: string]; ret: void };
+  'term:start': { args: [id: TermId, opts: TermStartOpts]; ret: Ok & { already?: boolean } };
+  'term:kill': { args: [id: TermId]; ret: Ok };
+  'claude:send': { args: [payload: ClaudeSendPayload]; ret: Ok };
+  'claude:stop': { args: []; ret: Ok };
+  'claude:new': { args: []; ret: Ok };
+  'claude:permission': { args: [id: string, allow: boolean]; ret: Ok };
+  'claude:open': { args: [id: string]; ret: OpenResult };
+  'claude:usage': { args: []; ret: UsageResult };
+  'history:list': { args: [kind: ConvKind]; ret: ConvMeta[] };
+  'history:rename': { args: [id: string, title: string]; ret: RenameResult };
+  'history:remove': { args: [id: string]; ret: Ok };
+  'history:external': { args: [kind: ConvKind]; ret: ExternalList };
+  'muse:send': { args: [payload: { text: string }]; ret: Ok };
+  'muse:stop': { args: []; ret: Ok };
+  'muse:new': { args: []; ret: Ok };
+  'muse:approval': { args: [id: string, choiceId: string]; ret: Ok };
+  'muse:question': { args: [id: string, answers: QuestionAnswer[]]; ret: Ok };
+  'muse:open': { args: [id: string]; ret: OpenResult };
+  'muse:usage': { args: []; ret: UsageResult };
+  'app:info': { args: []; ret: AppInfo };
+  'app:relaunch': { args: []; ret: Ok };
+}
+
+// ---------- 画面 → 裏方（返事を待たないもの） ----------
+export interface SendMap {
+  'term:write': [id: TermId, data: string];
+  'term:resize': [id: TermId, cols: number, rows: number];
+}
+
+// ---------- 裏方 → 画面（お知らせ） ----------
+export interface EventMap {
+  'term:data': { id: TermId; data: string };
+  'term:exit': { id: TermId; exitCode: number };
+  'claude:history': { id: string; title: string };
+  'claude:delta': { text: string };
+  'claude:tool': { name: string };
+  'claude:done': { ok: boolean; subtype?: string; errors?: string[] };
+  'claude:problem': { code: string; message?: string; stderr?: string };
+  'claude:idle': Record<string, never>;
+  'claude:account': ClaudeAccountInfo;
+  'claude:permission': { id: string; tool: string; detail: string };
+  'claude:permission-closed': { id: string };
+  'muse:history': { id: string; title: string };
+  'muse:item': MuseItemView;
+  'muse:approval': ApprovalView;
+  'muse:approval-closed': { id: string; decision: string };
+  'muse:question': QuestionSet;
+  'muse:question-closed': { id: string };
+  'muse:done': { ok: boolean; cancelled?: boolean; message?: string };
+  'muse:idle': Record<string, never>;
+  'muse:host': { version: string; sdk: string; mismatch: boolean };
+  'muse:ended': { message: string };
+  'muse:problem': { message: string };
+  'app:changed': CodeChange;
+  'app:problem': Ok;
+  'menu:settings': Record<string, never>;
+}
+export type EventName = keyof EventMap;
+export type Emit = <K extends EventName>(channel: K, payload: EventMap[K]) => void;
+
+// ---------- 画面から使える窓口（window.desk） ----------
+type Invoker<K extends keyof InvokeMap> = (...args: InvokeMap[K]['args']) => Promise<InvokeMap[K]['ret']>;
+type Listener<K extends EventName> = (cb: (payload: EventMap[K]) => void) => () => void;
+
+export interface Desk {
+  settings: { get: Invoker<'settings:get'>; save: Invoker<'settings:save'>; setSecret: Invoker<'secret:set'> };
+  data: { calendar: Invoker<'data:calendar'>; chatwork: Invoker<'data:chatwork'>; notion: Invoker<'data:notion'> };
+  notion: { findUser: Invoker<'notion:findUser'>; describeSource: Invoker<'notion:describeSource'> };
+  term: {
+    start: Invoker<'term:start'>;
+    write: (...args: SendMap['term:write']) => void;
+    resize: (...args: SendMap['term:resize']) => void;
+    kill: Invoker<'term:kill'>;
+    onData: Listener<'term:data'>;
+    onExit: Listener<'term:exit'>;
+  };
+  claude: {
+    send: Invoker<'claude:send'>;
+    stop: Invoker<'claude:stop'>;
+    newChat: Invoker<'claude:new'>;
+    answer: Invoker<'claude:permission'>;
+    open: Invoker<'claude:open'>;
+    usage: Invoker<'claude:usage'>;
+    onHistory: Listener<'claude:history'>;
+    onDelta: Listener<'claude:delta'>;
+    onTool: Listener<'claude:tool'>;
+    onDone: Listener<'claude:done'>;
+    onProblem: Listener<'claude:problem'>;
+    onIdle: Listener<'claude:idle'>;
+    onAccount: Listener<'claude:account'>;
+    onPermission: Listener<'claude:permission'>;
+    onPermissionClosed: Listener<'claude:permission-closed'>;
+  };
+  muse: {
+    send: Invoker<'muse:send'>;
+    stop: Invoker<'muse:stop'>;
+    newChat: Invoker<'muse:new'>;
+    answer: Invoker<'muse:approval'>;
+    answerQuestion: Invoker<'muse:question'>;
+    open: Invoker<'muse:open'>;
+    usage: Invoker<'muse:usage'>;
+    onHistory: Listener<'muse:history'>;
+    onItem: Listener<'muse:item'>;
+    onApproval: Listener<'muse:approval'>;
+    onApprovalClosed: Listener<'muse:approval-closed'>;
+    onQuestion: Listener<'muse:question'>;
+    onQuestionClosed: Listener<'muse:question-closed'>;
+    onDone: Listener<'muse:done'>;
+    onIdle: Listener<'muse:idle'>;
+    onHost: Listener<'muse:host'>;
+    onEnded: Listener<'muse:ended'>;
+    onProblem: Listener<'muse:problem'>;
+  };
+  history: { list: Invoker<'history:list'>; rename: Invoker<'history:rename'>; remove: Invoker<'history:remove'>; external: Invoker<'history:external'> };
+  app: { info: Invoker<'app:info'>; relaunch: Invoker<'app:relaunch'>; onChanged: Listener<'app:changed'>; onProblem: Listener<'app:problem'>; onSettings: Listener<'menu:settings'> };
+  openExternal: Invoker<'open:external'>;
+}

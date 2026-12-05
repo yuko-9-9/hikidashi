@@ -1,8 +1,7 @@
-'use strict';
 // 左の欄のデータ処理の試験（ネットにはつながず、返事を作って確かめる）。npm test で実行。
-const assert = require('assert');
-const ical = require('node-ical');
-const data = require('../src/data');
+import assert from 'node:assert';
+import ical from 'node-ical';
+import * as data from '../src/main/data';
 
 const ICS = `BEGIN:VCALENDAR
 VERSION:2.0
@@ -58,7 +57,8 @@ END:VCALENDAR`;
   // Chatwork：本文のタグ除去、204（該当なし）
   assert.strictEqual(data.cleanChatworkBody('[To:123]鳴海さん\n[info][title]確認[/title]資料を見る[/info]'), '鳴海さん 確認 資料を見る');
   const realFetch = global.fetch;
-  global.fetch = async (url) => {
+  global.fetch = async (input) => {
+    const url = String(input);
     if (url.endsWith('/rooms')) return new Response(JSON.stringify([
       { room_id: 1, name: 'A', unread_num: 2, mention_num: 0, last_update_time: 10 },
       { room_id: 2, name: 'B', unread_num: 0, mention_num: 0, last_update_time: 20 },
@@ -74,14 +74,14 @@ END:VCALENDAR`;
 
   // Chatwork：鍵が違う
   global.fetch = async () => new Response('{"errors":["Invalid API token"]}', { status: 401 });
-  await assert.rejects(data.chatwork('bad'), (e) => e.code === 'auth');
+  await assert.rejects(data.chatwork('bad'), (e: data.DataError) => e.code === 'auth');
 
   // Notion：ID の整形、送る条件、返事の読み取り
   assert.strictEqual(data.normalizeId('https://app.notion.com/p/3cea2d515076809184b0db42fe84a2ce?pvs=204'), '3cea2d51-5076-8091-84b0-db42fe84a2ce');
   assert.strictEqual(data.normalizeId('collection://54aa2d51-5076-8355-9ded-87ffdd9eed9a'), '54aa2d51-5076-8355-9ded-87ffdd9eed9a');
   let sent;
   global.fetch = async (url, opts) => {
-    sent = { url, body: JSON.parse(opts.body), headers: opts.headers };
+    sent = { url: String(url), body: JSON.parse(String(opts.body)), headers: opts.headers };
     return new Response(JSON.stringify({ results: [{
       url: 'https://www.notion.so/x',
       properties: {
@@ -105,8 +105,8 @@ END:VCALENDAR`;
   assert.ok(nt2[0].error.includes('見つかりません'));
 
   // 未設定
-  await assert.rejects(data.calendar(''), (e) => e.code === 'not_configured');
-  await assert.rejects(data.notionTasks('', 'x', [], props), (e) => e.code === 'not_configured');
+  await assert.rejects(data.calendar(''), (e: data.DataError) => e.code === 'not_configured');
+  await assert.rejects(data.notionTasks('', 'x', [], props), (e: data.DataError) => e.code === 'not_configured');
 
   global.fetch = realFetch;
   console.log('ok: すべての試験に通りました');

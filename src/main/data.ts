@@ -1,18 +1,19 @@
-'use strict';
 // 左の欄のデータ。Claude を通さず、各サービスの鍵で直接読む。
-const ical = require('node-ical');
+import ical, { type CalendarResponse, type VEvent } from 'node-ical';
+import type { CalEvent, ChatworkData, CwRoom, CwTask, NotionList, NotionProps, NotionSource, NotionTask } from '../shared/types';
 
-class DataError extends Error {
-  constructor(code, message) { super(message); this.code = code; }
+export class DataError extends Error {
+  code: string;
+  constructor(code: string, message: string) { super(message); this.code = code; }
 }
 
 const TIMEOUT = 20000;
-const pad = (n) => String(n).padStart(2, '0');
-const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const text = (v) => (typeof v === 'string' ? v : (v && typeof v.val === 'string' ? v.val : ''));
+const pad = (n: number) => String(n).padStart(2, '0');
+const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const text = (v: unknown): string => (typeof v === 'string' ? v : (v && typeof (v as { val?: unknown }).val === 'string' ? (v as { val: string }).val : ''));
 
-async function request(url, opts, label) {
-  let res;
+async function request(url: string, opts: RequestInit, label: string): Promise<Response> {
+  let res: Response;
   try {
     res = await fetch(url, { ...opts, signal: AbortSignal.timeout(TIMEOUT) });
   } catch {
@@ -29,31 +30,33 @@ async function request(url, opts, label) {
   return res;
 }
 
-async function json(url, opts, label) {
+// 外のサービスの返事は形がまちまちなので any で受けて、使うところで確かめる
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function json(url: string, opts: RequestInit, label: string): Promise<any> {
   const res = await request(url, opts, label);
   if (res.status === 204) return null; // Chatwork は該当なしのとき 204 を返す
   try { return await res.json(); } catch { throw new DataError('parse', `${label}の返事を読めませんでした。`); }
 }
 
 // ---------- 予定（Googleカレンダーの「iCal形式の非公開アドレス」など .ics のURL） ----------
-async function calendar(url, now = new Date()) {
+export async function calendar(url: string, now = new Date()): Promise<CalEvent[]> {
   if (!url) throw new DataError('not_configured', 'カレンダーのURLが未設定です。');
   if (!/^https:\/\//.test(url)) throw new DataError('bad_config', 'カレンダーのURLは https:// で始まるものを入れてください。');
   const res = await request(url, {}, 'カレンダー');
   const body = await res.text();
-  let parsed;
+  let parsed: CalendarResponse;
   try { parsed = ical.sync.parseICS(body); } catch { throw new DataError('parse', 'カレンダーの中身を読めませんでした。URLが .ics のものか確認してください。'); }
   return eventsForDay(parsed, now);
 }
 
-function eventsForDay(parsed, now = new Date()) {
+export function eventsForDay(parsed: CalendarResponse | null | undefined, now = new Date()): CalEvent[] {
   const from = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const to = new Date(from.getTime() + 86400000 - 1);
   const today = ymd(from);
-  const out = [];
-  for (const ev of Object.values(parsed || {})) {
+  const out: CalEvent[] = [];
+  for (const ev of Object.values(parsed || {}) as VEvent[]) {
     if (!ev || ev.type !== 'VEVENT' || ev.status === 'CANCELLED') continue;
-    let instances;
+    let instances: ReturnType<typeof ical.expandRecurringEvent>;
     try { instances = ical.expandRecurringEvent(ev, { from, to, expandOngoing: true }); } catch { continue; }
     for (const i of instances) {
       if (!i.start) continue;
@@ -80,32 +83,34 @@ function eventsForDay(parsed, now = new Date()) {
       });
     }
   }
-  out.sort((a, b) => (b.allDay - a.allDay) || (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+  out.sort((a, b) => (Number(b.allDay) - Number(a.allDay)) || (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
   return out;
 }
 
 // ---------- Chatwork（APIトークン） ----------
 const CW = 'https://api.chatwork.com/v2';
-function cleanChatworkBody(body) {
+export function cleanChatworkBody(body: unknown): string {
   return String(body || '')
     .replace(/\[(?:To|rp|piconname|picon):[^\]]*\]/g, '')
     .replace(/\[\/?(?:info|title|code|hr|qt|qtmeta[^\]]*)\]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
-async function chatwork(token) {
+export async function chatwork(token: string): Promise<ChatworkData> {
   if (!token) throw new DataError('not_configured', 'ChatworkのAPIトークンが未設定です。');
   const headers = { 'X-ChatWorkToken': token, Accept: 'application/json' };
   const [rooms, tasks] = await Promise.all([
     json(`${CW}/rooms`, { headers }, 'Chatwork'),
     json(`${CW}/my/tasks?status=open`, { headers }, 'Chatwork'),
   ]);
-  const roomList = Array.isArray(rooms) ? rooms : [];
-  const unread = roomList
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const roomList: any[] = Array.isArray(rooms) ? rooms : [];
+  const unread: CwRoom[] = roomList
     .filter((r) => (r.unread_num || 0) > 0 || (r.mention_num || 0) > 0)
     .map((r) => ({ id: r.room_id, name: String(r.name || ''), unread: r.unread_num || 0, mention: r.mention_num || 0, updated: r.last_update_time || 0 }))
     .sort((a, b) => b.mention - a.mention || b.updated - a.updated);
-  const taskList = (Array.isArray(tasks) ? tasks : [])
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const taskList: CwTask[] = (Array.isArray(tasks) ? (tasks as any[]) : [])
     .map((t) => ({
       id: t.task_id,
       body: cleanChatworkBody(t.body),
@@ -121,19 +126,21 @@ async function chatwork(token) {
 // ---------- Notion（連携トークン） ----------
 const NOTION = 'https://api.notion.com/v1';
 const NOTION_VERSION = '2026-03-11';
-const notionHeaders = (token) => ({ Authorization: `Bearer ${token}`, 'Notion-Version': NOTION_VERSION, 'Content-Type': 'application/json' });
+const notionHeaders = (token: string) => ({ Authorization: `Bearer ${token}`, 'Notion-Version': NOTION_VERSION, 'Content-Type': 'application/json' });
 
-function normalizeId(input) {
+export function normalizeId(input: unknown): string {
   const m = String(input || '').match(/[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}/i);
   if (!m) return '';
   const h = m[0].replace(/-/g, '').toLowerCase();
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
-const plain = (rich) => (Array.isArray(rich) ? rich.map((t) => t.plain_text || '').join('') : '');
+const plain = (rich: unknown): string => (Array.isArray(rich) ? rich.map((t: { plain_text?: string }) => t.plain_text || '').join('') : '');
 
-function pageToTask(page, props) {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function pageToTask(page: any, props: NotionProps): NotionTask {
   const p = page.properties || {};
-  const titleProp = Object.values(p).find((x) => x && x.type === 'title');
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const titleProp: any = Object.values(p).find((x: any) => x && x.type === 'title');
   const st = p[props.status];
   const due = p[props.due];
   return {
@@ -144,12 +151,12 @@ function pageToTask(page, props) {
   };
 }
 
-async function notionTasks(token, userId, sources, props) {
+export async function notionTasks(token: string, userId: string, sources: NotionSource[], props: NotionProps): Promise<NotionList[]> {
   if (!token) throw new DataError('not_configured', 'Notionの連携トークンが未設定です。');
   const uid = normalizeId(userId);
   if (!uid) throw new DataError('not_configured', 'NotionのユーザーID（担当者）が未設定です。');
   const list = Array.isArray(sources) ? sources : [];
-  return Promise.all(list.map(async (src) => {
+  return Promise.all(list.map(async (src): Promise<NotionList> => {
     const body = {
       filter: { and: [
         { property: props.assignee, people: { contains: uid } },
@@ -160,8 +167,10 @@ async function notionTasks(token, userId, sources, props) {
     };
     try {
       const j = await json(`${NOTION}/data_sources/${normalizeId(src.id)}/query`, { method: 'POST', headers: notionHeaders(token), body: JSON.stringify(body) }, 'Notion');
-      return { id: src.id, name: src.name, items: ((j && j.results) || []).map((pg) => pageToTask(pg, props)) };
-    } catch (e) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return { id: src.id, name: src.name, items: ((j && j.results) || []).map((pg: any) => pageToTask(pg, props)) };
+    } catch (err) {
+      const e = err as DataError;
       let msg = e.message;
       if (e.code === 'not_found') msg = 'このタスクリストが見つかりません。Notionでこのデータベースに連携を追加したか確認してください。';
       if (e.code === 'http' && /validation/i.test(e.message)) msg = `列の名前（${props.assignee}・${props.status}・${props.due}）がこのタスクリストと合っていない可能性があります。設定で直せます。`;
@@ -170,11 +179,11 @@ async function notionTasks(token, userId, sources, props) {
   }));
 }
 
-async function notionFindUser(token, email) {
+export async function notionFindUser(token: string, email: string): Promise<{ id: string; name: string }> {
   if (!token) throw new DataError('not_configured', '先にNotionの連携トークンを保存してください。');
   const want = String(email || '').trim().toLowerCase();
   if (!want) throw new DataError('bad_config', 'メールを入れてください。');
-  let cursor;
+  let cursor: string | undefined;
   let sawEmail = false;
   for (let page = 0; page < 20; page++) {
     const q = new URLSearchParams({ page_size: '100' });
@@ -192,14 +201,15 @@ async function notionFindUser(token, email) {
   throw new DataError('not_found', 'このメールのNotionユーザーは見つかりませんでした。');
 }
 
-async function notionDescribeSource(token, input) {
+export async function notionDescribeSource(token: string, input: string): Promise<NotionSource> {
   if (!token) throw new DataError('not_configured', '先にNotionの連携トークンを保存してください。');
   const id = normalizeId(input);
   if (!id) throw new DataError('bad_config', 'NotionのURLかIDを貼ってください。');
   try {
     const ds = await json(`${NOTION}/data_sources/${id}`, { headers: notionHeaders(token) }, 'Notion');
     return { id: ds.id || id, name: plain(ds.title) || 'タスクリスト' };
-  } catch (e) {
+  } catch (err) {
+    const e = err as DataError;
     if (e.code !== 'not_found' && e.code !== 'http') throw e;
   }
   // データベースのURLだった場合は、その中の最初のデータソースを使う
@@ -208,10 +218,10 @@ async function notionDescribeSource(token, input) {
     const first = db && Array.isArray(db.data_sources) && db.data_sources[0];
     if (!first) throw new DataError('not_found', 'このデータベースにデータソースがありません。');
     return { id: first.id, name: first.name || plain(db.title) || 'タスクリスト' };
-  } catch (e) {
+  } catch (err) {
+    const e = err as DataError;
     if (e.code === 'not_found') throw new DataError('not_found', '見つかりませんでした。Notionでこのデータベースに連携を追加したか確認してください。');
     throw e;
   }
 }
 
-module.exports = { DataError, calendar, eventsForDay, chatwork, cleanChatworkBody, notionTasks, notionFindUser, notionDescribeSource, normalizeId, pageToTask };

@@ -5,7 +5,7 @@ Claude は、この Mac でログインした Claude アカウントで動きま
 
 ## 必要なもの
 
-- Node.js 20 以降（ターミナルで `node -v` と打って確かめます）
+- Node.js 22.12 以降（ターミナルで `node -v` と打って確かめます。Electron 45.3.0 が 22.12 以降を求めるため）
 - Claude の有料プラン（Pro・Max・Team・Enterprise。Claude Code が使えるプラン）
 - Muse Code を使う場合は、Muse Code がこの Mac に入っていること
 

@@ -28,6 +28,11 @@
       <button class="btn" id="open-settings" type="button">設定</button>
     </div>
   </header>
+  <div class="update-bar" id="update-bar" role="status" hidden>
+    <span id="update-text"></span>
+    <button class="btn small primary" id="update-go" type="button">開き直して最新にする</button>
+    <button class="btn small" id="update-later" type="button">あとで</button>
+  </div>
   <div class="usage-pop" id="usage-pop" role="dialog" aria-label="使用状況" hidden>
     <section class="usage-sec">
       <div class="usage-head"><h3>Claude</h3><span class="acct-chip" id="usage-claude-acct"></span><span class="usage-who" id="usage-claude-who"></span><span class="spacer"></span><button class="btn small" id="usage-claude-btn" type="button">最新にする</button></div>
@@ -197,6 +202,12 @@
   <div class="field"><label class="lbl" for="muse-cmd">起動コマンド</label><input type="text" id="muse-cmd" autocomplete="off"></div>
   <div class="field"><button class="btn" id="muse-save" type="button">Muse Codeの設定を保存</button></div>
   <div class="result" id="res-muse"></div>
+
+  <h3>しごと机</h3>
+  <p class="help" id="app-about"></p>
+  <div class="field"><button class="btn" id="app-relaunch" type="button">開き直して最新にする</button></div>
+  <div class="result" id="res-app"></div>
+  <p class="help">デスクトップのアイコンから開くには、ターミナルでしごと机のフォルダに移って <code>npm run app</code> を一度だけ実行します。「しごと机.app」がホームの「アプリケーション」にでき、デスクトップにアイコンが置かれます。コードを直したあとは作り直さず、開き直すだけで反映されます。</p>
 </aside>
 
 <script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>

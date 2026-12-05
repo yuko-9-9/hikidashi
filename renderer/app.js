@@ -923,6 +923,36 @@
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#usage-pop').hidden) closeUsage(); });
 
+  // ---------- しごと机そのもの（開き直して最新にする） ----------
+  async function aboutText() {
+    const i = await desk.app.info();
+    const how = i.launcher ? 'デスクトップのアイコン（しごと机.app）から開いています' : 'ターミナル（npm start）から開いています';
+    $('#app-about').textContent = `版 ${i.version}${i.commit ? `（${i.commit}）` : ''}・${how}・フォルダ ${i.root}`;
+  }
+  async function doRelaunch(out) {
+    if (busy || museBusy) { out.textContent = '返事の途中です。止めてから開き直してください。'; out.classList.add('err'); return; }
+    out.classList.remove('err');
+    out.textContent = '開き直しています…';
+    const r = await desk.app.relaunch();
+    if (!r.ok) { out.textContent = r.message; out.classList.add('err'); }
+  }
+  desk.app.onChanged(({ commit, missing }) => {
+    $('#update-bar').hidden = false;
+    const go = $('#update-go');
+    if (missing && missing.length) {
+      $('#update-text').textContent = `部品が増えました（${missing.join('、')}）。ターミナルで npm install をしてから開き直してください。`;
+      go.disabled = true;
+    } else {
+      $('#update-text').textContent = `しごと机が更新されました${commit ? `（${commit}）` : ''}。開き直すと反映されます。`;
+      go.disabled = false;
+    }
+  });
+  desk.app.onProblem(({ message }) => { $('#update-bar').hidden = false; $('#update-text').textContent = message; $('#update-go').disabled = true; });
+  desk.app.onSettings(() => openSettings());
+  $('#update-go').onclick = () => doRelaunch($('#update-text'));
+  $('#update-later').onclick = () => { $('#update-bar').hidden = true; };
+  $('#app-relaunch').onclick = () => doRelaunch($('#res-app'));
+
   // ---------- タブ ----------
   function selectTab(which) {
     for (const k of ['claude', 'muse', 'login']) {
@@ -1069,7 +1099,7 @@
     $('#np-due').value = settings.notionProps.due;
     $('#muse-dir').value = settings.museDir;
     $('#muse-cmd').value = settings.museCmd;
-    renderProfiles(); renderSecrets(); renderSources();
+    renderProfiles(); renderSecrets(); renderSources(); aboutText();
     $('#drawer').classList.add('open'); $('#drawer-bg').classList.add('open'); $('#drawer').setAttribute('aria-hidden', 'false');
   }
   function closeSettings() { $('#drawer').classList.remove('open'); $('#drawer-bg').classList.remove('open'); $('#drawer').setAttribute('aria-hidden', 'true'); }

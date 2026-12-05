@@ -19,6 +19,9 @@
 | `src/data.js` | トークンで各サービスを直接読む部分 |
 | `src/claude.js` | Claude 欄と、claude.ai のコネクタ経由で左の欄を読む部分 |
 | `src/terms.js` | Muse Code とログイン用の端末（node-pty） |
+| `src/appinfo.js` | しごと机そのものの情報（今のコミット・足りない部品）、コードの変更の見張り（「開き直して最新にする」のお知らせ）、デスクトップのアイコンから開いたときの PATH |
+| `tools/make-app.sh` | `npm run app`。`node_modules/electron/dist/Electron.app` を写して `~/Applications/しごと机.app` を作る（中身はこのフォルダの `src/main.js` を読む起動役だけ。名前・アイコン・識別子を変えて自分用に署名）。デスクトップに入口を置く |
+| `build/icon.png`・`icon.svg` | アプリのアイコン（1024px。元は svg） |
 | `src/history.js` | 会話の記録（Claude 欄と Muse Code）。userData/conversations に会話ごとの JSON と index.json。続きに使う session id も持つ |
 | `src/muse.js` | Muse Code の会話の表示。`@muse-code/sdk`（1.4.25、ESM なので `import()` で読む）で `muse serve` を動かし、発言・ツール・許可・質問を画面に送る |
 | `renderer/` | 画面（index.html・style.css・app.js） |
@@ -44,6 +47,13 @@
 - しごと机のまとめは、Mac の `書類/Obsidian Vault/しごと机/`（`/Users/yukonarumi/Documents/Obsidian Vault/しごと机/`）にある。入口は「しごと机」、続きをやるときは「しごと机 引き継ぎ（新しいチャット用）」を最初に読む。
 - 機能を足したり決まりを変えたりしたら、その会話のうちに「しごと机 仕様と経緯」（機能ごとの作り・経緯）、「しごと机 決めたこと」、「しごと机 これから」、入口の「しごと机」の今の状態を直す。そのフォルダの許可はチャットごとにもらう。
 - 画面の画像は `しごと机/画像/` に置き、ノートからは `![[画像の名前.png]]` で入れる。
+
+## 起動・更新のしくみ
+
+- `しごと机.app`（`npm run app`）は、このフォルダのコードをそのまま読む。コードを直したら、画面の「開き直して最新にする」（`app.relaunch()`）で反映される。作り直しは不要。
+- `src/` と `renderer/` と `package.json` を見張っていて、変わると画面の上にお知らせが出る。Cowork からファイルを書き換えたときも出る。部品が足りないとき（package.json にあって node_modules に無い）は、開き直さずに `npm install` を案内する。
+- しごと机は1つだけ開く（`requestSingleInstanceLock`）。`.app` と `npm start` は同じ設定・記録（`~/Library/Application Support/しごと机`）を使う。
+- メニューは `src/main.js` の `buildMenu`。編集メニュー（コピー・貼り付け）を消さない（消すと ⌘C・⌘V が効かなくなる）。
 
 ## 確かめ方
 

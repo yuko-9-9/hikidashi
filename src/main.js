@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, shell, safeStorage, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, safeStorage, nativeTheme, Menu, nativeImage } = require('electron');
 const path = require('path');
 const store = require('./store');
 const data = require('./data');
@@ -7,6 +7,11 @@ const claude = require('./claude');
 const terms = require('./terms');
 const muse = require('./muse');
 const history = require('./history');
+const appinfo = require('./appinfo');
+
+// しごと机は1つだけ開く。デスクトップのアイコンをもう一度押したときは、開いているウインドウを前に出す
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) app.exit(0);
 
 let win = null;
 const send = (channel, payload) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); };
@@ -36,6 +41,62 @@ function createWindow() {
     if (!url.startsWith('file://')) { e.preventDefault(); if (isHttps(url)) shell.openExternal(url); }
   });
   win.on('closed', () => { win = null; });
+}
+
+// 後片付け（終了・開き直しの前）
+function cleanup() {
+  terms.killAll();
+  claude.stop();
+  claude.stopLeft();
+  muse.shutdown();
+  history.flush();
+}
+// 開き直す：このフォルダのいまのコードで起動し直す（デスクトップのアイコンから開いたときも同じ）
+function relaunch() {
+  const missing = appinfo.missingDeps();
+  if (missing.length) return { ok: false, message: `部品が足りません（${missing.join('、')}）。ターミナルで npm install を実行してから開き直してください。` };
+  cleanup();
+  app.relaunch();
+  app.exit(0);
+  return { ok: true };
+}
+
+function buildMenu() {
+  const template = [
+    { label: 'しごと机', submenu: [
+      { role: 'about', label: 'しごと机について' },
+      { type: 'separator' },
+      { label: '開き直して最新にする', accelerator: 'CmdOrCtrl+Shift+R', click: () => { const r = relaunch(); if (!r.ok) send('app:problem', r); } },
+      { label: '設定…', accelerator: 'CmdOrCtrl+,', click: () => send('menu:settings', {}) },
+      { type: 'separator' },
+      { role: 'hide', label: 'しごと机を隠す' },
+      { role: 'hideOthers', label: 'ほかを隠す' },
+      { role: 'unhide', label: 'すべてを表示' },
+      { type: 'separator' },
+      { role: 'quit', label: 'しごと机を終了' },
+    ] },
+    { label: '編集', submenu: [
+      { role: 'undo', label: '取り消す' },
+      { role: 'redo', label: 'やり直す' },
+      { type: 'separator' },
+      { role: 'cut', label: '切り取り' },
+      { role: 'copy', label: 'コピー' },
+      { role: 'paste', label: '貼り付け' },
+      { role: 'selectAll', label: 'すべてを選択' },
+    ] },
+    { label: '表示', submenu: [
+      { role: 'reload', label: '画面だけ読み込み直す' },
+      { role: 'toggleDevTools', label: '開発者ツール' },
+      { type: 'separator' },
+      { role: 'resetZoom', label: '実際のサイズ' },
+      { role: 'zoomIn', label: '拡大' },
+      { role: 'zoomOut', label: '縮小' },
+      { type: 'separator' },
+      { role: 'togglefullscreen', label: 'フルスクリーン' },
+    ] },
+    { role: 'windowMenu', label: 'ウインドウ' },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
 async function wrap(fn) {
@@ -92,9 +153,28 @@ function registerIpc() {
   ipcMain.handle('muse:question', (_e, id, answers) => muse.answerQuestion(id, answers));
   ipcMain.handle('muse:open', (_e, id) => muse.openConversation(String(id || '')));
   ipcMain.handle('muse:usage', () => muse.usage());
+
+  // しごと机そのもの（今の版・開き直し）
+  ipcMain.handle('app:info', () => appinfo.info());
+  ipcMain.handle('app:relaunch', () => relaunch());
 }
 
+app.on('second-instance', () => {
+  if (!win) { createWindow(); return; }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+});
+
 app.whenReady().then(() => {
+  if (!gotLock) return;
+  // デスクトップのアイコンから開いたときは PATH が短いので、ふだんのターミナルの PATH にそろえる（端末・Claude のコマンド用）
+  if (process.env.SHIGOTO_LAUNCHER === '1') appinfo.loginPath().then((p) => { if (p) process.env.PATH = p; });
+  // ターミナルから開いたときも、Dock にしごと机のアイコンを出す（.app から開いたときは .app のアイコン）
+  if (process.platform === 'darwin' && app.dock && process.env.SHIGOTO_LAUNCHER !== '1') {
+    try { app.dock.setIcon(nativeImage.createFromPath(path.join(__dirname, '..', 'build', 'icon.png'))); } catch { /* 無くても動く */ }
+  }
+  buildMenu();
   store.init(app.getPath('userData'), safeStorage);
   history.init(app.getPath('userData'));
   claude.init(send, store);
@@ -102,15 +182,13 @@ app.whenReady().then(() => {
   muse.init(send, store, { expandHome: claude.expandHome, appVersion: app.getVersion() });
   registerIpc();
   createWindow();
+  // コードが変わったら画面に知らせる（「開き直して最新にする」を出す）
+  appinfo.watchCode((change) => send('app:changed', change));
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
 app.on('window-all-closed', () => {
-  terms.killAll();
-  claude.stop();
-  claude.stopLeft();
-  muse.shutdown();
-  history.flush();
+  cleanup();
   if (process.platform !== 'darwin') app.quit();
 });
-app.on('before-quit', () => { terms.killAll(); claude.stop(); claude.stopLeft(); muse.shutdown(); history.flush(); });
+app.on('before-quit', () => { cleanup(); });

@@ -74,5 +74,12 @@ contextBridge.exposeInMainWorld('desk', {
     rename: (id, title) => ipcRenderer.invoke('history:rename', id, title),
     remove: (id) => ipcRenderer.invoke('history:remove', id),
   },
+  app: {
+    info: () => ipcRenderer.invoke('app:info'),
+    relaunch: () => ipcRenderer.invoke('app:relaunch'),
+    onChanged: on('app:changed'),
+    onProblem: on('app:problem'),
+    onSettings: on('menu:settings'),
+  },
   openExternal: (url) => ipcRenderer.invoke('open:external', url),
 });

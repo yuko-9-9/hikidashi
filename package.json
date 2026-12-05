@@ -7,9 +7,10 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node test/data.test.js && node test/claude.test.js && node test/muse.test.js && node test/history.test.js && node test/store.test.js",
+    "test": "node test/data.test.js && node test/claude.test.js && node test/muse.test.js && node test/history.test.js && node test/store.test.js && node test/appinfo.test.js",
     "rebuild-pty": "electron-rebuild -f -w node-pty",
-    "dist": "electron-builder --mac --dir"
+    "dist": "electron-builder --mac --dir",
+    "app": "bash tools/make-app.sh"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.322",
@@ -38,6 +39,7 @@
     ],
     "mac": {
       "category": "public.app-category.productivity",
+      "icon": "build/icon.png",
       "target": "dir",
       "identity": null
     }

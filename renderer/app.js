@@ -375,6 +375,7 @@
     return true;
   }
   $('#muse-start').onclick = async () => {
+    setMuseView('term');
     selectTab('muse');
     museState('起動中…', true);
     if (await startTerm('muse', { kind: 'muse' })) museState('動いています', true); else museState('停止中', false);
@@ -392,12 +393,292 @@
   }
   $('#login-close').onclick = async () => { await desk.term.kill('login'); $('#tab-login').hidden = true; selectTab('claude'); };
 
+  // ---------- Muse Code（会話の表示。LINE風に、左が Muse Code・右が自分） ----------
+  const mchat = () => $('#muse-chat');
+  let museBusy = false;
+  let museConnected = false;
+  let museVer = '';
+  let museTyping = null;
+  let museNoted = false;
+  const museRows = new Map();   // itemId -> 行
+  const museEchoes = [];        // 送ったが、まだ Muse Code から戻ってきていない自分の発言
+  const MUSE_ST = { inProgress: '実行中', completed: '完了', failed: '失敗', rejected: '許可されませんでした', cancelled: '中止', timedOut: '時間切れ' };
+
+  function museScroll() { const c = mchat(); c.scrollTop = c.scrollHeight; }
+  function timeOf(at) { const d = at ? new Date(at) : new Date(); return hm(Number.isNaN(d.getTime()) ? new Date() : d); }
+  function lastRow() { const c = mchat(); return c.lastElementChild; }
+  function museChatState(text) { $('#muse-chat-state').textContent = text; }
+  function museIdleState() { museChatState(museConnected ? `つながっています${museVer ? `（Muse Code ${museVer}）` : ''}` : '未接続'); }
+  function setMuseBusy(b) {
+    museBusy = b;
+    $('#muse-send').disabled = b;
+    $('#muse-halt').hidden = !b;
+    if (b) museChatState(museConnected ? '返事を書いています…' : 'Muse Codeを起動しています…'); else museIdleState();
+  }
+  function museStart() {
+    $('#muse-empty').hidden = true;
+    if (!mchat().querySelector('.line-date')) {
+      const d = new Date();
+      mchat().append(el('div', 'line-date', `${d.getMonth() + 1}月${d.getDate()}日（${DOW[d.getDay()]}）`));
+    }
+  }
+  function meRow(text, at) {
+    const row = el('div', 'line me');
+    row.append(el('span', 'line-time', timeOf(at)), el('div', 'bubble', text));
+    return row;
+  }
+  // Muse Code 側の行。続けて話すときは、LINEのようにアイコンと名前を最初の1回だけ出す
+  function themRow(cls) {
+    const prev = lastRow();
+    const cont = !!(prev && prev.classList.contains('them'));
+    const row = el('div', `line them${cls ? ` ${cls}` : ''}${cont ? ' cont' : ''}`);
+    const av = el('div', 'avatar', 'M'); av.setAttribute('aria-hidden', 'true');
+    const main = el('div', 'line-main');
+    if (!cont) main.append(el('div', 'line-name', 'Muse Code'));
+    row.append(av, main);
+    row.main = main;
+    return row;
+  }
+  // 「入力中…」の吹き出し。返事を待っていて、まだ文字が流れてきていないときだけ出す
+  function updateTyping() {
+    if (museTyping) { museTyping.remove(); museTyping = null; }
+    const last = lastRow();
+    const streaming = last && last.classList.contains('them') && last.dataset.live === '1';
+    // 許可や質問の答えを待っているあいだは「入力中」を出さない
+    const waiting = !!mchat().querySelector('.ask-card:not(.done)');
+    if (museBusy) museChatState(waiting ? '許可・答えを待っています' : museConnected ? '返事を書いています…' : 'Muse Codeを起動しています…');
+    if (museBusy && !streaming && !waiting) {
+      museTyping = themRow('typing');
+      const b = el('div', 'bubble dots'); b.setAttribute('aria-label', '返事を書いています');
+      b.append(el('i'), el('i'), el('i'));
+      museTyping.main.append(b);
+      mchat().append(museTyping);
+    }
+  }
+  function addRow(make) {
+    if (museTyping) { museTyping.remove(); museTyping = null; }
+    museStart();
+    const row = make();
+    mchat().append(row);
+    updateTyping();
+    museScroll();
+    return row;
+  }
+  function closeCard(card, text) { card.replaceChildren(el('div', 'status', text)); card.classList.add('done'); updateTyping(); museScroll(); }
+  function museErr(text) { addRow(() => { const r = themRow(''); r.main.append(el('div', 'err', text)); return r; }); }
+  function museNotice(text) { addRow(() => el('div', 'line-notice', text)); }
+
+  async function sendMuse() {
+    const box = $('#muse-ask');
+    const q = box.value.trim();
+    if (!q || museBusy) return;
+    const row = addRow(() => meRow(q));
+    museEchoes.push({ text: q, row });
+    box.value = ''; autosizeMuse();
+    setMuseBusy(true); updateTyping(); museScroll();
+    const r = await desk.muse.send({ text: q });
+    if (!r.ok) {
+      const i = museEchoes.findIndex((e) => e.row === row);
+      if (i >= 0) museEchoes.splice(i, 1);
+      setMuseBusy(false); updateTyping();
+      museErr(r.message);
+    }
+  }
+  desk.muse.onItem((v) => {
+    let row = museRows.get(v.id);
+    if (v.role === 'user') {
+      if (row) { row.classList.toggle('retracted', !!v.retracted); return; }
+      const i = museEchoes.findIndex((e) => e.text === v.text);
+      if (i >= 0) { museRows.set(v.id, museEchoes.splice(i, 1)[0].row); return; }
+      museRows.set(v.id, addRow(() => meRow(v.text, v.at))); // ここ以外から送られた発言
+      return;
+    }
+    if (v.role === 'muse') {
+      if (!row) {
+        row = addRow(() => {
+          const r = themRow(v.sub ? 'sub' : '');
+          const g = el('div', 'line-row');
+          r.bubble = el('div', 'bubble');
+          g.append(r.bubble, el('span', 'line-time', timeOf(v.at)));
+          r.main.append(g);
+          return r;
+        });
+        museRows.set(v.id, row);
+      }
+      row.dataset.live = v.status === 'inProgress' ? '1' : '0';
+      renderMd(row.bubble, v.text || '…');
+      if (v.cutOff && !row.querySelector('.err')) row.main.append(el('div', 'err', '返事が途中で切れました。'));
+      updateTyping(); museScroll();
+      return;
+    }
+    if (v.role === 'tool') {
+      if (!row) {
+        row = addRow(() => { const r = themRow('tool'); r.info = el('div', 'tool-line'); r.main.append(r.info); return r; });
+        museRows.set(v.id, row);
+      }
+      row.info.replaceChildren(el('span', 'tool-name', v.label));
+      if (v.detail) row.info.append(el('span', 'tool-detail', v.detail));
+      const st = MUSE_ST[v.status] || v.status;
+      if (st) row.info.append(el('span', `tool-st st-${v.status}`, st));
+      row.info.title = v.reason || '';
+      return;
+    }
+    if (v.role === 'notice') {
+      if (row) row.textContent = v.text; else museRows.set(v.id, addRow(() => el('div', 'line-notice', v.text)));
+    }
+  });
+  desk.muse.onApproval(({ id, title, detail, reason, protectedWrite, choices }) => {
+    addRow(() => {
+      const r = themRow('ask');
+      const card = el('div', 'ask-card'); card.dataset.id = id;
+      card.append(el('div', 'what', `Muse Codeが${title}`));
+      if (detail) card.append(el('pre', null, detail));
+      if (reason) card.append(el('div', 'note', reason));
+      if (protectedWrite) card.append(el('div', 'note', '守られているファイルへの書き込みです。'));
+      const row = el('div', 'row wrap');
+      for (const c of choices) {
+        const b = el('button', c.approve ? 'btn primary' : 'btn', c.label); b.type = 'button';
+        const tip = [c.raw, c.preview].filter(Boolean).join(' / ');
+        if (tip) b.title = tip;
+        b.onclick = async () => {
+          for (const x of row.querySelectorAll('button')) x.disabled = true;
+          const res = await desk.muse.answer(id, c.id);
+          closeCard(card, res.ok ? `「${c.label}」を選びました。` : res.message);
+        };
+        row.append(b);
+      }
+      card.append(row);
+      r.main.append(card);
+      return r;
+    });
+  });
+  desk.muse.onApprovalClosed(({ id, decision }) => {
+    const card = mchat().querySelector(`.ask-card[data-id="${CSS.escape(id)}"]`);
+    if (!card || !card.querySelector('button')) return;
+    closeCard(card, /^approved/.test(decision) ? '許可されました。' : decision === 'timedOut' ? '時間切れで取り消されました。' : '取り消されました。');
+  });
+  desk.muse.onQuestion(({ id, questions }) => {
+    addRow(() => {
+      const r = themRow('ask');
+      const card = el('div', 'ask-card'); card.dataset.qid = id;
+      const picks = new Map();
+      const frees = new Map();
+      for (const q of questions) {
+        const box = el('div', 'q');
+        if (q.header) box.append(el('div', 'what', q.header));
+        box.append(el('div', null, q.question));
+        const opts = el('div', 'row wrap');
+        picks.set(q.id, new Set());
+        for (const o of q.options) {
+          const b = el('button', 'btn opt', o.label); b.type = 'button'; b.setAttribute('aria-pressed', 'false');
+          if (o.description) b.title = o.description;
+          b.onclick = () => {
+            const set = picks.get(q.id);
+            if (q.mode === 'multiple') { if (set.has(o.label)) set.delete(o.label); else set.add(o.label); } else {
+              set.clear(); set.add(o.label);
+              for (const x of opts.querySelectorAll('.opt')) x.setAttribute('aria-pressed', 'false');
+            }
+            b.setAttribute('aria-pressed', String(set.has(o.label)));
+          };
+          opts.append(b);
+        }
+        box.append(opts);
+        const free = el('input', 'free'); free.type = 'text'; free.placeholder = 'ほかの答え（自由に入力）';
+        frees.set(q.id, free);
+        box.append(free);
+        card.append(box);
+      }
+      const go = el('button', 'btn primary', '答える'); go.type = 'button';
+      go.onclick = async () => {
+        const answers = questions.map((q) => {
+          const set = [...picks.get(q.id)];
+          const ft = frees.get(q.id).value.trim();
+          const a = { questionId: q.id };
+          if (!set.length) { if (ft) a.freeText = ft; } else {
+            if (q.mode === 'multiple') a.selectedLabels = set; else a.selectedLabel = set[0];
+            if (ft) a.note = ft;
+          }
+          return a;
+        });
+        go.disabled = true;
+        const res = await desk.muse.answerQuestion(id, answers);
+        if (res.ok) closeCard(card, '答えました。');
+        else { go.disabled = false; card.append(el('div', 'err', res.message)); }
+      };
+      const foot = el('div', 'row'); foot.append(go);
+      card.append(foot);
+      r.main.append(card);
+      return r;
+    });
+  });
+  desk.muse.onQuestionClosed(({ id }) => {
+    const card = mchat().querySelector(`.ask-card[data-qid="${CSS.escape(id)}"]`);
+    if (card && card.querySelector('button')) closeCard(card, '取り消されました。');
+  });
+  desk.muse.onDone(({ ok, cancelled, message }) => {
+    if (ok) return;
+    if (cancelled) museNotice(message); else museErr(message);
+  });
+  desk.muse.onIdle(() => {
+    setMuseBusy(false);
+    for (const r of mchat().querySelectorAll('.line[data-live="1"]')) r.dataset.live = '0';
+    updateTyping();
+    if (museView === 'chat') $('#muse-ask').focus();
+  });
+  desk.muse.onHost(({ version, sdk, mismatch }) => {
+    museConnected = true; museVer = version || '';
+    if (museBusy) museChatState('返事を書いています…'); else museIdleState();
+    if (mismatch && !museNoted) {
+      museNoted = true;
+      museNotice(`Muse Code（${version}）と、このアプリの部品（${sdk}）の版が違うため、表示が崩れることがあります。`);
+    }
+  });
+  desk.muse.onEnded(({ message }) => {
+    museConnected = false; museVer = '';
+    setMuseBusy(false); updateTyping();
+    museNotice(message);
+  });
+  desk.muse.onProblem(({ message }) => museErr(message));
+  function autosizeMuse() { const t = $('#muse-ask'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 200) + 'px'; }
+
+  // 会話と端末の切り替え（どちらを見ていたかは、この Mac だけで覚えておく）
+  let museView = 'chat';
+  try { if (localStorage.getItem('museView') === 'term') museView = 'term'; } catch { /* 覚えられないときは会話 */ }
+  function setMuseView(v) {
+    museView = v;
+    try { localStorage.setItem('museView', v); } catch { /* 覚えられなくても切り替えはする */ }
+    $('#muse-view-chat').setAttribute('aria-pressed', String(v === 'chat'));
+    $('#muse-view-term').setAttribute('aria-pressed', String(v === 'term'));
+    $('#muse-chatview').hidden = v !== 'chat';
+    $('#muse-termview').hidden = v !== 'term';
+    for (const n of document.querySelectorAll('#p-muse .term-only')) n.hidden = v !== 'term';
+    for (const n of document.querySelectorAll('#p-muse .chat-only')) n.hidden = v !== 'chat';
+    if (v === 'term' && terms.muse) setTimeout(() => { terms.muse.refit(); terms.muse.t.focus(); }, 0);
+    if (v === 'chat') setTimeout(() => $('#muse-ask').focus(), 0);
+  }
+  $('#muse-view-chat').onclick = () => setMuseView('chat');
+  $('#muse-view-term').onclick = () => setMuseView('term');
+  $('#muse-send').onclick = sendMuse;
+  $('#muse-halt').onclick = () => desk.muse.stop();
+  $('#muse-new').onclick = async () => {
+    await desk.muse.newChat();
+    if (museTyping) { museTyping.remove(); museTyping = null; }
+    mchat().replaceChildren($('#muse-empty'));
+    $('#muse-empty').hidden = false;
+    museRows.clear(); museEchoes.length = 0;
+    setMuseBusy(false);
+    $('#muse-ask').focus();
+  };
+  $('#muse-ask').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); sendMuse(); } });
+  $('#muse-ask').addEventListener('input', autosizeMuse);
+
   // ---------- タブ ----------
   function selectTab(which) {
     for (const k of ['claude', 'muse', 'login']) {
       $(`#tab-${k}`).setAttribute('aria-selected', String(k === which));
       $(`#p-${k}`).classList.toggle('on', k === which);
     }
+    if (which === 'muse' && museView === 'chat') { setTimeout(() => $('#muse-ask').focus(), 0); return; }
     if (terms[which]) setTimeout(() => { terms[which].refit(); terms[which].t.focus(); }, 0);
   }
   $('#tab-claude').onclick = () => selectTab('claude');
@@ -537,6 +818,7 @@
     settings = await desk.settings.get();
     $('#share-ctx').checked = !!settings.shareCtx;
     $('#muse-where').textContent = settings.museDir;
+    setMuseView(museView);
     renderProfileSelect();
     tick(); setInterval(tick, 30000);
     const firstNote = 'Claude経由で読み込み中です（1〜2分かかることがあります）…';

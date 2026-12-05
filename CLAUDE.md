@@ -4,7 +4,7 @@
 
 ## アプリの概要
 
-- Electron 45.3.0 製の自分用 Mac アプリ。左に今日の予定（Googleカレンダー）・Chatwork の未読と自分のタスク・Notion の担当タスク、右に Claude 欄と Muse Code の端末を並べる。
+- Electron 45.3.0 製の自分用 Mac アプリ。左に今日の予定（Googleカレンダー）・Chatwork の未読と自分のタスク・Notion の担当タスク、右に Claude 欄と Muse Code（会話の表示と端末）を並べる。
 - Claude 欄と「Claude経由」のデータ取得は、Claude Agent SDK（0.3.322）を、この Mac でログインした Claude アカウントで動かす。API キーは使わない（第三者の製品で claude.ai ログインを提供するのは不可。自分の Mac で自分のログインの Claude Code を動かすのは可）。
 - Claude のアカウントは複数登録でき、アカウントごとに `CLAUDE_CONFIG_DIR` を分けて右上で切り替える。
 
@@ -18,6 +18,7 @@
 | `src/data.js` | トークンで各サービスを直接読む部分 |
 | `src/claude.js` | Claude 欄と、claude.ai のコネクタ経由で左の欄を読む部分 |
 | `src/terms.js` | Muse Code とログイン用の端末（node-pty） |
+| `src/muse.js` | Muse Code の会話の表示。`@muse-code/sdk`（1.4.25、ESM なので `import()` で読む）で `muse serve` を動かし、発言・ツール・許可・質問を画面に送る |
 | `renderer/` | 画面（index.html・style.css・app.js） |
 | `test/` | `npm test` の試験（ネットにも Claude にもつながない） |
 
@@ -30,6 +31,8 @@
 - トークンや URL を平文でファイルやログに書き出さない。
 - 画面に出すリンクは `https://` のものだけ。外から来た文字列は `textContent` で入れ、`innerHTML` には入れない。
 - Claude 欄では、読む以外の操作（ファイルの変更・コマンドの実行）は毎回許可を聞く。
+- Muse Code の会話でも、許可の確認（`onApproval`）は自動で答えず、画面のボタンで選んでもらう。選択肢は Muse Code が出したもの（`availableChoices`）だけを使う。
+- `@muse-code/sdk` は Muse Code 本体と同じ版どうしで使う前提。上げるときは package.json と `src/muse.js` の `SDK_VERSION` を一緒に直す。
 - 画面の文言は日本語で、丁寧だけど堅苦しくない口調。エラーは、何が起きたかと直し方を書く。
 - `node_modules/electron/dist` の Electron 本体は手で入れたもの。消さない。
 
@@ -42,6 +45,7 @@
 
 - Cowork のコマンドは、Mac とは別の Linux の仮想マシンの中で動く（このフォルダは `$HOME/mnt/shigoto-tsukue` に見える）。
 - `npm install`・`npm ci`・`npm rebuild`・`npm run rebuild-pty` を Cowork から実行しない。node_modules には Mac 用の Electron・node-pty・Agent SDK の本体が入っていて、仮想マシンから入れ直すと Linux 用に置き換わり、アプリが起動しなくなる。部品の追加や更新は、Mac のターミナルか Codeタブで行う。
+- Cowork から部品を足すときは、package.json と package-lock.json だけを直し、node_modules への導入はユーザーが Mac で `npm install` する。仮想マシンの npm は古く、`npm install --package-lock-only` を使うと lock の `libc` 欄が消えるので、lock は足す部分だけを手で書き足す。
 - `npm start` は Cowork からはできない。`npm test` と `node --check` まで確かめ、起動しての確認はユーザーに頼むか Codeタブで行う。
 - git は使える。ただし、その会話でこのフォルダの削除の許可を取ってから使う（git は作業中の一時ファイルを消すため、許可がないと `.git` に `.lock` ファイルが残り、以後の git が止まる）。
 - コミットメッセージは日本語で、何を変えたかがわかる1行にする。

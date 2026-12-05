@@ -5,6 +5,7 @@ const store = require('./store');
 const data = require('./data');
 const claude = require('./claude');
 const terms = require('./terms');
+const muse = require('./muse');
 
 let win = null;
 const send = (channel, payload) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); };
@@ -74,12 +75,20 @@ function registerIpc() {
   ipcMain.handle('claude:stop', () => claude.stop());
   ipcMain.handle('claude:new', () => claude.newChat());
   ipcMain.handle('claude:permission', (_e, id, allow) => claude.answerPermission(id, allow));
+
+  // Muse Code の会話（SDK で muse serve を動かす）
+  ipcMain.handle('muse:send', (_e, payload) => muse.send(payload));
+  ipcMain.handle('muse:stop', () => muse.stop());
+  ipcMain.handle('muse:new', () => muse.newChat());
+  ipcMain.handle('muse:approval', (_e, id, choiceId) => muse.answerApproval(id, choiceId));
+  ipcMain.handle('muse:question', (_e, id, answers) => muse.answerQuestion(id, answers));
 }
 
 app.whenReady().then(() => {
   store.init(app.getPath('userData'), safeStorage);
   claude.init(send, store);
   terms.init(send, store, claude);
+  muse.init(send, store, { expandHome: claude.expandHome, appVersion: app.getVersion() });
   registerIpc();
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
@@ -89,6 +98,7 @@ app.on('window-all-closed', () => {
   terms.killAll();
   claude.stop();
   claude.stopLeft();
+  muse.shutdown();
   if (process.platform !== 'darwin') app.quit();
 });
-app.on('before-quit', () => { terms.killAll(); claude.stop(); claude.stopLeft(); });
+app.on('before-quit', () => { terms.killAll(); claude.stop(); claude.stopLeft(); muse.shutdown(); });

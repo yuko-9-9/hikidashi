@@ -74,12 +74,35 @@
 
       <section class="panel" id="p-muse" role="tabpanel" aria-labelledby="tab-muse">
         <div class="term-bar">
-          <button class="btn primary" id="muse-start" type="button">Muse Codeを起動</button>
-          <button class="btn" id="muse-stop" type="button" disabled>終了</button>
+          <div class="seg" role="group" aria-label="Muse Codeの表示">
+            <button class="seg-btn" id="muse-view-chat" type="button" aria-pressed="true">会話</button>
+            <button class="seg-btn" id="muse-view-term" type="button" aria-pressed="false">端末</button>
+          </div>
+          <button class="btn primary term-only" id="muse-start" type="button" hidden>Muse Codeを起動</button>
+          <button class="btn term-only" id="muse-stop" type="button" disabled hidden>終了</button>
           <span class="where" id="muse-where"></span>
-          <span class="state" id="muse-state">停止中</span>
+          <span class="state chat-only" id="muse-chat-state">未接続</span>
+          <span class="state term-only" id="muse-state" hidden>停止中</span>
         </div>
-        <div class="termwrap"><div class="term" id="term-muse"></div></div>
+        <div class="muse-chatview" id="muse-chatview">
+          <div class="chat line-chat" id="muse-chat" aria-live="polite">
+            <div class="empty-chat" id="muse-empty">
+              <p>ここでMuse Codeと会話できます。左がMuse Code、右が自分の発言です。</p>
+              <p>設定の「開くフォルダ」で動きます。ファイルの変更やコマンドの実行など、許可が必要なときはその都度ここで聞きます。</p>
+              <p>Muse Codeにまだログインしていないときは、上の「端末」に切り替えて起動し、ログインしてください。</p>
+            </div>
+          </div>
+          <div class="composer">
+            <textarea id="muse-ask" rows="2" placeholder="Muse Codeに送る（Enterで改行、⌘Enterで送る）"></textarea>
+            <div class="row">
+              <span class="spacer"></span>
+              <button class="btn" id="muse-new" type="button">新しい会話</button>
+              <button class="btn" id="muse-halt" type="button" hidden>止める</button>
+              <button class="btn primary" id="muse-send" type="button">送る</button>
+            </div>
+          </div>
+        </div>
+        <div class="termwrap" id="muse-termview" hidden><div class="term" id="term-muse"></div></div>
       </section>
 
       <section class="panel" id="p-login" role="tabpanel" aria-labelledby="tab-login">

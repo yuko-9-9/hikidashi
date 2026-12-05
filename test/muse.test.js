@@ -1,0 +1,80 @@
+'use strict';
+// Muse Code の会話表示の試験（Muse Code は起動せず、画面に送る形と決まりごとを確かめる）。npm test で実行。
+const assert = require('assert');
+const muse = require('../src/muse');
+const t = muse._test;
+
+(async () => {
+  // ---------- 起動コマンドから muse の場所を取り出す ----------
+  assert.strictEqual(t.firstWord('muse'), 'muse');
+  assert.strictEqual(t.firstWord('  muse --model x'), 'muse');
+  assert.strictEqual(t.firstWord("'/Applications/Muse Code/muse' --x"), '/Applications/Muse Code/muse');
+  assert.strictEqual(t.firstWord(''), '');
+
+  // ---------- 発言の振り分け：自分は右、Muse Code は左、ツールは小さく ----------
+  assert.deepStrictEqual(
+    t.viewItem({ itemId: 'u1', kind: 'userMessage', status: 'completed', text: '生', displayText: 'こんにちは', revision: 1 }),
+    { id: 'u1', status: 'completed', at: '', role: 'user', text: 'こんにちは', retracted: false },
+  );
+  const a = t.viewItem({ itemId: 'a1', kind: 'agentMessage', status: 'inProgress', text: '調べます', messagePhase: 'commentary', revision: 1 });
+  assert.strictEqual(a.role, 'muse');
+  assert.strictEqual(a.sub, true, '途中の一言は控えめに出す');
+  assert.strictEqual(t.viewItem({ itemId: 'r1', kind: 'reasoning', status: 'completed', revision: 1 }), null, '考えている途中は出さない');
+  assert.strictEqual(t.viewItem({ itemId: 'h1', kind: 'hookRun', status: 'completed', fallbackText: 'x', revision: 1 }), null, '内部の記録は出さない');
+  assert.strictEqual(t.viewItem(null), null);
+
+  const tool = { itemId: 't1', kind: 'toolCall', status: 'inProgress', tool: 'shell', args: '{"command":"ls   -la"}', displayLabel: { active: 'Running', done: 'Ran', neutral: 'Run' }, revision: 1 };
+  const tv = t.viewItem(tool);
+  assert.strictEqual(tv.role, 'tool');
+  assert.strictEqual(tv.label, 'Running');
+  assert.strictEqual(tv.detail, 'ls -la');
+  assert.strictEqual(t.toolLabel({ ...tool, status: 'completed' }), 'Ran');
+  assert.strictEqual(t.toolLabel({ ...tool, status: 'failed' }), 'Run');
+  assert.strictEqual(t.toolDetail({ args: '壊れたJSON' }), '');
+  assert.strictEqual(t.toolDetail({ args: '{"path":"src/app.js"}' }), 'src/app.js');
+  assert.strictEqual(t.viewItem({ itemId: 'c1', kind: 'compaction', status: 'inProgress', revision: 1 }), null);
+  assert.strictEqual(t.viewItem({ itemId: 'c1', kind: 'compaction', status: 'completed', revision: 2 }).role, 'notice');
+  assert.strictEqual(t.viewItem({ itemId: 'n1', kind: 'systemNotice', status: 'completed', fallbackText: 'お知らせ', revision: 1 }).text, 'お知らせ');
+
+  // ---------- 許可の確認：選択肢は Muse Code が出したものだけ。ラベルは日本語にする ----------
+  assert.strictEqual(t.choiceLabel({ choiceId: 'x', decision: 'approved', scope: 'once', label: 'Allow once' }), '今回だけ許可');
+  assert.strictEqual(t.choiceLabel({ choiceId: 'x', decision: 'approved', scope: 'session', label: 'Allow' }), 'この会話の間は許可');
+  assert.strictEqual(t.choiceLabel({ choiceId: 'x', decision: 'approvedPolicyAmendment', scope: 'localPersistent', label: 'Always' }), '今後も許可（保存）');
+  assert.strictEqual(t.choiceLabel({ choiceId: 'x', decision: 'denied', scope: 'once', label: 'Reject' }), '許可しない');
+  assert.strictEqual(t.choiceLabel({ choiceId: 'x', decision: 'somethingNew', scope: 'once', label: 'New' }), 'New', '知らない選択肢は元の名前で出す');
+
+  const req = {
+    approvalId: 'p1', itemId: 't1', toolName: 'shell', rawArgs: '{}', protectedWrite: false,
+    subject: { kind: 'shell', command: 'rm -rf build' },
+    availableChoices: [
+      { choiceId: 'allow_once', decision: 'approved', scope: 'once', label: 'Allow once' },
+      { choiceId: 'reject', decision: 'denied', scope: 'once', label: 'Reject' },
+    ],
+  };
+  const av = t.approvalView(req);
+  assert.strictEqual(av.title, 'コマンドを実行しようとしています');
+  assert.strictEqual(av.detail, 'rm -rf build');
+  assert.deepStrictEqual(av.choices.map((c) => [c.id, c.approve]), [['allow_once', true], ['reject', false]]);
+  assert.strictEqual(t.approvalTitle({ subject: { kind: 'fileAccess', access: 'write' } }), 'ファイルを書き換えようとしています');
+  assert.strictEqual(t.approvalDetail({ subject: { kind: 'network', host: 'example.com', protocol: 'https', port: 8443 } }), 'https://example.com:8443');
+  assert.strictEqual(t.approvalTitle({ toolName: 'mystery', subject: { kind: 'brandNew' } }), '「mystery」を使おうとしています');
+  assert.strictEqual(t.approvalDetail({ rawArgs: '{"a":1}', subject: { kind: 'brandNew' } }), '{"a":1}');
+
+  // ---------- 失敗の伝え方 ----------
+  assert.ok(t.turnErrorMessage({ kind: 'authRequired', message: 'x', retryable: false }).includes('ログイン'));
+  assert.ok(t.turnErrorMessage({ kind: 'stepLimit', message: 'x', retryable: false }).includes('続けて'));
+  assert.ok(t.turnErrorMessage({ kind: 'modelError', message: 'x', retryable: true, quota: {} }).includes('利用上限'));
+  assert.strictEqual(t.startProblem({ failure: { kind: 'spawnFailed', error: { code: 'ENOENT' } } }).code, 'noMuse');
+  assert.strictEqual(t.startProblem({ failure: { kind: 'hostExited', exit: { kind: 'sdkSurfaceUnavailable', exitCode: 5, stderrTail: [] } } }).code, 'noSdkSurface');
+  assert.ok(t.startProblem({ failure: { kind: 'hostExited', exit: { kind: 'configError', exitCode: 3, stderrTail: ['a', 'bad config'] } } }).message.includes('bad config'));
+  assert.strictEqual(t.startProblem({ name: 'SchemaCompatibilityError', message: 'x' }).code, 'schema');
+  assert.ok(t.exitMessage({ kind: 'crash', exitCode: null, exitSignal: 'SIGKILL', stderrTail: [] }).includes('止まりました'));
+
+  // ---------- 送る前の確かめ（Muse Code は起動しない） ----------
+  muse.init(() => {}, { get: () => ({ museDir: '~', museCmd: 'muse' }) });
+  assert.strictEqual((await muse.send({ text: '   ' })).ok, false, '空の発言は送らない');
+  assert.strictEqual(muse.answerApproval('nope', 'allow_once').ok, false, '知らない確認には答えない');
+  assert.strictEqual((await muse.answerQuestion('nope', [])).ok, false);
+
+  console.log('ok: Muse Codeの会話表示の試験に通りました');
+})().catch((e) => { console.error(e); process.exit(1); });

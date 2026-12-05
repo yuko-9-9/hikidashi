@@ -1,0 +1,63 @@
+'use strict';
+// 会話の記録（history.js）の試験。一時フォルダに書いて、読み直せるかを確かめる。npm test で実行。
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const history = require('../src/history');
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shigoto-hist-'));
+try {
+  history.init(tmp);
+  assert.deepStrictEqual(history.list('claude'), []);
+
+  // タイトルは最初に送った文から（40文字まで・改行はまとめる）
+  assert.strictEqual(history.titleFrom('  今日の予定を\n教えて  '), '今日の予定を 教えて');
+  assert.strictEqual(history.titleFrom(''), '無題の会話');
+  assert.strictEqual([...history.titleFrom('あ'.repeat(60))].length, 41);
+
+  const a = history.create('claude', { text: '一つ目の会話', profileId: 'default', root: '/tmp/x' });
+  history.append(a.id, { role: 'user', text: 'こんにちは' });
+  history.append(a.id, { role: 'assistant', text: '', tools: [] });
+  history.patchLast(a.id, (e) => { e.text = (e.text || '') + 'はい、'; });
+  history.patchLast(a.id, (e) => { e.text = (e.text || '') + 'どうぞ'; e.tools = ['Read']; });
+  history.setSession(a.id, 'sess-1');
+
+  const b = history.create('muse', { text: 'Museの会話', sessionId: 'm-1', root: '/tmp/y' });
+  history.upsert(b.id, { id: 'i1', role: 'muse', text: '途中', status: 'inProgress' });
+  history.upsert(b.id, { id: 'i1', role: 'muse', text: '途中まで書いた返事', status: 'completed', bogus: 'x' });
+  history.upsert(b.id, { id: 't1', role: 'tool', label: 'Read', detail: 'a.js', status: 'completed' });
+
+  assert.deepStrictEqual(history.list('claude').map((m) => m.title), ['一つ目の会話']);
+  assert.deepStrictEqual(history.list('muse').map((m) => m.title), ['Museの会話']);
+
+  // 書き出して、読み直す（アプリを開き直したときと同じ）
+  history.flush();
+  history.init(tmp);
+  const ga = history.get(a.id);
+  assert.strictEqual(ga.sessionId, 'sess-1');
+  assert.deepStrictEqual(ga.entries.map((e) => [e.role, e.text]), [['user', 'こんにちは'], ['assistant', 'はい、どうぞ']]);
+  assert.deepStrictEqual(ga.entries[1].tools, ['Read']);
+  const gb = history.get(b.id);
+  assert.strictEqual(gb.entries.length, 2, '同じ id は上書きする');
+  assert.strictEqual(gb.entries[0].text, '途中まで書いた返事');
+  assert.strictEqual(gb.entries[0].bogus, undefined, '決まった項目だけ残す');
+
+  // 名前の変更と削除
+  assert.strictEqual(history.rename(a.id, '  予定の相談  ').title, '予定の相談');
+  assert.strictEqual(history.rename(a.id, '   ').ok, false);
+  assert.strictEqual(history.list('claude')[0].title, '予定の相談');
+  assert.strictEqual(history.remove(b.id).ok, true);
+  assert.strictEqual(history.get(b.id), null);
+  assert.strictEqual(fs.existsSync(path.join(tmp, 'conversations', `${b.id}.json`)), false);
+  assert.strictEqual(history.remove('../../etc/passwd').ok, false, 'おかしな id は受け付けない');
+  assert.strictEqual(history.get('../../etc/passwd'), null);
+  assert.throws(() => history.create('other', { text: 'x' }));
+
+  history.flush();
+  history.init(tmp);
+  assert.deepStrictEqual(history.list().map((m) => m.title), ['予定の相談']);
+  console.log('ok: 会話の記録の試験に通りました');
+} finally {
+  fs.rmSync(tmp, { recursive: true, force: true });
+}

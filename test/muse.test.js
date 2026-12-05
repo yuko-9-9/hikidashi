@@ -70,6 +70,13 @@ const t = muse._test;
   assert.strictEqual(t.startProblem({ name: 'SchemaCompatibilityError', message: 'x' }).code, 'schema');
   assert.ok(t.exitMessage({ kind: 'crash', exitCode: null, exitSignal: 'SIGKILL', stderrTail: [] }).includes('止まりました'));
 
+  // ---------- 使用状況の形 ----------
+  const u = t.shapeUsage({ observedAtMs: 1000, tier: 'pro', window: { resetsAtMs: 5000, usedPercent: 42, windowDurationMins: 300 }, weekly: { resetsAtMs: 9000, usedPercent: 7 } });
+  assert.deepStrictEqual(u.rows, [{ label: '5時間ごとの枠', percent: 42, resetsAt: 5000 }, { label: '1週間の枠', percent: 7, resetsAt: 9000 }]);
+  assert.strictEqual(u.observedAt, 1000);
+  assert.strictEqual(t.shapeUsage({ window: { usedPercent: 3, windowDurationMins: 90, resetsAtMs: 1 } }).rows[0].label, '90分ごとの枠');
+  assert.deepStrictEqual(t.shapeUsage(null).rows, []);
+
   // ---------- 送る前の確かめ（Muse Code は起動しない） ----------
   muse.init(() => {}, { get: () => ({ museDir: '~', museCmd: 'muse' }) });
   assert.strictEqual((await muse.send({ text: '   ' })).ok, false, '空の発言は送らない');

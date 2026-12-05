@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
+const history = require('./history');
 
 // package.json の @muse-code/sdk と揃える。SDK は Muse Code 本体と同じ版どうしで使う前提
 const SDK_VERSION = '1.4.25';
@@ -23,7 +24,11 @@ let sessionRoot = '';
 let eventsAbort = null;
 let opening = null;     // 起動中の Promise（二重に起動しないため）
 let activeTurn = null;
-const approvals = new Map(); // approvalId -> { resolve, session }
+let gen = 0;            // 会話を開き直すたびに増やす（古い会話の許可の確認に答えないため）
+let sessionResumed = false;
+let museLog = null;     // 今の会話の記録の id（history.js）
+let lastUsage = null;   // 最後に届いた使用状況
+const approvals = new Map(); // approvalId -> { resolve, gen }
 const askedInputs = new Set();
 
 function init(send, settingsStore, helpers = {}) {
@@ -115,6 +120,7 @@ async function startHost() {
     c = await mod.MuseClient.spawn({ museBin: bin, args: ['serve'], cwd: os.homedir(), env, clientInfo: { name: CLIENT_NAME, version: appVersion } });
   } catch (e) { throw startProblem(e); }
   client = c;
+  try { c.onNotification((n) => { if (n && n.method === 'usage/changed' && n.params) lastUsage = n.params; }); } catch { /* 古い版 */ }
   const info = c.initializeResult && c.initializeResult.serverInfo;
   const ver = (info && info.version) || '';
   emit('muse:host', { version: ver, sdk: SDK_VERSION, mismatch: !!ver && minor(ver) !== minor(SDK_VERSION) });
@@ -131,7 +137,8 @@ async function ensureSession() {
   const settings = store.get();
   const root = path.resolve(expandHome(settings.museDir || '~'));
   if (!fs.existsSync(root)) throw problem('noDir', `Muse Code で開くフォルダが見つかりません：${root}`);
-  if (session && sessionRoot === root) return session;
+  // 一覧から開き直した会話は、その会話のフォルダのまま続ける
+  if (session && (sessionResumed || sessionRoot === root)) return session;
   if (opening) return opening;
   opening = (async () => {
     if (session) await dropSession();
@@ -140,10 +147,12 @@ async function ensureSession() {
     try { s = await c.startSession({ workspaceRoot: root }); } catch (e) {
       throw problem('session', `Muse Code で会話を始められませんでした：${clip(e && e.message, 200)}`);
     }
-    s.onApproval(approvalHandler(s));
-    s.onApprovalError(() => { if (s === session) emit('muse:problem', { message: '許可の返事を Muse Code に送れませんでした。' }); });
+    const g = ++gen;
+    s.onApproval(approvalHandler(g));
+    s.onApprovalError(() => { if (g === gen) emit('muse:problem', { message: '許可の返事を Muse Code に送れませんでした。' }); });
     session = s;
     sessionRoot = root;
+    sessionResumed = false;
     pump(s);
     return s;
   })().finally(() => { opening = null; });
@@ -237,10 +246,10 @@ function approvalView(req) {
     })),
   };
 }
-function approvalHandler(s) {
+function approvalHandler(g) {
   // 許可は画面で選んでもらうまで待つ（自動では出さない）
   return (req) => new Promise((resolve) => {
-    approvals.set(req.approvalId, { resolve, session: s });
+    approvals.set(req.approvalId, { resolve, gen: g });
     emit('muse:approval', approvalView(req));
   });
 }
@@ -274,7 +283,10 @@ function handleEvent(s, ev) {
   const p = (ev.frame && ev.frame.params) || {};
   if (method.startsWith('item/')) {
     const v = viewItem(ev.item);
-    if (v) emit('muse:item', v);
+    if (v) {
+      emit('muse:item', v);
+      if (museLog) history.upsert(museLog, { ...v, at: v.at || new Date().toISOString() });
+    }
     return;
   }
   if (method === 'approval/resolved') {
@@ -314,6 +326,11 @@ async function send({ text } = {}) {
   try { s = await ensureSession(); } catch (e) {
     return { ok: false, message: e.userMessage || `Muse Code で会話を始められませんでした：${clip(e && e.message, 200)}` };
   }
+  if (!museLog || !history.get(museLog)) {
+    const meta = history.create('muse', { text: body, sessionId: s.sessionId, root: sessionRoot });
+    museLog = meta.id;
+    emit('muse:history', { id: meta.id, title: meta.title });
+  }
   let t;
   try { t = await s.sendUserTurn({ input: [{ type: 'text', text: body }] }); } catch (e) {
     return { ok: false, message: `Muse Code に送れませんでした：${clip(e && e.message, 200)}` };
@@ -341,7 +358,7 @@ async function stop() {
 
 function answerApproval(id, choiceId) {
   const a = approvals.get(id);
-  if (!a || a.session !== session) return { ok: false, message: 'この確認はもう終わっています。' };
+  if (!a || a.gen !== gen || !session) return { ok: false, message: 'この確認はもう終わっています。' };
   approvals.delete(id);
   a.resolve({ choiceId: String(choiceId) });
   return { ok: true };
@@ -366,7 +383,10 @@ function dropLocal() {
   if (eventsAbort) { eventsAbort.abort(); eventsAbort = null; }
   session = null;
   sessionRoot = '';
+  sessionResumed = false;
+  museLog = null;
   activeTurn = null;
+  gen += 1;
   approvals.clear();
   askedInputs.clear();
 }
@@ -378,6 +398,58 @@ async function dropSession() {
   if (s) { try { await s.leave(); } catch { /* 対応していない版など */ } }
 }
 async function newChat() { await dropSession(); return { ok: true }; }
+
+// 一覧から選んだ会話を開く。Muse Code の会話（session）を開き直して、続きから話せるようにする
+async function openConversation(id) {
+  if (activeTurn) return { ok: false, message: 'Muse Code の返事の途中です。止めてから開いてください。' };
+  const log = history.get(id);
+  if (!log || log.kind !== 'muse') return { ok: false, message: 'この会話は見つかりません。' };
+  if (!log.sessionId) return { ok: true, log, readonly: true, note: 'この会話は続きから話せません（Muse Code の記録がありません）。' };
+  try {
+    await dropSession();
+    const c = client || await startHost();
+    const g = ++gen;
+    const s = await c.resumeSession({
+      sessionId: log.sessionId,
+      excludeItems: true, // 表示はこちらの記録を使う
+      onApproval: approvalHandler(g),
+      onApprovalError: () => { if (g === gen) emit('muse:problem', { message: '許可の返事を Muse Code に送れませんでした。' }); },
+    });
+    if (g !== gen) return { ok: false, message: '別の会話を開いている途中でした。もう一度選んでください。' };
+    session = s;
+    sessionRoot = log.root || '';
+    sessionResumed = true;
+    museLog = log.id;
+    pump(s);
+    offerQuestions(s);
+    return { ok: true, log, readonly: false };
+  } catch (e) {
+    return { ok: true, log, readonly: true, note: `Muse Code で続きを開けませんでした（${clip((e && (e.userMessage || e.message)) || '不明', 150)}）。記録の表示だけしています。` };
+  }
+}
+
+// 使用状況：Muse Code に最後に届いた利用枠（今の枠と1週間の枠）
+function shapeUsage(u) {
+  const w = (u && u.window) || {};
+  const wk = (u && u.weekly) || {};
+  const mins = Number(w.windowDurationMins) || 0;
+  const label = mins ? (mins % 60 === 0 ? `${mins / 60}時間ごとの枠` : `${mins}分ごとの枠`) : '今の枠';
+  const rows = [];
+  if (w.usedPercent != null || w.resetsAtMs) rows.push({ label, percent: w.usedPercent == null ? null : Number(w.usedPercent), resetsAt: w.resetsAtMs || null });
+  if (wk.usedPercent != null || wk.resetsAtMs) rows.push({ label: '1週間の枠', percent: wk.usedPercent == null ? null : Number(wk.usedPercent), resetsAt: wk.resetsAtMs || null });
+  return { plan: (u && u.tier) || '', observedAt: (u && u.observedAtMs) || null, rows };
+}
+async function usage() {
+  try {
+    const c = client || await startHost();
+    const r = await c.readUsage();
+    if (r && r.usage) lastUsage = r.usage;
+  } catch (e) {
+    if (!lastUsage) return { ok: false, at: Date.now(), message: (e && e.userMessage) || `使用状況を取れませんでした：${clip(e && e.message, 200)}` };
+  }
+  if (!lastUsage) return { ok: false, info: true, at: Date.now(), message: 'まだ使用状況が届いていません。Muse Code に一度送ると、そのときの状況が出ます。' };
+  return { ok: true, at: Date.now(), ...shapeUsage(lastUsage) };
+}
 async function shutdown() {
   const c = client;
   client = null;
@@ -386,6 +458,6 @@ async function shutdown() {
 }
 
 module.exports = {
-  init, send, stop, newChat, answerApproval, answerQuestion, shutdown,
-  _test: { firstWord, viewItem, toolLabel, toolDetail, choiceLabel, approvalTitle, approvalDetail, approvalView, turnErrorMessage, startProblem, exitMessage, SDK_VERSION },
+  init, send, stop, newChat, openConversation, usage, answerApproval, answerQuestion, shutdown,
+  _test: { shapeUsage, firstWord, viewItem, toolLabel, toolDetail, choiceLabel, approvalTitle, approvalDetail, approvalView, turnErrorMessage, startProblem, exitMessage, SDK_VERSION },
 };

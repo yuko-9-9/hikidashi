@@ -7,7 +7,7 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node test/data.test.js && node test/claude.test.js && node test/muse.test.js",
+    "test": "node test/data.test.js && node test/claude.test.js && node test/muse.test.js && node test/history.test.js",
     "rebuild-pty": "electron-rebuild -f -w node-pty",
     "dist": "electron-builder --mac --dir"
   },

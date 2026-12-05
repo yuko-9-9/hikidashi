@@ -22,10 +22,21 @@
         <select id="profile" aria-label="使うClaudeアカウント"></select>
       </label>
       <span class="account-who" id="account-who"></span>
+      <button class="btn" id="usage-btn" type="button" aria-expanded="false" aria-controls="usage-pop">使用状況</button>
       <button class="btn" id="reload" type="button">読み込み直す</button>
       <button class="btn" id="open-settings" type="button">設定</button>
     </div>
   </header>
+  <div class="usage-pop" id="usage-pop" role="dialog" aria-label="使用状況" hidden>
+    <section class="usage-sec">
+      <div class="usage-head"><h3>Claude</h3><span class="usage-who" id="usage-claude-who"></span><span class="spacer"></span><button class="btn small" id="usage-claude-btn" type="button">最新にする</button></div>
+      <div class="usage-body" id="usage-claude"></div>
+    </section>
+    <section class="usage-sec">
+      <div class="usage-head"><h3>Muse Code</h3><span class="spacer"></span><button class="btn small" id="usage-muse-btn" type="button">最新にする</button></div>
+      <div class="usage-body" id="usage-muse"></div>
+    </section>
+  </div>
 
   <div class="body">
     <aside class="rail" aria-label="今日の情報">
@@ -54,6 +65,10 @@
       </div>
 
       <section class="panel on" id="p-claude" role="tabpanel" aria-labelledby="tab-claude">
+        <div class="term-bar">
+          <button class="btn small" id="claude-hist-btn" type="button" aria-expanded="false" aria-controls="claude-hist">会話の一覧</button>
+          <span class="conv-title" id="claude-title">新しい会話</span>
+        </div>
         <div class="chat" id="chat">
           <div class="empty-chat" id="chat-empty">
             <p>ここで聞いたことは、右上で選んでいるアカウントのClaudeが答えます。claude.aiでつないだコネクタも使えます。</p>
@@ -70,6 +85,11 @@
             <button class="btn primary" id="send" type="button">送る</button>
           </div>
         </div>
+        <aside class="hist" id="claude-hist" hidden aria-label="Claudeの会話の一覧">
+          <div class="hist-head"><b>会話の一覧</b><span class="spacer"></span><button class="btn small" id="claude-hist-close" type="button">閉じる</button></div>
+          <p class="hist-help">新しい順です。選ぶと開いて、続きから話せます。</p>
+          <ul class="hist-list" id="claude-hist-list"></ul>
+        </aside>
       </section>
 
       <section class="panel" id="p-muse" role="tabpanel" aria-labelledby="tab-muse">
@@ -78,6 +98,8 @@
             <button class="seg-btn" id="muse-view-chat" type="button" aria-pressed="true">会話</button>
             <button class="seg-btn" id="muse-view-term" type="button" aria-pressed="false">端末</button>
           </div>
+          <button class="btn small chat-only" id="muse-hist-btn" type="button" aria-expanded="false" aria-controls="muse-hist">会話の一覧</button>
+          <span class="conv-title chat-only" id="muse-title">新しい会話</span>
           <button class="btn primary term-only" id="muse-start" type="button" hidden>Muse Codeを起動</button>
           <button class="btn term-only" id="muse-stop" type="button" disabled hidden>終了</button>
           <span class="where" id="muse-where"></span>
@@ -103,6 +125,11 @@
           </div>
         </div>
         <div class="termwrap" id="muse-termview" hidden><div class="term" id="term-muse"></div></div>
+        <aside class="hist" id="muse-hist" hidden aria-label="Muse Codeの会話の一覧">
+          <div class="hist-head"><b>会話の一覧</b><span class="spacer"></span><button class="btn small" id="muse-hist-close" type="button">閉じる</button></div>
+          <p class="hist-help">新しい順です。選ぶと開いて、続きから話せます。</p>
+          <ul class="hist-list" id="muse-hist-list"></ul>
+        </aside>
       </section>
 
       <section class="panel" id="p-login" role="tabpanel" aria-labelledby="tab-login">

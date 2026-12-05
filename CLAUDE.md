@@ -18,6 +18,7 @@
 | `src/data.js` | トークンで各サービスを直接読む部分 |
 | `src/claude.js` | Claude 欄と、claude.ai のコネクタ経由で左の欄を読む部分 |
 | `src/terms.js` | Muse Code とログイン用の端末（node-pty） |
+| `src/history.js` | 会話の記録（Claude 欄と Muse Code）。userData/conversations に会話ごとの JSON と index.json。続きに使う session id も持つ |
 | `src/muse.js` | Muse Code の会話の表示。`@muse-code/sdk`（1.4.25、ESM なので `import()` で読む）で `muse serve` を動かし、発言・ツール・許可・質問を画面に送る |
 | `renderer/` | 画面（index.html・style.css・app.js） |
 | `test/` | `npm test` の試験（ネットにも Claude にもつながない） |
@@ -32,6 +33,7 @@
 - 画面に出すリンクは `https://` のものだけ。外から来た文字列は `textContent` で入れ、`innerHTML` には入れない。
 - Claude 欄では、読む以外の操作（ファイルの変更・コマンドの実行）は毎回許可を聞く。
 - Muse Code の会話でも、許可の確認（`onApproval`）は自動で答えず、画面のボタンで選んでもらう。選択肢は Muse Code が出したもの（`availableChoices`）だけを使う。
+- 使用状況：Claude は Agent SDK の `usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET`（実験的。名前や形が変わったら `src/claude.js` の `usage` を直す）を、何も送らない入力（空の async generator）で起動して呼ぶ。モデルは呼ばない。Muse Code は `client.readUsage()` と `usage/changed` の通知。
 - `@muse-code/sdk` は Muse Code 本体と同じ版どうしで使う前提。上げるときは package.json と `src/muse.js` の `SDK_VERSION` を一緒に直す。
 - 画面の文言は日本語で、丁寧だけど堅苦しくない口調。エラーは、何が起きたかと直し方を書く。
 - `node_modules/electron/dist` の Electron 本体は手で入れたもの。消さない。

@@ -6,12 +6,15 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { normalizeId, cleanChatworkBody } = require('./data');
+const history = require('./history');
 
 let emit = () => {};
 let store = null;
 let sdk = null;
 let current = null;            // { abort, profileId }
 const sessions = new Map();    // profileId -> session_id（会話の続き）
+const logs = new Map();        // profileId -> 会話の記録の id（history.js）
+const lastRate = new Map();    // profileId -> 返事のときに届いた利用枠の情報（使用状況が取れないときの予備）
 const pending = new Map();     // 許可待ち id -> 回答関数
 
 // Claude が確認なしで使ってよいもの（読むだけ・調べるだけ）。それ以外は画面で許可を聞く。
@@ -110,6 +113,20 @@ function send({ text, context } = {}) {
   const abort = new AbortController();
   current = { abort, profileId: profile.id };
   const prompt = context ? `${context}\n\n---\n${q}` : q;
+
+  // 会話の記録：新しい会話なら作り、送った文と、これから書く返事の欄を足す
+  let hid = logs.get(profile.id);
+  if (!hid || !history.get(hid)) {
+    const meta = history.create('claude', { text: q, sessionId: sessions.get(profile.id) || '', profileId: profile.id, root: cwd });
+    hid = meta.id;
+    logs.set(profile.id, hid);
+    emit('claude:history', { id: hid, title: meta.title });
+  }
+  const at = new Date().toISOString();
+  history.append(hid, { role: 'user', text: q, at });
+  history.append(hid, { role: 'assistant', text: '', tools: [], at });
+  const logText = (t) => history.patchLast(hid, (e) => { e.text = (e.text || '') + t; });
+  const logTool = (name) => history.patchLast(hid, (e) => { e.tools = [...(e.tools || []), name]; if (e.text && !e.text.endsWith('\n\n')) e.text += '\n\n'; });
   let stderrTail = '';
   const options = {
     cwd,
@@ -141,24 +158,27 @@ function send({ text, context } = {}) {
       for await (const m of qy) {
         if (m.type === 'system' && m.subtype === 'init' && m.session_id) {
           sessions.set(profile.id, m.session_id);
+          history.setSession(hid, m.session_id);
+        } else if (m.type === 'rate_limit_event' && m.rate_limit_info) {
+          lastRate.set(profile.id, { ...m.rate_limit_info, at: Date.now() });
         } else if (m.type === 'stream_event') {
           if (m.parent_tool_use_id) continue;
           streamed = true;
           const ev = m.event || {};
-          if (ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'text_delta') emit('claude:delta', { text: ev.delta.text });
-          else if (ev.type === 'content_block_start' && ev.content_block && ev.content_block.type === 'tool_use') emit('claude:tool', { name: ev.content_block.name });
+          if (ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'text_delta') { emit('claude:delta', { text: ev.delta.text }); logText(ev.delta.text); } else if (ev.type === 'content_block_start' && ev.content_block && ev.content_block.type === 'tool_use') { emit('claude:tool', { name: ev.content_block.name }); logTool(ev.content_block.name); }
         } else if (m.type === 'assistant') {
           if (m.parent_tool_use_id) continue;
           if (m.error) emit('claude:problem', { code: m.error });
           if (!streamed && m.message && Array.isArray(m.message.content)) {
             // 途中経過が来ない場合は、まとまった返事をそのまま渡す
             for (const b of m.message.content) {
-              if (b.type === 'text' && b.text) emit('claude:delta', { text: b.text });
-              if (b.type === 'tool_use') emit('claude:tool', { name: b.name });
+              if (b.type === 'text' && b.text) { emit('claude:delta', { text: b.text }); logText(b.text); }
+              if (b.type === 'tool_use') { emit('claude:tool', { name: b.name }); logTool(b.name); }
             }
           }
         } else if (m.type === 'result') {
-          if (m.session_id) sessions.set(profile.id, m.session_id);
+          if (m.session_id) { sessions.set(profile.id, m.session_id); history.setSession(hid, m.session_id); }
+          if (m.is_error || m.subtype !== 'success') history.patchLast(hid, (e) => { e.error = '最後まで答えられませんでした。'; });
           emit('claude:done', {
             ok: !m.is_error && m.subtype === 'success',
             subtype: m.subtype,
@@ -167,6 +187,7 @@ function send({ text, context } = {}) {
         }
       }
     } catch (e) {
+      history.patchLast(hid, (x) => { x.error = abort.signal.aborted ? '止めました。' : '途中で止まりました。'; });
       emit('claude:problem', {
         code: abort.signal.aborted ? 'cancelled' : 'exception',
         message: String((e && e.message) || e).slice(0, 500),
@@ -189,8 +210,98 @@ function stop() {
 
 function newChat() {
   stop();
-  sessions.delete(store.activeProfile().id);
+  const id = store.activeProfile().id;
+  sessions.delete(id);
+  logs.delete(id);
   return { ok: true };
+}
+
+// 一覧から選んだ会話を開く。同じアカウント・同じ作業フォルダなら、続きから話せるようにする
+function openConversation(id) {
+  if (current) return { ok: false, message: 'まだ返事の途中です。止めてから開いてください。' };
+  const log = history.get(id);
+  if (!log || log.kind !== 'claude') return { ok: false, message: 'この会話は見つかりません。' };
+  const settings = store.get();
+  const profile = store.activeProfile();
+  const cwd = expandHome(settings.claudeDir || '~/しごと机');
+  let note = '';
+  if (log.profileId && log.profileId !== profile.id) {
+    const other = settings.profiles.find((p) => p.id === log.profileId);
+    note = `この会話は「${other ? other.name : '別のアカウント'}」で話したものです。続きを話すには、右上でそのアカウントに切り替えてから開き直してください。`;
+  } else if (!log.sessionId) {
+    note = 'この会話は続きから話せません（Claudeの記録がありません）。';
+  } else if (log.root && path.resolve(log.root) !== path.resolve(cwd)) {
+    note = `この会話は、作業フォルダが今と違うとき（${log.root}）に話したものなので、続きからは話せません。`;
+  }
+  if (note) return { ok: true, log, readonly: true, note };
+  sessions.set(profile.id, log.sessionId);
+  logs.set(profile.id, log.id);
+  return { ok: true, log, readonly: false };
+}
+
+// 使用状況（claude.ai のプランの利用枠）。/usage と同じ情報を、送る文のない起動でもらう（モデルは呼ばない）
+function usageRows(rl) {
+  const rows = [];
+  const add = (label, w) => {
+    if (!w || (w.utilization == null && !w.resets_at)) return;
+    const reset = w.resets_at ? Date.parse(w.resets_at) : NaN;
+    rows.push({ label, percent: w.utilization == null ? null : Math.round(Number(w.utilization)), resetsAt: Number.isFinite(reset) ? reset : null });
+  };
+  if (rl) {
+    add('5時間ごとの枠', rl.five_hour);
+    add('1週間の枠（すべてのモデル）', rl.seven_day);
+    add('1週間の枠（Opus）', rl.seven_day_opus);
+    add('1週間の枠（Sonnet）', rl.seven_day_sonnet);
+    for (const m of sarr(rl.model_scoped)) add(`1週間の枠（${sstr(m.display_name) || 'モデル別'}）`, m);
+  }
+  return rows;
+}
+function shapeUsage(r) {
+  const rl = r && r.rate_limits;
+  const ex = rl && rl.extra_usage;
+  return {
+    plan: sstr(r && r.subscription_type),
+    available: !!(r && r.rate_limits_available),
+    rows: usageRows(rl),
+    extra: ex && ex.is_enabled ? { percent: ex.utilization == null ? null : Math.round(Number(ex.utilization)), used: ex.used_credits, limit: ex.monthly_limit, currency: sstr(ex.currency) } : null,
+  };
+}
+const RATE_LABEL = { five_hour: '5時間ごとの枠', seven_day: '1週間の枠（すべてのモデル）', seven_day_opus: '1週間の枠（Opus）', seven_day_sonnet: '1週間の枠（Sonnet）', overage: '追加の利用分' };
+function fromRateEvent(info) {
+  if (!info) return null;
+  const pct = info.utilization == null ? null : Math.round(Number(info.utilization) <= 1 ? Number(info.utilization) * 100 : Number(info.utilization));
+  return { label: RATE_LABEL[info.rateLimitType] || '利用枠', percent: pct, resetsAt: info.resetsAt ? Number(info.resetsAt) * (Number(info.resetsAt) < 1e12 ? 1000 : 1) : null, status: info.status, at: info.at };
+}
+async function usage() {
+  const profile = store.activeProfile();
+  const settings = store.get();
+  const cwd = expandHome(settings.claudeDir || '~/しごと机');
+  try { fs.mkdirSync(cwd, { recursive: true }); } catch { /* 無くても続ける */ }
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 45000);
+  let release = () => {};
+  const idle = new Promise((r) => { release = r; });
+  async function* nothing() { await idle; } // 何も送らない入力
+  const options = { cwd, env: envFor(profile), abortController: abort, stderr: () => {} };
+  const bin = binPath();
+  if (bin) options.pathToClaudeCodeExecutable = bin;
+  try {
+    const { query } = await loadSdk();
+    const qy = query({ prompt: nothing(), options });
+    const get = qy.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+    if (typeof get !== 'function') throw new Error('この版の部品では使用状況を取れません');
+    const r = await get.call(qy, { skipBehaviors: true });
+    const u = shapeUsage(r);
+    if (!u.available) return { ok: false, profileId: profile.id, at: Date.now(), message: 'このアカウントでは、プランの利用枠を取れませんでした（ログインのしかたによっては取れません）。', last: fromRateEvent(lastRate.get(profile.id)) };
+    return { ok: true, profileId: profile.id, at: Date.now(), ...u };
+  } catch (e) {
+    const msg = abort.signal.aborted ? '時間がかかりすぎたので打ち切りました。' : String((e && e.message) || e).slice(0, 200);
+    return { ok: false, profileId: profile.id, at: Date.now(), message: `使用状況を取れませんでした：${msg}`, last: fromRateEvent(lastRate.get(profile.id)) };
+  } finally {
+    clearTimeout(timer);
+    release();
+    abort.abort();
+  }
 }
 
 // =====================================================================
@@ -817,8 +928,8 @@ async function notionDescribeSource(input) {
 }
 
 module.exports = {
-  init, send, stop, newChat, answerPermission, binPath, expandHome, envFor, cleanEnv,
+  init, send, stop, newChat, openConversation, usage, answerPermission, binPath, expandHome, envFor, cleanEnv,
   left, stopLeft, notionFindUser, notionDescribeSource,
   // 試験用
-  _test: { SERVICES, pickServer, normName, toolFullName, calendarInput, notionInput, leftCanonical, leftSchema, leftValidate, leftPrompt, toCalendar, toChatwork, toNotion, ConnError },
+  _test: { shapeUsage, fromRateEvent, SERVICES, pickServer, normName, toolFullName, calendarInput, notionInput, leftCanonical, leftSchema, leftValidate, leftPrompt, toCalendar, toChatwork, toNotion, ConnError },
 };

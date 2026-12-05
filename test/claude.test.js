@@ -122,4 +122,23 @@ assert.ok(nv[1].error, '答えに無いタスクリストはエラーとして�
 const nerr = t.toNotion({ sources: [{ id: '54aa2d51-5076-8355-9ded-87ffdd9eed9a', ok: false, error: '列が見つかりません', rows: [] }] }, sources.slice(0, 1), props);
 assert.ok(nerr[0].error.includes('列が見つかりません'));
 
+// ---------- 使用状況の形（/usage と同じ情報） ----------
+const us = t.shapeUsage({
+  subscription_type: 'team', rate_limits_available: true,
+  rate_limits: {
+    five_hour: { utilization: 41.6, resets_at: '2026-12-05T08:00:00Z' },
+    seven_day: { utilization: 12, resets_at: '2026-12-09T00:00:00Z' },
+    seven_day_opus: null,
+    model_scoped: [{ display_name: 'Fable', utilization: 30, resets_at: null }],
+    extra_usage: { is_enabled: false },
+  },
+});
+assert.strictEqual(us.plan, 'team');
+assert.deepStrictEqual(us.rows.map((r) => [r.label, r.percent]), [['5時間ごとの枠', 42], ['1週間の枠（すべてのモデル）', 12], ['1週間の枠（Fable）', 30]]);
+assert.strictEqual(us.rows[0].resetsAt, Date.parse('2026-12-05T08:00:00Z'));
+assert.strictEqual(us.extra, null);
+assert.strictEqual(t.shapeUsage({ rate_limits_available: false, rate_limits: null }).available, false);
+const ev = t.fromRateEvent({ status: 'allowed', rateLimitType: 'five_hour', utilization: 0.5, resetsAt: 1796470000, at: 1 });
+assert.deepStrictEqual([ev.label, ev.percent, ev.resetsAt], ['5時間ごとの枠', 50, 1796470000000]);
+
 console.log('ok: Claude経由の試験に通りました');

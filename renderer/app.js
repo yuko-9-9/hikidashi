@@ -257,7 +257,7 @@
   }
   const chat = () => $('#chat');
   function scrollChat() { const c = chat(); c.scrollTop = c.scrollHeight; }
-  function setBusy(b) { busy = b; $('#send').disabled = b; $('#stop').hidden = !b; }
+  function setBusy(b) { busy = b; $('#send').disabled = b || hist.claude.readonly; $('#stop').hidden = !b; }
   function ensureBot() {
     if (!bot) {
       bot = el('div', 'msg bot');
@@ -275,7 +275,7 @@
   async function sendAsk() {
     const box = $('#ask');
     const q = box.value.trim();
-    if (!q || busy) return;
+    if (!q || busy || hist.claude.readonly) return;
     $('#chat-empty').hidden = true;
     chat().append(el('div', 'msg user', q));
     box.value = ''; autosize();
@@ -411,14 +411,15 @@
   function museIdleState() { museChatState(museConnected ? `つながっています${museVer ? `（Muse Code ${museVer}）` : ''}` : '未接続'); }
   function setMuseBusy(b) {
     museBusy = b;
-    $('#muse-send').disabled = b;
+    $('#muse-send').disabled = b || hist.muse.readonly;
     $('#muse-halt').hidden = !b;
     if (b) museChatState(museConnected ? '返事を書いています…' : 'Muse Codeを起動しています…'); else museIdleState();
   }
-  function museStart() {
+  function museStart(dateIso) {
     $('#muse-empty').hidden = true;
     if (!mchat().querySelector('.line-date')) {
-      const d = new Date();
+      const d0 = dateIso ? new Date(dateIso) : new Date();
+      const d = Number.isNaN(d0.getTime()) ? new Date() : d0;
       mchat().append(el('div', 'line-date', `${d.getMonth() + 1}月${d.getDate()}日（${DOW[d.getDay()]}）`));
     }
   }
@@ -471,7 +472,7 @@
   async function sendMuse() {
     const box = $('#muse-ask');
     const q = box.value.trim();
-    if (!q || museBusy) return;
+    if (!q || museBusy || hist.muse.readonly) return;
     const row = addRow(() => meRow(q));
     museEchoes.push({ text: q, row });
     box.value = ''; autosizeMuse();
@@ -484,7 +485,8 @@
       museErr(r.message);
     }
   }
-  desk.muse.onItem((v) => {
+  desk.muse.onItem((v) => renderMuseItem(v, false));
+  function renderMuseItem(v, replay) {
     let row = museRows.get(v.id);
     if (v.role === 'user') {
       if (row) { row.classList.toggle('retracted', !!v.retracted); return; }
@@ -505,7 +507,7 @@
         });
         museRows.set(v.id, row);
       }
-      row.dataset.live = v.status === 'inProgress' ? '1' : '0';
+      row.dataset.live = !replay && v.status === 'inProgress' ? '1' : '0';
       renderMd(row.bubble, v.text || '…');
       if (v.cutOff && !row.querySelector('.err')) row.main.append(el('div', 'err', '返事が途中で切れました。'));
       updateTyping(); museScroll();
@@ -526,7 +528,7 @@
     if (v.role === 'notice') {
       if (row) row.textContent = v.text; else museRows.set(v.id, addRow(() => el('div', 'line-notice', v.text)));
     }
-  });
+  }
   desk.muse.onApproval(({ id, title, detail, reason, protectedWrite, choices }) => {
     addRow(() => {
       const r = themRow('ask');
@@ -660,17 +662,236 @@
   $('#muse-view-term').onclick = () => setMuseView('term');
   $('#muse-send').onclick = sendMuse;
   $('#muse-halt').onclick = () => desk.muse.stop();
-  $('#muse-new').onclick = async () => {
+  async function museReset() {
     await desk.muse.newChat();
     if (museTyping) { museTyping.remove(); museTyping = null; }
     mchat().replaceChildren($('#muse-empty'));
     $('#muse-empty').hidden = false;
     museRows.clear(); museEchoes.length = 0;
+    hist.muse.current = ''; setConvTitle('muse', ''); setReadonly('muse', false);
     setMuseBusy(false);
     $('#muse-ask').focus();
-  };
+  }
+  $('#muse-new').onclick = museReset;
   $('#muse-ask').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); sendMuse(); } });
   $('#muse-ask').addEventListener('input', autosizeMuse);
+
+  // ---------- 会話の一覧（Claude と Muse Code で共通） ----------
+  const hist = {
+    claude: { current: '', readonly: false },
+    muse: { current: '', readonly: false },
+  };
+  function whenLabel(iso) {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const today = new Date();
+    if (d.toDateString() === today.toDateString()) return `今日 ${hm(d)}`;
+    const y = new Date(today); y.setDate(today.getDate() - 1);
+    if (d.toDateString() === y.toDateString()) return `昨日 ${hm(d)}`;
+    return `${d.getFullYear() === today.getFullYear() ? '' : `${d.getFullYear()}/`}${d.getMonth() + 1}/${d.getDate()}（${DOW[d.getDay()]}）${hm(d)}`;
+  }
+  function setConvTitle(kind, title) { $(`#${kind}-title`).textContent = title || '新しい会話'; }
+  function setReadonly(kind, on) {
+    hist[kind].readonly = on;
+    const box = kind === 'claude' ? $('#ask') : $('#muse-ask');
+    box.disabled = on;
+    box.closest('.composer').classList.toggle('readonly', on);
+    if (kind === 'claude') $('#send').disabled = on || busy; else $('#muse-send').disabled = on || museBusy;
+  }
+  function histOpen(kind) {
+    $(`#${kind}-hist`).hidden = false;
+    $(`#${kind}-hist-btn`).setAttribute('aria-expanded', 'true');
+    renderHistList(kind);
+  }
+  function histClose(kind) {
+    $(`#${kind}-hist`).hidden = true;
+    $(`#${kind}-hist-btn`).setAttribute('aria-expanded', 'false');
+  }
+  async function renderHistList(kind) {
+    const ul = $(`#${kind}-hist-list`);
+    const items = await desk.history.list(kind);
+    ul.replaceChildren();
+    if (!items.length) { ul.append(el('li', 'note', 'まだ会話がありません。送ると、ここに残ります。')); return; }
+    for (const m of items) {
+      const li = el('li', `hist-item${m.id === hist[kind].current ? ' on' : ''}`);
+      const open = el('button', 'hist-open'); open.type = 'button';
+      open.append(el('span', 'hist-title', m.title), el('span', 'hist-when', whenLabel(m.updatedAt)));
+      open.title = m.title;
+      open.onclick = () => openConversation(kind, m.id);
+      const acts = el('div', 'hist-acts');
+      const ren = el('button', 'btn small', '名前'); ren.type = 'button'; ren.title = '名前を変える';
+      ren.onclick = () => startRename(kind, li, m);
+      const del = el('button', 'btn small', '削除'); del.type = 'button';
+      del.onclick = async () => {
+        if (!del.classList.contains('confirm')) {
+          del.classList.add('confirm'); del.textContent = '削除する';
+          setTimeout(() => { if (del.isConnected) { del.classList.remove('confirm'); del.textContent = '削除'; } }, 4000);
+          return;
+        }
+        await desk.history.remove(m.id);
+        if (m.id === hist[kind].current) await (kind === 'claude' ? claudeReset() : museReset());
+        renderHistList(kind);
+      };
+      acts.append(ren, del);
+      li.append(open, acts);
+      ul.append(li);
+    }
+  }
+  function startRename(kind, li, m) {
+    const input = el('input', 'hist-rename'); input.type = 'text'; input.value = m.title; input.maxLength = 80;
+    input.setAttribute('aria-label', '会話の名前');
+    li.replaceChildren(input);
+    input.focus(); input.select();
+    let done = false;
+    const finish = async (save) => {
+      if (done) return; done = true;
+      if (save && input.value.trim() && input.value.trim() !== m.title) {
+        const r = await desk.history.rename(m.id, input.value);
+        if (r.ok && m.id === hist[kind].current) setConvTitle(kind, r.title);
+      }
+      renderHistList(kind);
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); finish(true); }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+    });
+    input.addEventListener('blur', () => finish(true));
+  }
+  async function openConversation(kind, id) {
+    if (kind === 'claude' ? busy : museBusy) { histNote(kind, '返事の途中なので開けません。止めてから選んでください。'); return; }
+    const r = await desk[kind].open(id);
+    if (!r.ok) { histNote(kind, r.message); return; }
+    if (kind === 'claude') claudeReplay(r.log); else museReplay(r.log);
+    hist[kind].current = r.log.id;
+    setConvTitle(kind, r.log.title);
+    setReadonly(kind, !!r.readonly);
+    if (r.note) {
+      const n = el('div', 'hist-note', r.note);
+      if (kind === 'claude') { chat().append(n); scrollChat(); } else { mchat().append(n); museScroll(); }
+    }
+    histClose(kind);
+    if (!r.readonly) (kind === 'claude' ? $('#ask') : $('#muse-ask')).focus();
+  }
+  function histNote(kind, text) {
+    const ul = $(`#${kind}-hist-list`);
+    ul.prepend(el('li', 'err', text));
+  }
+  // Claude の記録を、吹き出しに並べ直す
+  function claudeReplay(log) {
+    chat().replaceChildren($('#chat-empty'));
+    $('#chat-empty').hidden = true;
+    bot = null; botText = '';
+    for (const e of log.entries) {
+      if (e.role === 'user') chat().append(el('div', 'msg user', e.text || ''));
+      else if (e.role === 'assistant') {
+        const b = el('div', 'msg bot');
+        if (e.tools && e.tools.length) { const t = el('div', 'tools'); for (const n of e.tools) t.append(el('span', 'tool-chip', toolLabel(n))); b.append(t); }
+        const body = el('div'); renderMd(body, e.text || ''); b.append(body);
+        if (e.error) b.append(el('div', 'err', e.error));
+        chat().append(b);
+      }
+    }
+    scrollChat();
+  }
+  // Muse Code の記録を、LINE風の吹き出しに並べ直す
+  function museReplay(log) {
+    if (museTyping) { museTyping.remove(); museTyping = null; }
+    mchat().replaceChildren($('#muse-empty'));
+    museRows.clear(); museEchoes.length = 0;
+    museStart(log.createdAt);
+    for (const e of log.entries) renderMuseItem(e, true);
+    museScroll();
+  }
+  desk.claude.onHistory(({ id, title }) => { hist.claude.current = id; setConvTitle('claude', title); });
+  desk.muse.onHistory(({ id, title }) => { hist.muse.current = id; setConvTitle('muse', title); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    for (const k of ['claude', 'muse']) if (!$(`#${k}-hist`).hidden) histClose(k);
+  });
+  for (const kind of ['claude', 'muse']) {
+    $(`#${kind}-hist-btn`).onclick = () => ($(`#${kind}-hist`).hidden ? histOpen(kind) : histClose(kind));
+    $(`#${kind}-hist-close`).onclick = () => histClose(kind);
+  }
+
+  // ---------- 使用状況 ----------
+  const usageDone = { claude: false, muse: false };
+  function resetLabel(ms) {
+    const d = new Date(ms);
+    if (Number.isNaN(d.getTime())) return '';
+    const sameDay = d.toDateString() === new Date().toDateString();
+    const when = sameDay ? hm(d) : `${d.getMonth() + 1}/${d.getDate()}（${DOW[d.getDay()]}）${hm(d)}`;
+    const m = Math.round((ms - Date.now()) / 60000);
+    let left = '';
+    if (m > 0) {
+      if (m < 60) left = `あと${m}分`;
+      else if (m < 1440) left = `あと${Math.floor(m / 60)}時間${m % 60 ? `${m % 60}分` : ''}`;
+      else { const h = Math.floor((m % 1440) / 60); left = `あと${Math.floor(m / 1440)}日${h ? `${h}時間` : ''}`; }
+    }
+    return `${when}にリセット${left ? `（${left}）` : ''}`;
+  }
+  function stampLabel(ms) { const d = new Date(ms); return Number.isNaN(d.getTime()) ? '' : `${d.toDateString() === new Date().toDateString() ? '' : `${d.getMonth() + 1}/${d.getDate()} `}${hm(d)}`; }
+  function usageRow(w) {
+    const row = el('div', 'usage-row');
+    const top = el('div', 'usage-top');
+    top.append(el('span', 'usage-label', w.label), el('span', 'usage-pct', w.percent == null ? '—' : `${w.percent}%使用`));
+    const pct = Math.max(0, Math.min(100, Number(w.percent) || 0));
+    const meter = el('div', 'meter');
+    meter.setAttribute('role', 'progressbar'); meter.setAttribute('aria-valuemin', '0'); meter.setAttribute('aria-valuemax', '100'); meter.setAttribute('aria-valuenow', String(pct));
+    meter.setAttribute('aria-label', w.label);
+    const fill = el('div', `fill${pct >= 80 ? ' high' : ''}`); fill.style.width = `${pct}%`;
+    meter.append(fill);
+    row.append(top, meter);
+    if (w.resetsAt) row.append(el('div', 'usage-reset', resetLabel(w.resetsAt)));
+    return row;
+  }
+  function renderUsage(box, r) {
+    box.replaceChildren();
+    if (!r.ok) box.append(el('p', r.info ? 'note' : 'err', r.message));
+    if (r.plan) box.append(el('p', 'note', `プラン：${r.plan}`));
+    const rows = r.ok ? (r.rows || []) : (r.last ? [r.last] : []);
+    if (r.ok && !rows.length) box.append(el('p', 'note', '利用枠の情報はありませんでした。'));
+    for (const w of rows) box.append(usageRow(w));
+    if (r.ok && r.extra) {
+      const ex = r.extra;
+      const money = ex.used != null && ex.limit != null ? `（${ex.used} / ${ex.limit}${ex.currency ? ` ${ex.currency}` : ''}）` : '';
+      box.append(el('p', 'note', `追加の利用：${ex.percent == null ? '—' : `${ex.percent}%`}${money}`));
+    }
+    let stamp = '';
+    if (r.ok && r.observedAt) stamp = `${stampLabel(r.observedAt)}時点の情報（最新にした時刻：${stampLabel(r.at)}）`;
+    else if (r.ok) stamp = `${stampLabel(r.at)}に取得`;
+    else if (r.last && r.last.at) stamp = `最後の返事のとき（${stampLabel(r.last.at)}）の情報です`;
+    if (stamp) box.append(el('div', 'usage-stamp', stamp));
+  }
+  async function refreshUsage(kind) {
+    const btn = $(`#usage-${kind}-btn`);
+    const box = $(`#usage-${kind}`);
+    btn.disabled = true; btn.textContent = '取得中…';
+    box.replaceChildren(el('p', 'note', kind === 'claude' ? 'Claudeに問い合わせています（数秒〜十数秒）…' : 'Muse Codeに問い合わせています…'));
+    let r;
+    try { r = await desk[kind].usage(); } catch (e) { r = { ok: false, message: `使用状況を取れませんでした：${e.message}` }; }
+    renderUsage(box, r);
+    btn.disabled = false; btn.textContent = '最新にする';
+    usageDone[kind] = true;
+  }
+  function usageWho() {
+    const p = settings.profiles.find((x) => x.id === settings.activeProfile);
+    $('#usage-claude-who').textContent = p ? `（${p.name}）` : '';
+  }
+  function openUsage() {
+    $('#usage-pop').hidden = false;
+    $('#usage-btn').setAttribute('aria-expanded', 'true');
+    usageWho();
+    for (const k of ['claude', 'muse']) if (!usageDone[k]) refreshUsage(k);
+  }
+  function closeUsage() { $('#usage-pop').hidden = true; $('#usage-btn').setAttribute('aria-expanded', 'false'); }
+  $('#usage-btn').onclick = () => ($('#usage-pop').hidden ? openUsage() : closeUsage());
+  $('#usage-claude-btn').onclick = () => refreshUsage('claude');
+  $('#usage-muse-btn').onclick = () => refreshUsage('muse');
+  document.addEventListener('mousedown', (e) => {
+    if ($('#usage-pop').hidden) return;
+    if (!e.target.closest('#usage-pop') && !e.target.closest('#usage-btn')) closeUsage();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#usage-pop').hidden) closeUsage(); });
 
   // ---------- タブ ----------
   function selectTab(which) {
@@ -694,6 +915,10 @@
   $('#profile').onchange = async (e) => {
     settings = await desk.settings.save({ activeProfile: e.target.value });
     $('#account-who').textContent = '';
+    // アカウントを替えたら、Claude 欄は新しい会話から。使用状況もそのアカウントで取り直す
+    await claudeReset();
+    usageDone.claude = false;
+    if (!$('#usage-pop').hidden) { usageWho(); refreshUsage('claude'); }
   };
   function renderProfiles() {
     const ul = $('#profiles'); ul.replaceChildren();
@@ -804,10 +1029,12 @@
   // ---------- その他の操作 ----------
   $('#send').onclick = sendAsk;
   $('#stop').onclick = () => desk.claude.stop();
-  $('#new-chat').onclick = async () => {
+  async function claudeReset() {
     await desk.claude.newChat();
     chat().replaceChildren($('#chat-empty')); $('#chat-empty').hidden = false; bot = null; botText = '';
-  };
+    hist.claude.current = ''; setConvTitle('claude', ''); setReadonly('claude', false);
+  }
+  $('#new-chat').onclick = claudeReset;
   $('#ask').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); sendAsk(); } });
   $('#ask').addEventListener('input', autosize);
   $('#share-ctx').onchange = async (e) => { settings = await desk.settings.save({ shareCtx: e.target.checked }); };

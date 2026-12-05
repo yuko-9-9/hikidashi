@@ -406,7 +406,17 @@ async function startTurn(s: Loose, body: string, retried: boolean): Promise<Ok> 
       else if (p.terminal === 'cancelled') emit('muse:done', { ok: false, cancelled: true, message: '止めました。' });
       else emit('muse:done', { ok: true });
     } else if (o && o.kind === 'unqueued') emit('muse:done', { ok: false, cancelled: true, message: '送るのを取り消しました。' });
-  }, (e: unknown) => { if (activeTurn === t) emit('muse:done', { ok: false, message: `途中で止まりました：${clip(msgOf(e), 200)}` }); })
+  }, (e: unknown) => {
+    if (activeTurn !== t) return;
+    // 期限切れが、終わりの知らせではなくエラーとして届いたときも、同じく1回だけ要約して送り直す
+    if (!retried && s === session && isExpired({ message: msgOf(e) })) {
+      const hold: Recovering = { recovering: true };
+      activeTurn = hold;
+      recover(s, body, hold);
+      return;
+    }
+    emit('muse:done', { ok: false, message: isExpired({ message: msgOf(e) }) ? EXPIRED_MSG : `途中で止まりました：${clip(msgOf(e), 200)}` });
+  })
     .finally(() => { if (activeTurn === t) { activeTurn = null; emit('muse:idle', {}); } });
   return { ok: true };
 }

@@ -1,8 +1,8 @@
-// 左の欄：今日の予定・Chatwork・Notion の担当タスク。
+// 左の欄：今日の予定（全部の取り込み先をまとめたもの）と、選んでいる仕事場の Chatwork・Notion の担当タスク。
 import type { ReactNode } from 'react';
-import type { CalEvent, ChatworkData, NotionList } from '../../../shared/types';
+import type { CalData, ChatworkData, NotionList } from '../../../shared/types';
 import { AcctChip, useAccount } from '../lib/account';
-import { desk, hm, isHttps, ymd } from '../lib/format';
+import { desk, hm, isHttps, KIND_LABEL, ymd } from '../lib/format';
 import { PLAIN_LOADING } from '../lib/useLeftData';
 import type { LeftData, PaneState } from '../lib/useLeftData';
 
@@ -50,8 +50,28 @@ function Placeholder<T>({ pane, onSettings }: { pane: PaneState<T>; onSettings: 
   );
 }
 
-function Calendar({ events, now }: { events: CalEvent[]; now: Date }) {
-  if (!events.length) return <p className="note">今日の予定はありません。</p>;
+// 取り込み先ごとの状態（読み込み中・読めなかった・前に読んだものを出している）。うまく読めているものは出さない
+function CalSources({ data }: { data: CalData }) {
+  const lines = data.sources.filter((s) => s.state !== 'ok' || s.stale || s.message);
+  if (!lines.length) return null;
+  return (
+    <ul className="cal-src">
+      {lines.map((s) => (
+        <li key={s.src} className={s.state === 'error' ? 'err' : undefined} data-acct={s.kind}>
+          <span className="dot" aria-hidden="true" />
+          <span>{`${s.name}：${s.stale ? `取り直せなかったので、${s.at ? hm(new Date(s.at)) : '前'}に読んだ予定を出しています（${s.message || ''}）` : s.message || ''}`}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Calendar({ data, now }: { data: CalData; now: Date }) {
+  const { events } = data;
+  // 取り込み先が2つ以上なら、予定ごとにどこの予定かを点の色（会社・個人）と名前で見せる
+  const many = data.sources.length > 1;
+  const srcOf = new Map(data.sources.map((s) => [s.src, s]));
+  if (!events.length) return <><p className="note">今日の予定はありません。</p><CalSources data={data} /></>;
   const items: ReactNode[] = [];
   let lineDrawn = false;
   events.forEach((raw, i) => {
@@ -67,9 +87,12 @@ function Calendar({ events, now }: { events: CalEvent[]; now: Date }) {
     const meta: ReactNode[] = [];
     if (!raw.allDay && end) meta.push(<span key="e">{`〜${hm(end)}`}</span>);
     if (raw.location) meta.push(<span key="l">{raw.location}</span>);
+    const from = raw.src ? srcOf.get(raw.src) : undefined;
+    if (many && from) meta.push(<span key="s" className="cal-from">{from.name}</span>);
     if (isHttps(raw.join)) meta.push(<LinkBtn key="j" label="会議に入る" url={raw.join} cls="linkish" />);
     items.push(
-      <li key={i} className={cls.join(' ') || undefined}>
+      <li key={i} className={cls.join(' ') || undefined} data-acct={many && from ? from.kind : undefined}
+        title={many && from ? `${KIND_LABEL[from.kind]}：${from.name}` : undefined}>
         <div className="t">{raw.allDay ? '終日' : hm(start)}</div>
         <div className="ev">
           <div className="title">{raw.title}</div>
@@ -78,7 +101,7 @@ function Calendar({ events, now }: { events: CalEvent[]; now: Date }) {
       </li>,
     );
   });
-  return <ul className="tl">{items}</ul>;
+  return <><ul className="tl">{items}</ul><CalSources data={data} /></>;
 }
 
 function Chatwork({ cw }: { cw: ChatworkData }) {
@@ -154,6 +177,9 @@ function Notion({ lists }: { lists: NotionList[] }) {
 
 export function Rail({ left, now, onSettings }: { left: LeftData; now: Date; onSettings: () => void }) {
   const { cal, cw, notion } = left;
+  const { profileOf } = useAccount();
+  const ws = profileOf();
+  const shows = (k: 'chatwork' | 'notion') => !!ws?.left.includes(k);
   return (
     <aside className="rail" aria-label="今日の情報">
       <div className="rail-head">
@@ -162,9 +188,9 @@ export function Rail({ left, now, onSettings }: { left: LeftData; now: Date; onS
           title="予定・Chatwork・Notionを今すぐ取り直します。Claude経由の欄は1〜2分かかります（ふだんは自動で取り直しています）">左の欄を更新</button>
       </div>
       <Section title="今日の予定" pane={cal}>
-        {cal.value ? <Calendar events={cal.value} now={now} /> : <Placeholder pane={cal} onSettings={onSettings} />}
+        {cal.value ? <Calendar data={cal.value} now={now} /> : <Placeholder pane={cal} onSettings={onSettings} />}
       </Section>
-      <Section title="Chatwork" pane={cw}>
+      {shows('chatwork') && <Section title="Chatwork" pane={cw}>
         {cw.value ? <Chatwork cw={cw.value} /> : (
           <>
             <div className="sub">未読のあるチャット</div>
@@ -173,10 +199,10 @@ export function Rail({ left, now, onSettings }: { left: LeftData; now: Date; onS
             {!cw.error && cw.note === PLAIN_LOADING && <p className="note">{PLAIN_LOADING}</p>}
           </>
         )}
-      </Section>
-      <Section title="Notionの担当タスク" pane={notion}>
+      </Section>}
+      {shows('notion') && <Section title="Notionの担当タスク" pane={notion}>
         {notion.value ? <Notion lists={notion.value} /> : <Placeholder pane={notion} onSettings={onSettings} />}
-      </Section>
+      </Section>}
     </aside>
   );
 }

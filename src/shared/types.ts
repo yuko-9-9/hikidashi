@@ -2,10 +2,31 @@
 
 // ---------- 設定 ----------
 export type AccountKind = 'work' | 'personal';
-export interface Profile { id: string; name: string; configDir: string; kind: AccountKind }
+// 仕事場（＝Claude のアカウントごとのまとまり）。会社の仕事場と個人の仕事場で、使うものを分ける
+//   claude：'code' は Claude Code のログイン（このアプリのチャット欄・コネクタ経由の読み込み）、'web' は claude.ai の画面をそのまま開く（無料のアカウント向け）
+//   muse：Muse Code のタブを出すか（会社の情報を Muse Code に渡さないため、会社の仕事場では出さない）
+//   left：左の欄に出すもの（予定はどの仕事場でも出す）
+//   calendar：この仕事場の Claude（claude.ai のコネクタ）経由で Googleカレンダーを読むか。読んだ予定はどの仕事場の予定にも出る
+//   model：チャット欄で使うモデル（空ならアカウントの初期のモデル）
+export type ClaudeMode = 'code' | 'web';
+export type LeftKind = 'chatwork' | 'notion' | 'slack';
+export interface Profile {
+  id: string;
+  name: string;
+  configDir: string;
+  kind: AccountKind;
+  claude: ClaudeMode;
+  muse: boolean;
+  left: LeftKind[];
+  calendar: boolean;
+  model: string;
+}
+// 予定の取り込み先のうち、Googleカレンダーの「iCal形式の非公開アドレス」で読むもの（URL は鍵として暗号化して別に持つ）
+export interface IcalSource { id: string; name: string; kind: AccountKind }
 export interface NotionSource { id: string; name: string }
 export interface NotionProps { assignee: string; status: string; done: string; due: string }
-export type SecretName = 'icalUrl' | 'chatworkToken' | 'notionToken';
+// 仕事場ごとの鍵（トークン）
+export type SecretName = 'chatworkToken' | 'notionToken';
 export interface NotionSettings {
   notionUserId: string;
   notionUserName: string;
@@ -23,10 +44,11 @@ export interface PublicSettings extends NotionSettings {
   shareCtx: boolean;
   profiles: Profile[];
   activeProfile: string;
-  secretsSet: Record<SecretName, boolean>;
+  secretsSet: Record<SecretName, boolean>; // 選んでいる仕事場の鍵が入っているか
+  calendars: IcalSource[];
 }
 export type SettingsPatch = Partial<Pick<PublicSettings,
-  'claudeDir' | 'museDir' | 'museCmd' | 'shareCtx' | 'colors' | 'profiles' | 'activeProfile' |
+  'claudeDir' | 'museDir' | 'museCmd' | 'shareCtx' | 'colors' | 'profiles' | 'activeProfile' | 'calendars' |
   'notionUserId' | 'notionUserName' | 'notionSources' | 'notionProps'>>;
 
 // ---------- 共通の返事 ----------
@@ -34,13 +56,25 @@ export interface Ok { ok: boolean; message?: string }
 export type Wrapped<T> = { ok: true; value: T } | { ok: false; code: string; message: string };
 
 // ---------- 左の欄 ----------
-export interface CalEvent { title: string; allDay: boolean; start: string; end: string | null; location: string; join: string }
+export interface CalEvent { title: string; allDay: boolean; start: string; end: string | null; location: string; join: string; src?: string }
+// 予定の取り込み先ごとの状態（src は 'ical:<id>' か 'claude:<仕事場のid>'）
+export interface CalSourceView {
+  src: string;
+  name: string;
+  kind: AccountKind;
+  via: Via;
+  state: 'ok' | 'pending' | 'error';
+  at?: number;
+  message?: string;
+  stale?: boolean; // 取り直せなかったので、前に読んだ予定を出している
+}
+export interface CalData { events: CalEvent[]; sources: CalSourceView[] }
 export interface CwRoom { id: number; name: string; unread: number; mention: number; updated: number }
 export interface CwTask { id: number; body: string; roomId?: number; roomName: string; messageId: string | number; limit: number }
 export interface ChatworkData { rooms: CwRoom[]; tasks: CwTask[]; unreadTotal: number }
 export interface NotionTask { title: string; status: string; due: string; url: string }
 export interface NotionList { id: string; name: string; items?: NotionTask[]; error?: string }
-export type Via = 'token' | 'claude';
+export type Via = 'token' | 'claude' | 'ical';
 interface DataMeta { via?: Via; at?: number; profileId?: string }
 export type DataResult<T> =
   | ({ ok: true; value: T } & DataMeta)
@@ -150,7 +184,8 @@ export interface InvokeMap {
   'settings:get': { args: []; ret: PublicSettings };
   'settings:save': { args: [patch: SettingsPatch]; ret: PublicSettings };
   'secret:set': { args: [name: SecretName, value: string]; ret: Wrapped<PublicSettings> };
-  'data:calendar': { args: [opts?: LoadOpts]; ret: DataResult<CalEvent[]> };
+  'data:calendar': { args: [opts?: LoadOpts]; ret: DataResult<CalData> };
+  'cal:add': { args: [src: { name: string; kind: AccountKind; url: string }]; ret: Wrapped<PublicSettings> };
   'data:chatwork': { args: [opts?: LoadOpts]; ret: DataResult<ChatworkData> };
   'data:notion': { args: [opts?: LoadOpts]; ret: DataResult<NotionList[]> };
   'notion:findUser': { args: [email: string]; ret: Wrapped<{ id: string; name: string }> };
@@ -214,6 +249,7 @@ export interface EventMap {
   'app:changed': CodeChange;
   'app:problem': Ok;
   'menu:settings': Record<string, never>;
+  'data:changed': { pane: 'cal' };
 }
 export type EventName = keyof EventMap;
 export type Emit = <K extends EventName>(channel: K, payload: EventMap[K]) => void;
@@ -223,8 +259,8 @@ type Invoker<K extends keyof InvokeMap> = (...args: InvokeMap[K]['args']) => Pro
 type Listener<K extends EventName> = (cb: (payload: EventMap[K]) => void) => () => void;
 
 export interface Desk {
-  settings: { get: Invoker<'settings:get'>; save: Invoker<'settings:save'>; setSecret: Invoker<'secret:set'> };
-  data: { calendar: Invoker<'data:calendar'>; chatwork: Invoker<'data:chatwork'>; notion: Invoker<'data:notion'> };
+  settings: { get: Invoker<'settings:get'>; save: Invoker<'settings:save'>; setSecret: Invoker<'secret:set'>; addCalendar: Invoker<'cal:add'> };
+  data: { calendar: Invoker<'data:calendar'>; chatwork: Invoker<'data:chatwork'>; notion: Invoker<'data:notion'>; onChanged: Listener<'data:changed'> };
   notion: { findUser: Invoker<'notion:findUser'>; describeSource: Invoker<'notion:describeSource'> };
   term: {
     start: Invoker<'term:start'>;

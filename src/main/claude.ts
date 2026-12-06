@@ -8,7 +8,7 @@ import { execFile } from 'node:child_process';
 import type { Options, PermissionResult, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type {
   CalEvent, ChatworkData, ClaudeAuthStatus, ClaudeSendPayload, ConvEntry, ConvMeta, CwRoom, CwTask, DataResult, Emit, ExternalList,
-  NotionList, NotionProps, NotionSource, NotionTask, Ok, OpenResult, Profile, UsageResult, UsageRow,
+  NotionList, NotionProps, NotionSettings, NotionSource, NotionTask, Ok, OpenResult, Profile, SecretName, UsageResult, UsageRow,
 } from '../shared/types';
 import { normalizeId, cleanChatworkBody } from './data';
 import * as history from './history';
@@ -18,7 +18,9 @@ import type { Settings } from './store';
 export interface StoreLike {
   get(): Settings;
   activeProfile(): Profile;
-  getSecret?(name: 'icalUrl' | 'chatworkToken' | 'notionToken'): string;
+  profile?(id: string): Profile | null;
+  notionFor?(id: string): NotionSettings;
+  getSecret?(name: SecretName, profileId?: string): string;
 }
 type Sdk = typeof import('@anthropic-ai/claude-agent-sdk');
 // 外から来る JSON（コネクタの答え・Claude Code の記録など）。形はまちまちなので、使うところで確かめる
@@ -432,6 +434,7 @@ const CONNECT_WAIT_NONE = 20000;      // claude.ai のコネクタが1つも見�
 // claude.ai のコネクタは Claude Code の中では「claude.ai <名前>」というサーバーになり、
 // ツール名は mcp__claude_ai_<名前>__<ツール名>（英数字・_・- 以外は _ に置き換え）になる。
 type LeftKind = 'calendar' | 'chatwork' | 'notion';
+const LEFT_KINDS: LeftKind[] = ['calendar', 'chatwork', 'notion'];
 interface Service { label: string; name: RegExp; tools: string[]; tokenHint: string }
 type Want = Service & { key: string };
 const SERVICES: Record<LeftKind, Service> = {
@@ -544,6 +547,7 @@ function apiProblem(code: string): ConnError | null {
 const runningTasks = new Set<AbortController>();
 
 interface ConnectorTask {
+  profile: Profile;          // どの仕事場（アカウント）の Claude で読むか
   wants: Want[];
   schema: (keys: string[]) => Record<string, unknown>;
   prompt: (found: string[]) => string;
@@ -560,9 +564,8 @@ interface ConnectorResult { output: Loose | null; problems: Record<string, ConnE
 //   canonical: (key, ツール名, Claudeが作った入力) => 実際に使う入力（null なら断る）
 //   validate:  (答え, 使えるkeyの配列) => 形が合っているか
 // 戻り値：{ output, problems: { key: ConnError } }（全部だめなら output は null）
-async function runConnectorTask({ wants, schema, prompt, canonical, validate, system }: ConnectorTask): Promise<ConnectorResult> {
+async function runConnectorTask({ profile, wants, schema, prompt, canonical, validate, system }: ConnectorTask): Promise<ConnectorResult> {
   const settings = store.get();
-  const profile = store.activeProfile();
   const cwd = expandHome(settings.claudeDir || '~/しごと机');
   try { fs.mkdirSync(cwd, { recursive: true }); } catch { /* 作れなくても動かせる */ }
 
@@ -908,14 +911,18 @@ interface CacheEntry { at: number; result: LeftResult; transient: boolean }
 const leftCache: Partial<Record<LeftKind, Map<string, CacheEntry>>> = {};
 let leftRun: { keys: Partial<Record<LeftKind, string>>; promise: Promise<Partial<Record<LeftKind, LeftResult>>> } | null = null;
 
-function leftPlan(now = new Date()): LeftPlan {
-  const s = store.get();
-  const profile = store.activeProfile();
-  const secret = (n: 'icalUrl' | 'chatworkToken' | 'notionToken') => (store.getSecret ? store.getSecret(n) : '');
+// その仕事場の Claude で読むもの。予定はどの仕事場からでも読む（全部の仕事場の予定をまとめて出すため）。
+// Chatwork・Notion は、選んでいる仕事場の分だけ（トークンがある欄はトークンで読むので、ここでは読まない）
+function leftPlan(profile: Profile, now = new Date()): LeftPlan {
   const plan: LeftPlan = { now, profileId: profile.id, kinds: {} };
-  if (!secret('icalUrl')) plan.kinds.calendar = { key: `${profile.id}|${ymdLocal(now)}` };
-  if (!secret('chatworkToken')) plan.kinds.chatwork = { key: `${profile.id}` };
-  if (!secret('notionToken')) {
+  if (profile.claude !== 'code') return plan;
+  const secret = (n: SecretName) => (store.getSecret ? store.getSecret(n, profile.id) : '');
+  const active = store.activeProfile().id === profile.id;
+  const shown = (k: 'chatwork' | 'notion') => (profile.left ? profile.left.includes(k) : true);
+  if (profile.calendar !== false) plan.kinds.calendar = { key: `${profile.id}|${ymdLocal(now)}` };
+  if (active && shown('chatwork') && !secret('chatworkToken')) plan.kinds.chatwork = { key: `${profile.id}` };
+  if (active && shown('notion') && !secret('notionToken')) {
+    const s: NotionSettings = store.notionFor ? store.notionFor(profile.id) : store.get();
     const userId = normalizeId(s.notionUserId);
     const sources = sarr(s.notionSources).filter((x) => normalizeId(x.id)) as NotionSource[];
     const props = { ...s.notionProps };
@@ -923,6 +930,7 @@ function leftPlan(now = new Date()): LeftPlan {
   }
   return plan;
 }
+const profileById = (id?: string): Profile => (id && store.profile ? store.profile(id) : null) || store.activeProfile();
 
 function isFresh(kind: LeftKind, p: PlanKind): boolean {
   const c = leftCache[kind]?.get(p.key);
@@ -940,6 +948,7 @@ async function fetchLeft(plan: LeftPlan, kinds: LeftKind[]): Promise<Partial<Rec
   const wants: Want[] = kinds.map((k) => ({ key: k, ...SERVICES[k] }));
   try {
     const r = await runConnectorTask({
+      profile: profileById(plan.profileId),
       wants,
       system: LEFT_SYSTEM,
       schema: leftSchema,
@@ -984,12 +993,20 @@ async function fetchLeft(plan: LeftPlan, kinds: LeftKind[]): Promise<Partial<Rec
   return out;
 }
 
-// kind：'calendar' | 'chatwork' | 'notion'。force なら覚えている結果を使わずに取り直す。
-async function left(kind: LeftKind, { force = false }: { force?: boolean } = {}): Promise<LeftResult> {
+// 覚えている結果（予定を先に出し、Claude経由の分は裏で取り直すため）。fresh：30分（一時的な失敗は5分）以内
+function leftCached(kind: LeftKind, profileId?: string): { result: LeftResult; fresh: boolean } | null {
+  const p = leftPlan(profileById(profileId)).kinds[kind];
+  const c = p && leftCache[kind]?.get(p.key);
+  return p && c ? { result: c.result, fresh: isFresh(kind, p) } : null;
+}
+
+// kind：'calendar' | 'chatwork' | 'notion'。profileId の仕事場（無ければ選んでいる仕事場）の Claude で読む。
+// force なら覚えている結果を使わずに取り直す。
+async function left(kind: LeftKind, { force = false, profileId }: { force?: boolean; profileId?: string } = {}): Promise<LeftResult> {
   for (let round = 0; round < 3; round++) {
-    const plan = leftPlan();
+    const plan = leftPlan(profileById(profileId));
     const p = plan.kinds[kind];
-    if (!p) return { ok: false, code: 'error', message: 'この欄はトークンで読む設定です。', via: 'claude' };
+    if (!p) return { ok: false, code: 'error', message: 'この欄は、この仕事場のClaudeでは読まない設定です。', via: 'claude' };
     if (kind === 'notion') {
       if (!p.userId) return { ok: false, code: 'not_configured', message: 'NotionのユーザーID（担当者）が未設定です。', via: 'claude' };
       if (!p.sources || !p.sources.length) return { ok: true, value: [], via: 'claude', at: Date.now() };
@@ -1006,7 +1023,7 @@ async function left(kind: LeftKind, { force = false }: { force?: boolean } = {})
       }
       continue;
     }
-    const kinds = (Object.keys(plan.kinds) as LeftKind[]).filter((k) => {
+    const kinds = LEFT_KINDS.filter((k) => {
       const pk = plan.kinds[k];
       if (!pk) return false;
       if (k === 'notion' && (!pk.userId || !pk.sources || !pk.sources.length)) return false;
@@ -1038,6 +1055,7 @@ async function notionFindUser(email: string): Promise<{ id: string; name: string
   const want = String(email || '').trim();
   if (!want) throw new ConnError('bad_config', 'メールを入れてください。');
   const r = await runConnectorTask({
+    profile: store.activeProfile(),
     wants: [{ key: 'notion', ...SERVICES.notion, tools: ['notion-search'] }],
     system: NOTION_SETUP_SYSTEM,
     schema: () => obj({ found: T.bool, id: T.str, name: T.str, error: T.str }),
@@ -1062,6 +1080,7 @@ async function notionDescribeSource(input: string): Promise<NotionSource> {
   if (!id) throw new ConnError('bad_config', 'NotionのURLかIDを貼ってください。');
   const fetchId = /^collection:\/\//i.test(raw) ? `collection://${id}` : (/^https:\/\//.test(raw) ? raw : id);
   const r = await runConnectorTask({
+    profile: store.activeProfile(),
     wants: [{ key: 'notion', ...SERVICES.notion, tools: ['notion-fetch'] }],
     system: NOTION_SETUP_SYSTEM,
     schema: () => obj({ ok: T.bool, id: T.str, name: T.str, error: T.str }),
@@ -1115,7 +1134,7 @@ function authStatus(profileId: string): Promise<ClaudeAuthStatus> {
 export {
   authStatus,
   init, send, stop, newChat, openConversation, codeSessions, usage, answerPermission, binPath, expandHome, envFor, cleanEnv,
-  left, stopLeft, notionFindUser, notionDescribeSource,
+  left, leftCached, stopLeft, notionFindUser, notionDescribeSource,
 };
 // 試験用
 export const _test = { toEntries, shapeUsage, fromRateEvent, SERVICES, pickServer, normName, toolFullName, calendarInput, notionInput, leftCanonical, leftSchema, leftValidate, leftPrompt, toCalendar, toChatwork, toNotion, ConnError };

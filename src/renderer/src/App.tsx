@@ -1,6 +1,6 @@
 // しごと机の画面全体：上の帯（日付・件数・アカウント）、左の欄、右の Claude／Muse Code／ログイン。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Profile, PublicSettings, SettingsPatch } from '../../shared/types';
+import type { AccountKind, Profile, PublicSettings, SettingsPatch } from '../../shared/types';
 import { AccountContext, AcctChip, makeAccount } from './lib/account';
 import { desk, DOW, hm, KIND_LABEL, nextFrame, ymd } from './lib/format';
 import { useLeftData } from './lib/useLeftData';
@@ -10,6 +10,7 @@ import { Rail } from './components/Rail';
 import { ClaudePanel } from './components/ClaudePanel';
 import type { ClaudeHandle } from './components/ClaudePanel';
 import { MusePanel } from './components/MusePanel';
+import { WebClaudePanel } from './components/WebClaudePanel';
 import type { MuseHandle } from './components/MusePanel';
 import { UsagePopover } from './components/UsagePopover';
 import { SettingsDrawer } from './components/SettingsDrawer';
@@ -19,10 +20,13 @@ import type { TermHandle } from './components/XTerm';
 type Tab = 'claude' | 'muse' | 'login';
 type Res = { text: string; err?: boolean };
 
-// Claude に添える「今日の情報」
-function contextFrom(left: LeftData): string {
+// Claude に添える「今日の情報」。予定は、仕事場と同じ種類（会社なら会社）の取り込み先のものだけ添える
+// （会社の Claude に個人の予定を、個人の Claude に会社の予定を渡さないため）
+function contextFrom(left: LeftData, kind: AccountKind): string {
   const lines = [`参考：しごと机に出ている今日の情報（${new Date().toLocaleString('ja-JP')}時点）`];
-  const events = left.cal.value;
+  const cal = left.cal.value;
+  const same = new Set((cal?.sources || []).filter((x) => x.kind === kind).map((x) => x.src));
+  const events = cal ? cal.events.filter((e) => e.src && same.has(e.src)) : null;
   const cw = left.cw.value;
   const notion = left.notion.value;
   if (events) {
@@ -69,6 +73,11 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
 
   const save = useCallback(async (patch: SettingsPatch) => desk().settings.save(patch), []);
   const kind = account.kindOf();
+  const ws = account.profileOf();
+  const web = ws?.claude === 'web';
+  const museOn = !!ws?.muse;
+  const showCw = !!ws?.left.includes('chatwork');
+  const showNotion = !!ws?.left.includes('notion');
 
   // 画面の色を、選んでいるアカウントの種類に合わせる。自分で選んだ色があれば当てる
   useEffect(() => { document.body.dataset.acct = kind; }, [kind]);
@@ -129,6 +138,8 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
     setUsageEpoch((e) => e + 1);
     const p = s.profiles.find((x) => x.id === s.activeProfile);
     left.switchAccount(p ? p.name : '');
+    // Muse Code を出さない仕事場に替えたら、Claude のタブに戻す
+    if (tab === 'muse' && !p?.muse) selectTab('claude');
   };
 
   const openLogin = async (p: Profile) => {
@@ -145,11 +156,13 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
 
   const applyAndKeep = (s: PublicSettings) => { settingsRef.current = s; apply(s); };
 
+  const cwVal = showCw ? left.cw.value : null;
+  const notionVal = showNotion ? left.notion.value : null;
   const counts = {
-    cal: left.cal.value ? left.cal.value.length : '–',
-    cw: left.cw.value ? left.cw.value.unreadTotal : '–',
-    task: left.notion.value || left.cw.value
-      ? (left.notion.value || []).reduce((n, x) => n + (x.items ? x.items.length : 0), 0) + (left.cw.value ? left.cw.value.tasks.length : 0)
+    cal: left.cal.value ? left.cal.value.events.length : '–',
+    cw: cwVal ? cwVal.unreadTotal : '–',
+    task: notionVal || cwVal
+      ? (notionVal || []).reduce((n, x) => n + (x.items ? x.items.length : 0), 0) + (cwVal ? cwVal.tasks.length : 0)
       : '–',
   };
 
@@ -164,14 +177,14 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
           </div>
           <div className="counts" aria-live="polite">
             <span>予定 <b>{counts.cal}</b></span>
-            <span>未読 <b>{counts.cw}</b></span>
-            <span>担当タスク <b>{counts.task}</b></span>
+            {showCw && <span>未読 <b>{counts.cw}</b></span>}
+            {(showCw || showNotion) && <span>担当タスク <b>{counts.task}</b></span>}
           </div>
           <div className="top-actions">
             <label className="account">
-              <span className="account-label">Claude</span>
+              <span className="account-label">仕事場</span>
               <span aria-hidden="true"><AcctChip id="acct-chip" text={(k) => k} /></span>
-              <select id="profile" aria-label="使うClaudeアカウント" title={`${KIND_LABEL[kind]}のアカウント`} value={settings.activeProfile} onChange={(e) => changeProfile(e.target.value)}>
+              <select id="profile" aria-label="使う仕事場" title={`${KIND_LABEL[kind]}の仕事場`} value={settings.activeProfile} onChange={(e) => changeProfile(e.target.value)}>
                 {settings.profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
             </label>
@@ -195,12 +208,13 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
           <main className="work">
             <div className="tabs" role="tablist">
               <button className="tab" role="tab" id="tab-claude" aria-selected={tab === 'claude'} aria-controls="p-claude" type="button" onClick={() => selectTab('claude')}>Claude</button>
-              <button className="tab" role="tab" id="tab-muse" aria-selected={tab === 'muse'} aria-controls="p-muse" type="button" onClick={() => selectTab('muse')}>Muse Code</button>
+              <button className="tab" role="tab" id="tab-muse" aria-selected={tab === 'muse'} aria-controls="p-muse" type="button" hidden={!museOn} onClick={() => selectTab('muse')}>Muse Code</button>
               <button className="tab" role="tab" id="tab-login" aria-selected={tab === 'login'} aria-controls="p-login" type="button" hidden={!loginShown} onClick={() => selectTab('login')}>ログイン</button>
             </div>
-            <ClaudePanel ref={claudeRef} active={tab === 'claude'} settings={settings} contextText={() => contextFrom(left)}
+            <ClaudePanel ref={claudeRef} active={tab === 'claude' && !web} settings={settings} contextText={() => contextFrom(left, kind)}
               onShareCtx={async (on) => applyAndKeep(await save({ shareCtx: on }))} />
-            <MusePanel ref={museRef} active={tab === 'muse'} settings={settings} onShowMe={() => selectTab('muse')} />
+            {web && ws && <WebClaudePanel active={tab === 'claude'} profile={ws} />}
+            <MusePanel ref={museRef} active={tab === 'muse' && museOn} settings={settings} onShowMe={() => { if (museOn) selectTab('muse'); }} />
             <section className={`panel${tab === 'login' ? ' on' : ''}`} id="p-login" role="tabpanel" aria-labelledby="tab-login">
               <div className="term-bar">
                 <span className="where">{loginHint}</span>
@@ -214,7 +228,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
       </div>
       <SettingsDrawer open={drawer} onClose={() => setDrawer(false)} settings={settings} save={save} apply={applyAndKeep}
         viaClaudeNotion={left.viaClaude('notion')} onLogin={openLogin}
-        onReloadNotion={() => left.loadNotion()} onLoadAll={() => left.loadAll()} onRelaunch={relaunch} />
+        onReloadNotion={() => left.loadNotion()} onLoadAll={() => left.loadAll()} onLoadCalendar={() => left.loadCalendar()} onRelaunch={relaunch} />
     </AccountContext.Provider>
   );
 }

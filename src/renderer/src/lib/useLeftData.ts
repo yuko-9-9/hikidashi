@@ -1,8 +1,9 @@
 // 左の欄（今日の予定・Chatwork・Notion）の読み込みと、自動の取り直し。
-// トークンがある欄はそのサービスから直接、ない欄は claude.ai のコネクタ経由（Claude）で読む。
+// 予定は全部の取り込み先をまとめたもの（Claude経由の分は裏で読み、読み終えたら知らせが来る）。
+// Chatwork・Notion は選んでいる仕事場の分。トークンがある欄はそのサービスから直接、ない欄はその仕事場の Claude（コネクタ経由）で読む。
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
-import type { CalEvent, ChatworkData, DataResult, LoadOpts, NotionList, PublicSettings, SecretName, Via } from '../../../shared/types';
+import type { CalData, ChatworkData, DataResult, LeftKind, LoadOpts, NotionList, Profile, PublicSettings, SecretName, Via } from '../../../shared/types';
 import { desk, errText } from './format';
 
 export type PaneKey = 'cal' | 'cw' | 'notion';
@@ -16,7 +17,9 @@ export interface PaneState<T> {
 }
 export const PLAIN_LOADING = '読み込み中…';
 const FIRST_NOTE = 'Claude経由で読み込み中です（1〜2分かかることがあります）…';
-const SECRET: Record<PaneKey, SecretName> = { cal: 'icalUrl', cw: 'chatworkToken', notion: 'notionToken' };
+const SECRET: Partial<Record<PaneKey, SecretName>> = { cw: 'chatworkToken', notion: 'notionToken' };
+const SHOWN: Partial<Record<PaneKey, LeftKind>> = { cw: 'chatwork', notion: 'notion' };
+export const activeOf = (s: PublicSettings | null): Profile | undefined => s?.profiles.find((p) => p.id === s.activeProfile);
 // 自動更新：トークンで直接読む欄は 予定5分・Chatwork 2分・Notion 10分、Claude経由の欄は30分ごと
 // （Claude経由で一時的に読めなかったときは5分後。画面が隠れているときは止める）
 const EVERY: Record<PaneKey, number> = { cal: 5, cw: 2, notion: 10 };
@@ -27,13 +30,23 @@ const isTransient = (r: { code?: string; transient?: boolean }) => r.code === 'n
 type Setter<T> = (fn: (p: PaneState<T>) => PaneState<T>) => void;
 
 export function useLeftData(settingsRef: MutableRefObject<PublicSettings | null>) {
-  const [cal, setCal] = useState<PaneState<CalEvent[]>>(() => empty());
+  const [cal, setCal] = useState<PaneState<CalData>>(() => empty());
   const [cw, setCw] = useState<PaneState<ChatworkData>>(() => empty());
   const [notion, setNotion] = useState<PaneState<NotionList[]>>(() => empty());
   const last = useRef<Record<PaneKey, number>>({ cal: 0, cw: 0, notion: 0 });           // 最後に読みに行った時刻
   const retrySoon = useRef<Record<PaneKey, boolean>>({ cal: false, cw: false, notion: false });
 
-  const viaClaude = useCallback((k: PaneKey) => !settingsRef.current?.secretsSet?.[SECRET[k]], [settingsRef]);
+  // その欄を、選んでいる仕事場の Claude 経由で読むか（予定は取り込み先ごとに裏で決まるので、ここでは false）
+  const viaClaude = useCallback((k: PaneKey) => {
+    const s = settingsRef.current;
+    const name = SECRET[k];
+    return !!name && !s?.secretsSet?.[name] && activeOf(s)?.claude === 'code';
+  }, [settingsRef]);
+  // 選んでいる仕事場の左の欄に出すか（予定はいつも出す）
+  const shown = useCallback((k: PaneKey) => {
+    const want = SHOWN[k];
+    return !want || !!activeOf(settingsRef.current)?.left.includes(want);
+  }, [settingsRef]);
 
   // Claude経由は時間がかかるので、読んでいる間は「読み込み中」と出す
   const fetchPane = useCallback(async <T,>(k: PaneKey, set: Setter<T>, call: () => Promise<DataResult<T>>): Promise<DataResult<T>> => {
@@ -63,16 +76,18 @@ export function useLeftData(settingsRef: MutableRefObject<PublicSettings | null>
     apply(setCal, await fetchPane('cal', setCal, () => desk().data.calendar(opts)));
   }, [fetchPane]);
   const loadChatwork = useCallback(async (opts?: LoadOpts) => {
+    if (!shown('cw')) { last.current.cw = Date.now(); setCw(() => empty('')); return; }
     apply(setCw, await fetchPane('cw', setCw, () => desk().data.chatwork(opts)));
-  }, [fetchPane]);
+  }, [fetchPane, shown]);
   const loadNotion = useCallback(async (opts?: LoadOpts) => {
+    if (!shown('notion')) { last.current.notion = Date.now(); setNotion(() => empty('')); return; }
     if (!settingsRef.current?.notionSources.length) {
       last.current.notion = Date.now();
       setNotion(() => ({ ...empty<NotionList[]>(''), error: { code: 'setup', message: '設定でタスクリストを追加すると、自分が担当の未完了タスクが出ます。' } }));
       return;
     }
     apply(setNotion, await fetchPane('notion', setNotion, () => desk().data.notion(opts)));
-  }, [fetchPane, settingsRef]);
+  }, [fetchPane, settingsRef, shown]);
 
   // force：Claude経由の欄も、覚えている結果を使わずに取り直す（「左の欄を更新」ボタン）
   const loadAll = useCallback((opts?: LoadOpts) => { loadCalendar(opts); loadChatwork(opts); loadNotion(opts); }, [loadCalendar, loadChatwork, loadNotion]);
@@ -80,24 +95,27 @@ export function useLeftData(settingsRef: MutableRefObject<PublicSettings | null>
   // 起動したとき：Claude経由の欄には時間がかかることを出してから読む
   const start = useCallback(() => {
     const s = settingsRef.current;
-    if (viaClaude('cal')) setCal(() => empty(FIRST_NOTE));
     if (viaClaude('cw')) setCw(() => empty(FIRST_NOTE));
     if (viaClaude('notion') && s?.notionSources.length) setNotion(() => empty(FIRST_NOTE));
     loadAll();
   }, [loadAll, settingsRef, viaClaude]);
 
   // アカウントを替えたとき：前のアカウントで読んだ中身が混ざらないよう、Claude 経由の欄は空にしてから読み直す
+  // 予定はどの仕事場でも同じものを出すので、そのまま
   const switchAccount = useCallback((name: string) => {
     const note = `「${name}」のClaude経由で読み込み中です…`;
-    if (viaClaude('cal')) setCal(() => empty(note));
-    if (viaClaude('cw')) setCw(() => empty(note));
-    setNotion(() => empty(note)); // Notion の設定はアカウントごとなので、トークンで読む場合も読み直す
-    loadAll();
-  }, [loadAll, viaClaude]);
+    setCw(() => empty(viaClaude('cw') ? note : PLAIN_LOADING));      // Chatwork のトークンも仕事場ごと
+    setNotion(() => empty(viaClaude('notion') ? note : PLAIN_LOADING)); // Notion の設定も仕事場ごと
+    loadChatwork();
+    loadNotion();
+  }, [loadChatwork, loadNotion, viaClaude]);
+
 
   // 自動の取り直しと、画面に戻ったときの読み直し（Claude経由の欄は30分以内なら覚えている結果を使う）
   const loaders = useRef({ cal: loadCalendar, cw: loadChatwork, notion: loadNotion, all: loadAll });
   loaders.current = { cal: loadCalendar, cw: loadChatwork, notion: loadNotion, all: loadAll };
+  // Claude経由の予定を読み終えたら、まとめ直したものを読み直す
+  useEffect(() => desk().data.onChanged(() => { loaders.current.cal(); }), []);
   const [running, setRunning] = useState(false);
   useEffect(() => {
     if (!running) return;
@@ -112,7 +130,7 @@ export function useLeftData(settingsRef: MutableRefObject<PublicSettings | null>
   }, [running, viaClaude]);
 
   return {
-    cal, cw, notion, viaClaude,
+    cal, cw, notion, viaClaude, shown,
     loadCalendar, loadChatwork, loadNotion, loadAll, switchAccount,
     start: () => { start(); setRunning(true); },
   };

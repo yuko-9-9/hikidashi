@@ -1,7 +1,7 @@
 // 設定の読み書き。トークンやURLなどの鍵は Electron の safeStorage（macOS ではキーチェーン）で暗号化して保存する。
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ColorKey, ColorPrefs, NotionProps, NotionSettings, NotionSource, Profile, PublicSettings, SecretName, SettingsPatch } from '../shared/types';
+import type { AccountKind, ColorKey, ColorPrefs, IcalSource, LeftKind, NotionProps, NotionSettings, NotionSource, Profile, PublicSettings, SecretName, SettingsPatch } from '../shared/types';
 
 // 保存する形（settings.json）
 interface Stored {
@@ -13,7 +13,9 @@ interface Stored {
   byProfile: Record<string, Partial<NotionSettings>>;
   profiles: Profile[];
   activeProfile: string;
-  secrets: Partial<Record<SecretName, string>>;
+  calendars: IcalSource[];
+  // 暗号化した鍵。'<仕事場のid>/<名前>'（Chatwork・Notion のトークン）と 'cal/<id>'（予定の iCal のアドレス）
+  secrets: Record<string, string>;
 }
 // get() が返す形（選んでいるアカウントの Notion の設定を上に重ねたもの）
 export type Settings = Stored & NotionSettings;
@@ -34,12 +36,21 @@ const DEFAULTS: Stored = {
   // Notion の設定（担当者・タスクリスト・列の名前）は、Claude のアカウントごとに持つ（byProfile）。
   // 会社と個人でつながっている Notion が違うため。get()・publicSettings() は、選んでいるアカウントの分を上に重ねて返す
   byProfile: {},
-  // kind：'work'（会社）か 'personal'（個人）。画面の色分け（会社は濃いオレンジ、個人は紫苑色）に使う
-  profiles: [{ id: 'default', name: 'いつものアカウント', configDir: '', kind: 'work' }],
+  // 仕事場（Profile）。kind：'work'（会社）か 'personal'（個人）。画面の色分け（会社は濃いオレンジ、個人は紫苑色）に使う
+  profiles: [workspace({ id: 'default', name: 'いつものアカウント', configDir: '', kind: 'work' })],
   activeProfile: 'default',
+  calendars: [],
   secrets: {},
 };
-export const SECRET_NAMES: SecretName[] = ['icalUrl', 'chatworkToken', 'notionToken'];
+export const SECRET_NAMES: SecretName[] = ['chatworkToken', 'notionToken'];
+const LEFT_KINDS: LeftKind[] = ['chatwork', 'notion', 'slack'];
+
+// 仕事場の初期の中身。会社：Claude Code でログインし、コネクタで Chatwork・Notion・Slack・Googleカレンダーを読む。Muse Code は出さない。
+// 個人：claude.ai の画面を開き（無料のアカウントでも使える）、Muse Code を出す。Notion は個人の連携トークンで読む
+function workspace(p: { id: string; name: string; configDir: string; kind: AccountKind }): Profile {
+  const work = p.kind === 'work';
+  return { ...p, claude: work ? 'code' : 'web', muse: !work, left: work ? ['chatwork', 'notion', 'slack'] : ['notion'], calendar: work, model: '' };
+}
 const NOTION_PROPS: NotionProps = { assignee: '担当者', status: 'ステータス', done: '完了', due: '対応期日' };
 const NOTION_KEYS = ['notionUserId', 'notionUserName', 'notionSources', 'notionProps'] as const;
 
@@ -60,12 +71,33 @@ export function init(dir: string, safeStorage: SafeStorageLike | null): void {
     }
     for (const k of NOTION_KEYS) delete (data as unknown as Record<string, unknown>)[k];
     if (!Array.isArray(data.profiles) || !data.profiles.length) data.profiles = structuredClone(DEFAULTS.profiles);
-    if (!data.secrets || typeof data.secrets !== 'object') data.secrets = {};
+    if (!data.secrets || typeof data.secrets !== 'object' || Array.isArray(data.secrets)) data.secrets = {};
+    data.calendars = cleanCalendars(data.calendars) || [];
+    migrateSecrets();
     data.colors = cleanColors(data.colors);
   } catch {
     data = structuredClone(DEFAULTS);
   }
 }
+
+// 前の版の鍵（全アカウント共通の icalUrl・chatworkToken・notionToken）を、いつもの仕事場の鍵と、予定の取り込み先に移す
+function migrateSecrets(): void {
+  const old = data.secrets as Record<string, string>;
+  let moved = false;
+  for (const n of SECRET_NAMES) {
+    if (old[n]) { if (!old[`default/${n}`]) old[`default/${n}`] = old[n]; delete old[n]; moved = true; }
+  }
+  if (old.icalUrl) {
+    const id = newId('c');
+    data.calendars.push({ id, name: 'Googleカレンダー', kind: 'personal' });
+    old[`cal/${id}`] = old.icalUrl;
+    delete old.icalUrl;
+    moved = true;
+  }
+  if (moved) persist();
+}
+
+const newId = (prefix: string) => `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 function persist() {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -81,9 +113,29 @@ function cleanProfiles(list: unknown): Profile[] | null {
     const id = str(p && p.id, 40).replace(/[^a-z0-9-]/gi, '');
     if (!id || out.some((x) => x.id === id)) continue;
     const kind: Profile['kind'] = p.kind === 'work' || p.kind === 'personal' ? p.kind : (id === 'default' ? 'work' : 'personal');
-    out.push({ id, name: str(p.name, 40) || id, configDir: id === 'default' ? '' : str(p.configDir, 300), kind });
+    // 前の版の設定（claude などが無い）は、種類に合わせた初期の中身にする
+    const base = workspace({ id, name: str(p.name, 40) || id, configDir: id === 'default' ? '' : str(p.configDir, 300), kind });
+    out.push({
+      ...base,
+      claude: p.claude === 'code' || p.claude === 'web' ? p.claude : base.claude,
+      muse: typeof p.muse === 'boolean' ? p.muse : base.muse,
+      left: Array.isArray(p.left) ? LEFT_KINDS.filter((k) => p.left.includes(k)) : base.left,
+      calendar: typeof p.calendar === 'boolean' ? p.calendar : base.calendar,
+      model: str(p.model, 80).replace(/[^a-zA-Z0-9._\[\]-]/g, ''),
+    });
   }
   if (!out.some((p) => p.id === 'default')) out.unshift(structuredClone(DEFAULTS.profiles[0]));
+  return out;
+}
+
+function cleanCalendars(list: unknown): IcalSource[] | null {
+  if (!Array.isArray(list)) return null;
+  const out: IcalSource[] = [];
+  for (const c of list.slice(0, 20)) {
+    const id = str(c && c.id, 40).replace(/[^a-z0-9]/gi, '');
+    if (!id || out.some((x) => x.id === id)) continue;
+    out.push({ id, name: str(c.name, 40) || '予定', kind: c.kind === 'work' ? 'work' : 'personal' });
+  }
   return out;
 }
 
@@ -135,7 +187,18 @@ export function save(patch: SettingsPatch | null | undefined): PublicSettings {
     if (p) {
       data.profiles = p;
       for (const id of Object.keys(data.byProfile || {})) if (!p.some((x) => x.id === id)) delete data.byProfile[id];
+      // 外した仕事場の鍵も消す
+      for (const key of Object.keys(data.secrets)) {
+        const owner = key.split('/')[0];
+        if (owner !== 'cal' && !p.some((x) => x.id === owner)) delete data.secrets[key];
+      }
     }
+  }
+  if ('calendars' in patch) {
+    // 名前と種類の変更・外すだけ（足すときは URL が要るので addCalendar から）
+    const next = (cleanCalendars(patch.calendars) || []).filter((c) => data.calendars.some((x) => x.id === c.id));
+    for (const c of data.calendars) if (!next.some((x) => x.id === c.id)) delete data.secrets[`cal/${c.id}`];
+    data.calendars = next;
   }
   if (patch.activeProfile && data.profiles.some((p) => p.id === patch.activeProfile)) data.activeProfile = patch.activeProfile;
   if (!data.profiles.some((p) => p.id === data.activeProfile)) data.activeProfile = 'default';
@@ -148,6 +211,11 @@ export function get(): Settings { return { ...data, ...notionOf(data.activeProfi
 export function activeProfile(): Profile {
   return data.profiles.find((p) => p.id === data.activeProfile) || data.profiles[0];
 }
+export function profile(id: string): Profile | null {
+  return data.profiles.find((p) => p.id === id) || null;
+}
+// id の仕事場の Notion の設定（選んでいない仕事場の分も読める）
+export function notionFor(id: string): NotionSettings { return notionOf(id); }
 
 // 色は #RRGGBB だけ。知らない項目・おかしな値は捨てる（CSS にそのまま入れるため）
 const COLOR_KEYS: ColorKey[] = ['work', 'personal', 'accent'];
@@ -164,26 +232,47 @@ function cleanColors(input: unknown): ColorPrefs {
 export function publicSettings(): PublicSettings {
   const { secrets, byProfile: _byProfile, ...rest } = data;
   const secretsSet = {} as Record<SecretName, boolean>;
-  for (const n of SECRET_NAMES) secretsSet[n] = !!(secrets && secrets[n]);
+  for (const n of SECRET_NAMES) secretsSet[n] = !!(secrets && secrets[`${data.activeProfile}/${n}`]);
   return { ...structuredClone(rest), ...structuredClone(notionOf(data.activeProfile)), secretsSet };
 }
 
-export function setSecret(name: SecretName, value: string): PublicSettings {
-  if (!SECRET_NAMES.includes(name)) throw new Error('この項目は保存できません');
-  const v = typeof value === 'string' ? value.trim() : '';
-  if (!v) {
-    delete data.secrets[name];
-  } else {
-    if (!safe || !safe.isEncryptionAvailable()) throw new Error('このMacでは暗号化して保存できないため、保存しませんでした');
-    data.secrets[name] = safe.encryptString(v).toString('base64');
-  }
-  persist();
-  return publicSettings();
+function encrypt(v: string): string {
+  if (!safe || !safe.isEncryptionAvailable()) throw new Error('このMacでは暗号化して保存できないため、保存しませんでした');
+  return safe.encryptString(v).toString('base64');
 }
-
-export function getSecret(name: SecretName): string {
-  const v = data.secrets && data.secrets[name];
+function decrypt(key: string): string {
+  const v = data.secrets[key];
   if (!v || !safe) return '';
   try { return safe.decryptString(Buffer.from(v, 'base64')); } catch { return ''; }
 }
 
+// 選んでいる仕事場（または profileId の仕事場）の鍵を入れる。空なら消す
+export function setSecret(name: SecretName, value: string, profileId = data.activeProfile): PublicSettings {
+  if (!SECRET_NAMES.includes(name)) throw new Error('この項目は保存できません');
+  if (!data.profiles.some((p) => p.id === profileId)) throw new Error('その仕事場はありません');
+  const v = typeof value === 'string' ? value.trim() : '';
+  const key = `${profileId}/${name}`;
+  if (!v) delete data.secrets[key];
+  else data.secrets[key] = encrypt(v);
+  persist();
+  return publicSettings();
+}
+
+export function getSecret(name: SecretName, profileId = data.activeProfile): string {
+  return SECRET_NAMES.includes(name) ? decrypt(`${profileId}/${name}`) : '';
+}
+
+// 予定の取り込み先（iCal形式の非公開アドレス）を足す。アドレスは鍵として暗号化して持つ
+export function addCalendar(src: { name: string; kind: AccountKind; url: string }): PublicSettings {
+  const url = typeof src?.url === 'string' ? src.url.trim() : '';
+  if (!/^https:\/\/\S+$/.test(url)) throw new Error('https:// で始まるアドレスを入れてください。');
+  if (data.calendars.length >= 20) throw new Error('予定の取り込み先は20件までです。');
+  const id = newId('c');
+  const secret = encrypt(url);
+  data.calendars.push({ id, name: str(src.name, 40) || '予定', kind: src.kind === 'work' ? 'work' : 'personal' });
+  data.secrets[`cal/${id}`] = secret;
+  persist();
+  return publicSettings();
+}
+
+export function calendarUrl(id: string): string { return decrypt(`cal/${id}`); }

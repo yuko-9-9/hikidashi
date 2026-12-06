@@ -18,12 +18,14 @@ function on<K extends EventName>(channel: K) {
 }
 
 const desk: Desk = {
-  settings: { get: invoke('settings:get'), save: invoke('settings:save'), setSecret: invoke('secret:set') },
+  settings: { get: invoke('settings:get'), save: invoke('settings:save'), setSecret: invoke('secret:set'), addCalendar: invoke('cal:add') },
   data: {
     // opts.force：Claude経由のときも、覚えている結果を使わずに取り直す
     calendar: invoke('data:calendar'),
     chatwork: invoke('data:chatwork'),
     notion: invoke('data:notion'),
+    // Claude経由の予定を読み終えたら知らせる（読み直すと出る）
+    onChanged: on('data:changed'),
   },
   notion: { findUser: invoke('notion:findUser'), describeSource: invoke('notion:describeSource') },
   term: {

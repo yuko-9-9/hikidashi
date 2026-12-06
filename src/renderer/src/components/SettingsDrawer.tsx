@@ -1,16 +1,21 @@
-// 設定：はじめにやること（Claude のアカウント・Notion の担当タスク）と、必要なときだけ触るもの。
+// 設定：はじめにやること（仕事場・予定・この仕事場の左の欄）と、必要なときだけ触るもの。
 import { useEffect, useRef, useState } from 'react';
-import type { AccountKind, ClaudeAuthStatus, ColorKey, ColorPrefs, Profile, PublicSettings, SecretName, SettingsPatch } from '../../../shared/types';
+import type { AccountKind, ClaudeAuthStatus, ClaudeMode, ColorKey, ColorPrefs, LeftKind, Profile, PublicSettings, SecretName, SettingsPatch } from '../../../shared/types';
 import { AcctChip, useAccount } from '../lib/account';
 import { applyColors, COLOR_LABEL, DEFAULT_COLORS } from '../lib/colors';
 import { desk, KIND_LABEL } from '../lib/format';
 
 type Res = { text: string; err?: boolean };
-const SECRETS: { name: SecretName; label: string; ph: string }[] = [
-  { name: 'icalUrl', label: '予定（.ics のURL）', ph: 'https://…/basic.ics' },
-  { name: 'chatworkToken', label: 'ChatworkのAPIトークン', ph: '' },
-  { name: 'notionToken', label: 'Notionの連携トークン', ph: '' },
+const SECRETS: { name: SecretName; left: LeftKind; label: string }[] = [
+  { name: 'chatworkToken', left: 'chatwork', label: 'ChatworkのAPIトークン' },
+  { name: 'notionToken', left: 'notion', label: 'Notionの連携トークン' },
 ];
+const LEFT_OPTS: { k: LeftKind; label: string; codeOnly?: boolean }[] = [
+  { k: 'chatwork', label: 'Chatwork（未読と自分のタスク）' },
+  { k: 'notion', label: 'Notionの担当タスク' },
+  { k: 'slack', label: 'Slack（今日の自分あてのメッセージ）', codeOnly: true },
+];
+const CLAUDE_MODE: Record<ClaudeMode, string> = { code: 'Claude Code', web: 'claude.ai の画面' };
 
 // そのアカウントで、どのアカウントにログインしているか。ほかと同じアカウントなら知らせる
 function AuthLine({ id, all, auth }: { id: string; all: Profile[]; auth: Record<string, ClaudeAuthStatus | null> }) {
@@ -63,7 +68,7 @@ function ColorSettings({ colors, save, apply }: { colors: ColorPrefs; save(patch
   );
 }
 
-export function SettingsDrawer({ open, onClose, settings, save, apply, viaClaudeNotion, onLogin, onReloadNotion, onLoadAll, onRelaunch }: {
+export function SettingsDrawer({ open, onClose, settings, save, apply, viaClaudeNotion, onLogin, onReloadNotion, onLoadAll, onLoadCalendar, onRelaunch }: {
   open: boolean;
   onClose(): void;
   settings: PublicSettings;
@@ -73,18 +78,21 @@ export function SettingsDrawer({ open, onClose, settings, save, apply, viaClaude
   onLogin(p: Profile): void;
   onReloadNotion(): void;
   onLoadAll(): void;
+  onLoadCalendar(): void;
   onRelaunch(out: (r: Res) => void): void;
 }) {
-  const { kindOf } = useAccount();
-  const [f, setF] = useState({ claudeDir: '', notionUser: '', email: '', src: '', assignee: '', status: '', done: '', due: '', museDir: '', museCmd: '', profileName: '' });
-  const [secret, setSecret] = useState<Record<SecretName, string>>({ icalUrl: '', chatworkToken: '', notionToken: '' });
+  const { kindOf, profileOf } = useAccount();
+  const ws = profileOf();
+  const [f, setF] = useState({ claudeDir: '', notionUser: '', email: '', src: '', assignee: '', status: '', done: '', due: '', museDir: '', museCmd: '', profileName: '', calName: '', calUrl: '' });
+  const [calKind, setCalKind] = useState<AccountKind>('personal');
+  const [secret, setSecret] = useState<Record<SecretName, string>>({ chatworkToken: '', notionToken: '' });
   const [res, setRes] = useState<Record<string, Res>>({});
   const [about, setAbout] = useState('');
   const [auth, setAuth] = useState<Record<string, ClaudeAuthStatus | null>>({});
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }));
   const out = (k: string) => (r: Res) => setRes((x) => ({ ...x, [k]: r }));
 
-  // 開いたとき（と、開いたままアカウントを替えたとき）に、今の設定を入れ直す
+  // 開いたとき（と、開いたまま仕事場を替えたとき）に、今の設定を入れ直す
   useEffect(() => {
     if (!open) return undefined;
     setF((x) => ({
@@ -93,10 +101,12 @@ export function SettingsDrawer({ open, onClose, settings, save, apply, viaClaude
       assignee: settings.notionProps.assignee, status: settings.notionProps.status, done: settings.notionProps.done, due: settings.notionProps.due,
       museDir: settings.museDir, museCmd: settings.museCmd,
     }));
+    setSecret({ chatworkToken: '', notionToken: '' });
     let alive = true;
-    // アカウントごとに、どのアカウントでログインしているかを確かめる（会話は始めないので利用枠は使わない）
-    setAuth(Object.fromEntries(settings.profiles.map((p) => [p.id, null])));
-    for (const p of settings.profiles) {
+    // Claude Code でログインする仕事場ごとに、どのアカウントでログインしているかを確かめる（会話は始めないので利用枠は使わない）
+    const code = settings.profiles.filter((p) => p.claude === 'code');
+    setAuth(Object.fromEntries(code.map((p) => [p.id, null])));
+    for (const p of code) {
       desk().claude.authStatus(p.id).then((st) => { if (alive) setAuth((a) => ({ ...a, [p.id]: st })); }).catch(() => {});
     }
     desk().app.info().then((i) => {
@@ -110,14 +120,24 @@ export function SettingsDrawer({ open, onClose, settings, save, apply, viaClaude
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, settings.activeProfile]);
 
-  const setKind = async (p: Profile, k: AccountKind) => {
-    apply(await save({ profiles: settings.profiles.map((x) => (x.id === p.id ? { ...x, kind: k } : x)) }));
+  const updProfile = async (p: Profile, patch: Partial<Profile>, after?: () => void) => {
+    apply(await save({ profiles: settings.profiles.map((x) => (x.id === p.id ? { ...x, ...patch } : x)) }));
+    if (after) after();
+  };
+  // 会社にしたら Muse Code は出さない（会社の情報を Muse Code に渡さないため）
+  const setKind = (p: Profile, k: AccountKind) => updProfile(p, k === 'work' ? { kind: k, muse: false } : { kind: k });
+  const setMode = (p: Profile, m: ClaudeMode) => updProfile(p, m === 'web' ? { claude: m, calendar: false, left: p.left.filter((k) => k !== 'slack') } : { claude: m }, onLoadAll);
+  const toggleLeft = (k: LeftKind, on: boolean) => {
+    if (!ws) return;
+    const next = on ? [...ws.left, k] : ws.left.filter((x) => x !== k);
+    updProfile(ws, { left: LEFT_OPTS.map((o) => o.k).filter((x) => next.includes(x)) }, onLoadAll);
   };
   const addProfile = async () => {
     const name = f.profileName.trim();
     if (!name) return;
     const id = `p${Date.now().toString(36)}`;
-    apply(await save({ profiles: [...settings.profiles, { id, name, configDir: `~/.claude-shigoto-${id}`, kind: 'personal' }] }));
+    const p: Profile = { id, name, configDir: `~/.claude-shigoto-${id}`, kind: 'personal', claude: 'web', muse: true, left: ['notion'], calendar: false, model: '' };
+    apply(await save({ profiles: [...settings.profiles, p] }));
     setF((x) => ({ ...x, profileName: '' }));
   };
   const saveSecret = async (name: SecretName) => {
@@ -127,6 +147,16 @@ export function SettingsDrawer({ open, onClose, settings, save, apply, viaClaude
     setSecret((x) => ({ ...x, [name]: '' }));
     out(name)({ text: r.value.secretsSet[name] ? '保存しました。' : '消しました。' });
     onLoadAll();
+  };
+  const addCalendar = async () => {
+    const url = f.calUrl.trim();
+    if (!url) return;
+    const r = await desk().settings.addCalendar({ name: f.calName.trim() || 'Googleカレンダー', kind: calKind, url });
+    if (!r.ok) { out('cal')({ text: r.message, err: true }); return; }
+    apply(r.value);
+    setF((x) => ({ ...x, calName: '', calUrl: '' }));
+    out('cal')({ text: '足しました。左の欄の予定に出ます。' });
+    onLoadCalendar();
   };
   const addSource = async () => {
     const v = f.src.trim();
@@ -157,105 +187,195 @@ export function SettingsDrawer({ open, onClose, settings, save, apply, viaClaude
     onReloadNotion();
   };
 
+  const code = ws?.claude === 'code';
+  const codeProfiles = settings.profiles.filter((p) => p.claude === 'code');
+  const leftOn = (k: LeftKind) => !!ws?.left.includes(k);
+  const tokenFields = SECRETS.filter((x) => leftOn(x.left)).map(({ name, label }) => (
+    <div key={name}>
+      <div className="field">
+        <label className="lbl" htmlFor={`sec-${name}`}>{label}</label>
+        <input type="password" id={`sec-${name}`} autoComplete="off" value={secret[name]}
+          placeholder={settings.secretsSet[name] ? '設定済み（変えるときだけ入れて保存）' : ''}
+          onChange={(e) => setSecret((x) => ({ ...x, [name]: e.target.value }))} />
+        <button className="btn" type="button" onClick={() => saveSecret(name)}>保存</button>
+      </div>
+      <Result r={res[name]} />
+    </div>
+  ));
+
   return (
     <>
       <div className={`drawer-bg${open ? ' open' : ''}`} onClick={onClose} />
       <aside className={`drawer${open ? ' open' : ''}`} aria-label="設定" aria-hidden={!open}>
         <button className="btn drawer-close" type="button" onClick={onClose}>閉じる</button>
         <h2>設定</h2>
-        <p className="help lead">ふだんは触らなくて大丈夫です。最初に「はじめにやること」の2つを済ませれば使えます。</p>
+        <p className="help lead">ふだんは触らなくて大丈夫です。最初に「はじめにやること」を済ませれば使えます。</p>
 
         <section className="set-group">
           <h3 className="set-title"><span className="step">はじめにやること</span></h3>
 
-          <h4>① Claudeのアカウント</h4>
-          <p className="help">しごと机のClaudeが使うアカウントです。「会社」「個人」を選ぶと、画面の色で見分けられます（会社は濃いオレンジ、個人は紫苑色）。使うアカウントは、右上で切り替えます。</p>
-          <p className="help">「ログイン」を押すと、右に端末が開き、ブラウザで claude.ai の許可の画面が出ます。出ているアカウントが、そのアカウントで使いたいものか確かめてから「許可」を押します。ログインしているアカウントは、下の各アカウントに出ます。</p>
-          <ul className="list-plain">
+          <h4>① 仕事場</h4>
+          <p className="help">仕事場ごとに、使うClaudeと、左の欄・Muse Codeを分けます。右上で切り替えます。「会社」「個人」は画面の色で見分けられます（会社は濃いオレンジ、個人は紫苑色）。</p>
+          <p className="help">Claudeは2通りです。「Claude Code」は、このアプリのチャット欄で話し、claude.aiでつないだコネクタ（Notion・Slack・Googleカレンダーなど）も使えます（有料のプランが要ります）。「claude.ai の画面」は、claude.aiをそのまま開きます（無料のアカウントでも使えます）。</p>
+          <ul className="list-plain ws-list">
             {settings.profiles.map((p) => (
-              <li key={p.id}>
-                <span className="name">{p.name}<span className="sub2">{p.configDir ? `ログイン情報：${p.configDir}` : 'ログイン情報：ふだんのClaude Codeと共通'}</span><AuthLine id={p.id} all={settings.profiles} auth={auth} /></span>
-                <span className="kind-pick" role="group" aria-label={`${p.name}の種類`}>
-                  {(['work', 'personal'] as AccountKind[]).map((k) => (
-                    <button key={k} className={k} type="button" aria-pressed={kindOf(p.id) === k} onClick={() => setKind(p, k)}>{KIND_LABEL[k]}</button>
-                  ))}
-                </span>
-                <button className="btn small" type="button" onClick={() => onLogin(p)}>ログイン</button>
-                {p.id !== 'default' && (
-                  <button className="btn small" type="button" onClick={async () => apply(await save({ profiles: settings.profiles.filter((x) => x.id !== p.id) }))}>外す</button>
+              <li key={p.id} className="ws-item" data-acct={kindOf(p.id)}>
+                <div className="ws-row">
+                  <span className="name">{p.name}{p.id === settings.activeProfile && <span className="ws-now">いま使っている仕事場</span>}</span>
+                  <span className="kind-pick" role="group" aria-label={`${p.name}の種類`}>
+                    {(['work', 'personal'] as AccountKind[]).map((k) => (
+                      <button key={k} className={k} type="button" aria-pressed={kindOf(p.id) === k} onClick={() => setKind(p, k)}>{KIND_LABEL[k]}</button>
+                    ))}
+                  </span>
+                  {p.id !== 'default' && (
+                    <button className="btn small" type="button" onClick={async () => apply(await save({ profiles: settings.profiles.filter((x) => x.id !== p.id) }))}>外す</button>
+                  )}
+                </div>
+                <div className="ws-row">
+                  <span className="ws-lbl">Claude</span>
+                  <span className="seg" role="group" aria-label={`${p.name}のClaude`}>
+                    {(['code', 'web'] as ClaudeMode[]).map((m) => (
+                      <button key={m} type="button" aria-pressed={p.claude === m} onClick={() => setMode(p, m)}>{CLAUDE_MODE[m]}</button>
+                    ))}
+                  </span>
+                  {p.claude === 'code' && <button className="btn small" type="button" onClick={() => onLogin(p)}>ログイン</button>}
+                </div>
+                {p.claude === 'code' && (
+                  <div className="ws-sub">
+                    <span className="sub2">{p.configDir ? `ログイン情報：${p.configDir}` : 'ログイン情報：ふだんのClaude Codeと共通'}</span>
+                    <AuthLine id={p.id} all={codeProfiles} auth={auth} />
+                  </div>
                 )}
+                <label className="ws-check">
+                  <input type="checkbox" checked={p.muse} disabled={p.kind === 'work'} onChange={(e) => updProfile(p, { muse: e.target.checked })} />
+                  {p.kind === 'work' ? 'Muse Codeのタブは出しません（会社の情報をMuse Codeに渡さないため）' : 'Muse Codeのタブを出す'}
+                </label>
               </li>
             ))}
           </ul>
           <div className="field">
-            <input type="text" placeholder="足すアカウントの名前（例：個人用）" autoComplete="off" value={f.profileName} onChange={set('profileName')}
+            <input type="text" placeholder="足す仕事場の名前（例：個人）" autoComplete="off" value={f.profileName} onChange={set('profileName')}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) addProfile(); }} />
-            <button className="btn" type="button" onClick={addProfile}>アカウントを追加</button>
+            <button className="btn" type="button" onClick={addProfile}>仕事場を追加</button>
           </div>
 
-          <h4>② Notionの担当タスク <AcctChip text={(k, p) => `${k}${p ? `：${p.name}` : ''}`} /></h4>
-          <p className="help">左の欄の「Notionの担当タスク」に出すものを決めます。右上で選んでいるアカウントごとに保存します（会社と個人で、見えるNotionが違うため）。</p>
-          <div className="field">
-            <label className="lbl" htmlFor="notion-user">自分（担当者）のID</label>
-            <input type="text" id="notion-user" autoComplete="off" value={f.notionUser} onChange={set('notionUser')} onBlur={saveUserId}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) saveUserId(); }} />
-          </div>
-          <div className="field">
-            <input type="text" placeholder="IDがわからなければ、Notionのメールで探す" autoComplete="off" value={f.email} onChange={set('email')} />
-            <button className="btn" type="button" onClick={findUser}>探す</button>
-          </div>
-          <Result r={res.user} />
-          <p className="help">タスクを出すNotionのデータベース（タスクリスト）のURLを貼って「追加」します。完了以外で、自分が担当のものが出ます。</p>
+          <h4>② 予定（Googleカレンダー）</h4>
+          <p className="help">左の欄の「今日の予定」には、ここに足したカレンダーを全部まとめて出します（どの仕事場でも同じ）。会社のGoogleアカウントは、会社のClaudeのコネクタ経由で読みます。ほかのGoogleアカウントは、カレンダーごとの「iCal形式の非公開アドレス」を足します（読むだけで、Claudeの利用枠も使いません）。</p>
+          {codeProfiles.length > 0 && (
+            <ul className="list-plain">
+              {codeProfiles.map((p) => (
+                <li key={p.id} data-acct={kindOf(p.id)}>
+                  <label className="ws-check">
+                    <input type="checkbox" checked={p.calendar} onChange={(e) => updProfile(p, { calendar: e.target.checked }, onLoadCalendar)} />
+                    {`「${p.name}」のClaude経由で、つないでいるGoogleカレンダーを読む（30分ごと）`}
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
           <ul className="list-plain">
-            {!settings.notionSources.length ? <li>まだありません。</li> : settings.notionSources.map((s) => (
-              <li key={s.id}>
-                <span className="name">{s.name || s.id}</span>
-                <button className="btn small" type="button" onClick={async () => { apply(await save({ notionSources: settings.notionSources.filter((x) => x.id !== s.id) })); onReloadNotion(); }}>外す</button>
+            {settings.calendars.map((c) => (
+              <li key={c.id} data-acct={c.kind}>
+                <span className="name">{c.name}<span className="sub2">iCal形式の非公開アドレス（保存済み・暗号化）</span></span>
+                <span className="kind-pick" role="group" aria-label={`${c.name}の種類`}>
+                  {(['work', 'personal'] as AccountKind[]).map((k) => (
+                    <button key={k} className={k} type="button" aria-pressed={c.kind === k}
+                      onClick={async () => { apply(await save({ calendars: settings.calendars.map((x) => (x.id === c.id ? { ...x, kind: k } : x)) })); onLoadCalendar(); }}>{KIND_LABEL[k]}</button>
+                  ))}
+                </span>
+                <button className="btn small" type="button" onClick={async () => { apply(await save({ calendars: settings.calendars.filter((x) => x.id !== c.id) })); onLoadCalendar(); }}>外す</button>
               </li>
             ))}
           </ul>
           <div className="field">
-            <input type="text" placeholder="https://www.notion.so/…" autoComplete="off" value={f.src} onChange={set('src')} />
-            <button className="btn" type="button" onClick={addSource}>追加</button>
+            <input type="text" placeholder="名前（例：個人のGoogle）" autoComplete="off" value={f.calName} onChange={set('calName')} />
+            <span className="kind-pick" role="group" aria-label="足すカレンダーの種類">
+              {(['work', 'personal'] as AccountKind[]).map((k) => (
+                <button key={k} className={k} type="button" aria-pressed={calKind === k} onClick={() => setCalKind(k)}>{KIND_LABEL[k]}</button>
+              ))}
+            </span>
           </div>
-          <Result r={res.src} />
+          <div className="field">
+            <input type="password" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics" autoComplete="off" value={f.calUrl} onChange={set('calUrl')} />
+            <button className="btn" type="button" onClick={addCalendar}>カレンダーを足す</button>
+          </div>
+          <Result r={res.cal} />
+          <p className="help">アドレスの場所：パソコンのブラウザでGoogleカレンダーを開き、右上の歯車 →「設定」→ 左の「マイカレンダーの設定」でカレンダーを選ぶ →「カレンダーの統合」の「iCal形式の非公開アドレス」。このアドレスを知っている人は予定を読めるので、ほかの人に見せないでください（漏れたときは同じ場所の「リセット」で変えられます）。会社のアカウントでは、管理者の設定で出ないことがあります。</p>
+
+          <h4>③ この仕事場の左の欄 <AcctChip text={(k, p) => `${k}${p ? `：${p.name}` : ''}`} /></h4>
+          <p className="help">右上で選んでいる仕事場で、左の欄に出すものです。</p>
+          <div className="ws-checks">
+            {LEFT_OPTS.map((o) => (
+              <label key={o.k} className="ws-check">
+                <input type="checkbox" checked={leftOn(o.k)} disabled={o.codeOnly && !code} onChange={(e) => toggleLeft(o.k, e.target.checked)} />
+                {o.label}{o.codeOnly && !code ? '（Claude Codeの仕事場だけ）' : ''}
+              </label>
+            ))}
+          </div>
+          {!code && tokenFields.length > 0 && (
+            <>
+              <p className="help">この仕事場は claude.ai の画面を開くので、コネクタ経由では読めません。下にトークンを入れると、そのサービスから直接読みます。</p>
+              {tokenFields}
+            </>
+          )}
+          {code && tokenFields.length > 0 && (
+            <details className="more">
+              <summary>Claudeを通さずに読む（トークン）</summary>
+              <p className="help">ふだんはこの仕事場のClaudeが、claude.aiでつないだコネクタ経由で読みます（30分ごと。プランの利用枠を使います）。トークンを入れた欄だけは、Claudeを通さずにそのサービスから直接読みます（速く、利用枠も使いません）。空にして保存すると、Claude経由に戻ります。</p>
+              {tokenFields}
+            </details>
+          )}
+
+          {leftOn('notion') && (
+            <>
+              <h4 className="h5">Notionの担当タスク</h4>
+              <div className="field">
+                <label className="lbl" htmlFor="notion-user">自分（担当者）のID</label>
+                <input type="text" id="notion-user" autoComplete="off" value={f.notionUser} onChange={set('notionUser')} onBlur={saveUserId}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) saveUserId(); }} />
+              </div>
+              <div className="field">
+                <input type="text" placeholder="IDがわからなければ、Notionのメールで探す" autoComplete="off" value={f.email} onChange={set('email')} />
+                <button className="btn" type="button" onClick={findUser}>探す</button>
+              </div>
+              <Result r={res.user} />
+              <p className="help">タスクを出すNotionのデータベース（タスクリスト）のURLを貼って「追加」します。完了以外で、自分が担当のものが出ます。トークンで読むときは、Notion側でタスクリストに連携を追加しておきます。</p>
+              <ul className="list-plain">
+                {!settings.notionSources.length ? <li>まだありません。</li> : settings.notionSources.map((s) => (
+                  <li key={s.id}>
+                    <span className="name">{s.name || s.id}</span>
+                    <button className="btn small" type="button" onClick={async () => { apply(await save({ notionSources: settings.notionSources.filter((x) => x.id !== s.id) })); onReloadNotion(); }}>外す</button>
+                  </li>
+                ))}
+              </ul>
+              <div className="field">
+                <input type="text" placeholder="https://www.notion.so/…" autoComplete="off" value={f.src} onChange={set('src')} />
+                <button className="btn" type="button" onClick={addSource}>追加</button>
+              </div>
+              <Result r={res.src} />
+            </>
+          )}
         </section>
 
         <section className="set-group">
           <h3 className="set-title"><span className="step">必要なときだけ</span></h3>
 
-          <details className="more">
-            <summary>左の欄をClaudeを通さずに読む（トークン）</summary>
-            <p className="help">左の欄は、ふだんは右上のアカウントのClaudeが、claude.aiでつないだコネクタ経由で読みます（30分ごと。プランの利用枠を使います）。下にトークンやURLを入れた欄だけは、Claudeを通さずにそのサービスから直接読みます（速く、利用枠も使いません）。トークンは全アカウント共通です。</p>
-            {SECRETS.map(({ name, label, ph }) => (
-              <div key={name}>
-                <div className="field">
-                  <label className="lbl" htmlFor={`sec-${name}`}>{label}</label>
-                  <input type="password" id={`sec-${name}`} autoComplete="off" value={secret[name]}
-                    placeholder={settings.secretsSet[name] ? '設定済み（変えるときだけ入れて保存）' : ph}
-                    onChange={(e) => setSecret((x) => ({ ...x, [name]: e.target.value }))} />
-                  <button className="btn" type="button" onClick={() => saveSecret(name)}>保存</button>
-                </div>
-                <Result r={res[name]} />
+          {leftOn('notion') && (
+            <details className="more">
+              <summary>Notionのタスクリストの列の名前</summary>
+              <p className="help">タスクリストの列の名前が違うときだけ直します（初期値：担当者・ステータス・完了・対応期日）。仕事場ごとに保存します。</p>
+              <div className="field"><label className="lbl" htmlFor="np-assignee">担当者の列</label><input type="text" id="np-assignee" value={f.assignee} onChange={set('assignee')} /></div>
+              <div className="field"><label className="lbl" htmlFor="np-status">ステータスの列</label><input type="text" id="np-status" value={f.status} onChange={set('status')} /></div>
+              <div className="field"><label className="lbl" htmlFor="np-done">完了を表す値</label><input type="text" id="np-done" value={f.done} onChange={set('done')} /></div>
+              <div className="field"><label className="lbl" htmlFor="np-due">期日の列</label><input type="text" id="np-due" value={f.due} onChange={set('due')} /></div>
+              <div className="field">
+                <button className="btn" type="button" onClick={async () => {
+                  apply(await save({ notionProps: { assignee: f.assignee, status: f.status, done: f.done, due: f.due } }));
+                  onReloadNotion();
+                }}>列の名前を保存</button>
               </div>
-            ))}
-            <p className="help">予定のURLは、Googleカレンダーの各カレンダーの設定にある「iCal形式の非公開アドレス」です。Notionの連携トークンを使うときは、Notion側でタスクリストに連携を追加しておきます。空にして保存すると、Claude経由に戻ります。</p>
-          </details>
-
-          <details className="more">
-            <summary>Notionのタスクリストの列の名前</summary>
-            <p className="help">タスクリストの列の名前が違うときだけ直します（初期値：担当者・ステータス・完了・対応期日）。</p>
-            <div className="field"><label className="lbl" htmlFor="np-assignee">担当者の列</label><input type="text" id="np-assignee" value={f.assignee} onChange={set('assignee')} /></div>
-            <div className="field"><label className="lbl" htmlFor="np-status">ステータスの列</label><input type="text" id="np-status" value={f.status} onChange={set('status')} /></div>
-            <div className="field"><label className="lbl" htmlFor="np-done">完了を表す値</label><input type="text" id="np-done" value={f.done} onChange={set('done')} /></div>
-            <div className="field"><label className="lbl" htmlFor="np-due">期日の列</label><input type="text" id="np-due" value={f.due} onChange={set('due')} /></div>
-            <div className="field">
-              <button className="btn" type="button" onClick={async () => {
-                apply(await save({ notionProps: { assignee: f.assignee, status: f.status, done: f.done, due: f.due } }));
-                onReloadNotion();
-              }}>列の名前を保存</button>
-            </div>
-          </details>
+            </details>
+          )}
 
           <ColorSettings colors={settings.colors || {}} save={save} apply={apply} />
 

@@ -5,6 +5,7 @@ import path from 'node:path';
 import * as store from './store';
 import * as data from './data';
 import * as claude from './claude';
+import * as calendar from './calendar';
 import * as terms from './terms';
 import * as muse from './muse';
 import * as history from './history';
@@ -143,24 +144,44 @@ function registerIpc(): void {
   handle('settings:save', (patch) => store.save(patch));
   handle('secret:set', (name, value) => wrap(() => store.setSecret(name, value)));
 
-  // 左の欄：トークン類があれば直接読み、なければ claude.ai のコネクタ経由（Claude）で読む
-  const left = <T>(kind: 'calendar' | 'chatwork' | 'notion', secret: SecretName, direct: () => Promise<T>) =>
+  // 予定：全部の取り込み先（iCal のアドレス・各仕事場の Claude 経由）をまとめて出す
+  const calDeps: calendar.CalDeps = {
+    calendars: () => store.get().calendars,
+    url: (id) => store.calendarUrl(id),
+    profiles: () => store.get().profiles,
+    fetchIcal: (url) => data.calendar(url),
+    cached: (pid) => claude.leftCached('calendar', pid) as ReturnType<calendar.CalDeps['cached']>,
+    refresh: (pid, force) => claude.left('calendar', { force, profileId: pid }),
+    changed: () => send('data:changed', { pane: 'cal' }),
+  };
+  handle('data:calendar', (opts) => calendar.load(calDeps, opts || {}));
+  handle('cal:add', (src) => wrap(() => store.addCalendar(src)));
+
+  // Chatwork・Notion：選んでいる仕事場の鍵（トークン）があれば直接読み、なければその仕事場の Claude（コネクタ経由）で読む。
+  // claude.ai の画面を開く仕事場（コネクタが使えない）でトークンも無ければ、設定で入れるよう案内する
+  const LABEL = { chatwork: { name: 'Chatwork', key: 'APIトークン' }, notion: { name: 'Notion', key: '連携トークン' } };
+  const left = <T>(kind: 'chatwork' | 'notion', secret: SecretName, direct: (token: string) => Promise<T>) =>
     async (opts?: LoadOpts): Promise<DataResult<T>> => {
-      if (store.getSecret(secret)) return { ...(await wrap(direct)), via: 'token', at: Date.now() } as DataResult<T>;
-      return claude.left(kind, { force: !!(opts && opts.force) }) as Promise<DataResult<T>>;
+      const p = store.activeProfile();
+      if (!p.left.includes(kind)) return { ok: false, code: 'hidden', message: 'この仕事場では出さない設定です。' };
+      const token = store.getSecret(secret, p.id);
+      if (token) return { ...(await wrap(() => direct(token))), via: 'token', at: Date.now(), profileId: p.id } as DataResult<T>;
+      if (p.claude === 'code') return claude.left(kind, { force: !!(opts && opts.force), profileId: p.id }) as Promise<DataResult<T>>;
+      return { ok: false, code: 'not_configured', message: `設定の「この仕事場の左の欄」で${LABEL[kind].name}の${LABEL[kind].key}を入れると、ここに出ます。` };
     };
-  handle('data:calendar', left('calendar', 'icalUrl', () => data.calendar(store.getSecret('icalUrl'))));
-  handle('data:chatwork', left('chatwork', 'chatworkToken', () => data.chatwork(store.getSecret('chatworkToken'))));
-  handle('data:notion', left('notion', 'notionToken', () => {
+  handle('data:chatwork', left('chatwork', 'chatworkToken', (token) => data.chatwork(token)));
+  handle('data:notion', left('notion', 'notionToken', (token) => {
     const s = store.get();
-    return data.notionTasks(store.getSecret('notionToken'), s.notionUserId, s.notionSources, s.notionProps);
+    return data.notionTasks(token, s.notionUserId, s.notionSources, s.notionProps);
   }));
-  handle('notion:findUser', (email) => wrap(() => (store.getSecret('notionToken')
-    ? data.notionFindUser(store.getSecret('notionToken'), email)
-    : claude.notionFindUser(email))));
-  handle('notion:describeSource', (input) => wrap(() => (store.getSecret('notionToken')
-    ? data.notionDescribeSource(store.getSecret('notionToken'), input)
-    : claude.notionDescribeSource(input))));
+  const notionVia = <T>(direct: (token: string) => Promise<T>, viaClaude: () => Promise<T>) => wrap(() => {
+    const token = store.getSecret('notionToken');
+    if (token) return direct(token);
+    if (store.activeProfile().claude === 'code') return viaClaude();
+    throw new Error('この仕事場は claude.ai の画面を開く設定なので、先に「Notionの連携トークン」を入れてください。');
+  });
+  handle('notion:findUser', (email) => notionVia((t) => data.notionFindUser(t, email), () => claude.notionFindUser(email)));
+  handle('notion:describeSource', (input) => notionVia((t) => data.notionDescribeSource(t, input), () => claude.notionDescribeSource(input)));
 
   handle('open:external', (url) => { if (isHttps(url)) shell.openExternal(url); });
 

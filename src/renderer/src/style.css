@@ -328,3 +328,38 @@ header.top { box-shadow: inset 0 4px 0 var(--acct); }
 .conv-edit { font-size: 11px; color: var(--muted); opacity: 0; }
 .conv-title-btn:hover .conv-edit, .conv-title-btn:focus-visible .conv-edit { opacity: 1; }
 .conv-title-input { min-width: 16em; max-width: 40ch; border: 1px solid var(--accent); border-radius: 6px; padding: 3px 6px; background: var(--bg); font-size: 13px; font-weight: 600; }
+
+/* ---------- 仕事場（設定）---------- */
+.ws-list .ws-item { display: block; padding: 10px 12px; margin: 8px 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.ws-item[data-acct="work"], .list-plain li[data-acct="work"] { --w-acct: var(--work); }
+.ws-item[data-acct="personal"], .list-plain li[data-acct="personal"] { --w-acct: var(--personal); }
+.ws-item[data-acct] { box-shadow: inset 4px 0 0 var(--w-acct); }
+.ws-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 3px 0; }
+.ws-row .name { flex: 1; font-weight: 600; overflow-wrap: anywhere; }
+.ws-now { margin-left: 8px; font-size: 11px; font-weight: 600; color: var(--muted); }
+.ws-lbl { font-size: 12px; color: var(--muted); width: 4.5em; }
+.ws-sub { padding: 0 0 2px 4.5em; margin-left: 8px; }
+.ws-sub .sub2 { display: block; font-size: 11px; color: var(--muted); }
+.ws-sub .sub2.warn { color: var(--warn); }
+.ws-check { display: flex; align-items: flex-start; gap: 6px; font-size: 13px; padding: 3px 0; }
+.ws-check input { margin-top: 3px; }
+.ws-check:has(input:disabled) { color: var(--muted); }
+.ws-checks { margin: 4px 0 8px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: var(--surface); font-size: 12px; padding: 3px 10px; cursor: pointer; color: var(--muted); }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink, #fff); font-weight: 700; }
+.drawer h4.h5 { font-size: 13px; margin-top: 14px; }
+.list-plain li[data-acct] { box-shadow: inset 3px 0 0 var(--w-acct); padding-left: 10px; }
+
+/* ---------- 今日の予定：取り込み先 ---------- */
+.tl li[data-acct="work"] .ev { border-left-color: var(--work); }
+.tl li[data-acct="personal"] .ev { border-left-color: var(--personal); }
+.tl li.now[data-acct] .ev { border-left-width: 4px; }
+.cal-from { color: var(--muted); }
+.cal-src { list-style: none; margin: 6px 0 0; padding: 0; font-size: 12px; color: var(--muted); }
+.cal-src li { display: flex; gap: 6px; align-items: baseline; padding: 2px 0; }
+.cal-src li.err { color: var(--warn); }
+.cal-src .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line); flex: none; transform: translateY(-1px); }
+.cal-src li[data-acct="work"] .dot { background: var(--work); }
+.cal-src li[data-acct="personal"] .dot { background: var(--personal); }

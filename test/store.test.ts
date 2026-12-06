@@ -53,6 +53,60 @@ try {
   assert.deepStrictEqual(store.publicSettings().colors, { work: '#b45309' });
   store.save({ colors: {} });
   assert.deepStrictEqual(store.publicSettings().colors, {}, '元に戻す');
+
+  // ---------- 仕事場 ----------
+  // 前の版の設定（仕事場の中身なし・鍵は全アカウント共通）を読むと、種類に合わせた中身にし、鍵はいつもの仕事場と予定の取り込み先に移す
+  const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'shigoto-store2-'));
+  try {
+    const enc = (v: string) => Buffer.from(v).toString('base64');
+    fs.writeFileSync(path.join(tmp2, 'settings.json'), JSON.stringify({
+      profiles: [{ id: 'default', name: 'いつものアカウント', configDir: '', kind: 'work' }, { id: 'pme', name: '個人', configDir: '~/.claude-shigoto-pme', kind: 'personal' }],
+      activeProfile: 'default',
+      secrets: { icalUrl: enc('https://calendar.google.com/x/basic.ics'), chatworkToken: enc('cw-token'), notionToken: enc('nt-token') },
+    }));
+    store.init(tmp2, fakeSafe);
+    const [w, me] = store.get().profiles;
+    assert.deepStrictEqual([w.claude, w.muse, w.left, w.calendar], ['code', false, ['chatwork', 'notion', 'slack'], true], '会社：Claude Code・Muse Code なし・コネクタで読む');
+    assert.deepStrictEqual([me.claude, me.muse, me.left, me.calendar], ['web', true, ['notion'], false], '個人：claude.ai の画面・Muse Code あり');
+    assert.strictEqual(store.getSecret('chatworkToken'), 'cw-token', '前の鍵はいつもの仕事場のものになる');
+    assert.strictEqual(store.getSecret('notionToken', 'default'), 'nt-token');
+    assert.strictEqual(store.getSecret('notionToken', 'pme'), '', 'ほかの仕事場には移さない');
+    const cals = store.get().calendars;
+    assert.strictEqual(cals.length, 1, '前の予定のURLは、予定の取り込み先になる');
+    assert.strictEqual(store.calendarUrl(cals[0].id), 'https://calendar.google.com/x/basic.ics');
+    const saved = JSON.parse(fs.readFileSync(path.join(tmp2, 'settings.json'), 'utf8'));
+    assert.deepStrictEqual(Object.keys(saved.secrets).sort(), [`cal/${cals[0].id}`, 'default/chatworkToken', 'default/notionToken'].sort(), '前の名前の鍵は残さない');
+    assert.ok(!JSON.stringify(saved).includes('calendar.google.com'), 'URL はそのまま保存しない（暗号化）');
+
+    // 鍵は仕事場ごと。画面には「入っているか」だけ
+    store.save({ activeProfile: 'pme' });
+    assert.deepStrictEqual(store.publicSettings().secretsSet, { chatworkToken: false, notionToken: false });
+    store.setSecret('notionToken', 'my-notion');
+    assert.deepStrictEqual(store.publicSettings().secretsSet, { chatworkToken: false, notionToken: true });
+    assert.strictEqual(store.getSecret('notionToken', 'default'), 'nt-token', '会社の鍵は変わらない');
+    assert.throws(() => store.setSecret('icalUrl' as never, 'x'), /保存できません/);
+
+    // 予定の取り込み先：https だけ。名前・種類は変えられる。外すとアドレスも消す
+    assert.throws(() => store.addCalendar({ name: 'x', kind: 'personal', url: 'http://example.com/a.ics' }), /https/);
+    assert.throws(() => store.addCalendar({ name: 'x', kind: 'personal', url: 'javascript:alert(1)' }), /https/);
+    store.addCalendar({ name: '夫と共有', kind: 'personal', url: 'https://calendar.google.com/y/basic.ics' });
+    const added = store.get().calendars[1];
+    assert.strictEqual(added.name, '夫と共有');
+    store.save({ calendars: store.get().calendars.map((c) => (c.id === added.id ? { ...c, kind: 'work' as const } : c)).concat([{ id: 'zzz', name: '勝手に足す', kind: 'work' as const }]) });
+    assert.deepStrictEqual(store.get().calendars.map((c) => c.kind), ['personal', 'work'], '足すのは addCalendar からだけ');
+    store.save({ calendars: store.get().calendars.filter((c) => c.id !== added.id) });
+    assert.strictEqual(store.calendarUrl(added.id), '', '外したらアドレスも消す');
+
+    // 仕事場の中身：おかしな値は入れない。外した仕事場の鍵は消す
+    store.save({ profiles: store.get().profiles.map((p) => (p.id === 'pme' ? { ...p, claude: 'bogus', left: ['notion', 'evil', 'slack'], model: 'claude-opus-5-5"; rm -rf' } as unknown as Profile : p)) });
+    const me2 = store.profile('pme');
+    assert.deepStrictEqual([me2?.claude, me2?.left, me2?.model], ['web', ['notion', 'slack'], 'claude-opus-5-5rm-rf']);
+    store.save({ profiles: store.get().profiles.filter((p) => p.id !== 'pme') });
+    assert.strictEqual(store.activeProfile().id, 'default');
+    assert.ok(!Object.keys(JSON.parse(fs.readFileSync(path.join(tmp2, 'settings.json'), 'utf8')).secrets).some((k) => k.startsWith('pme/')), '外した仕事場の鍵は消す');
+  } finally {
+    fs.rmSync(tmp2, { recursive: true, force: true });
+  }
   console.log('ok: 設定の試験に通りました');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });

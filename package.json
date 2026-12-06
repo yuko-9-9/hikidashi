@@ -10,7 +10,7 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p tsconfig.web.json",
-    "test": "tsx test/data.test.ts && tsx test/claude.test.ts && tsx test/muse.test.ts && tsx test/history.test.ts && tsx test/store.test.ts && tsx test/appinfo.test.ts && tsx test/sessions.test.ts",
+    "test": "tsx test/data.test.ts && tsx test/claude.test.ts && tsx test/muse.test.ts && tsx test/history.test.ts && tsx test/store.test.ts && tsx test/calendar.test.ts && tsx test/appinfo.test.ts && tsx test/sessions.test.ts",
     "check": "npm run typecheck && npm test && npm run build",
     "rebuild-pty": "electron-rebuild -f -w node-pty",
     "app": "bash tools/make-app.sh",

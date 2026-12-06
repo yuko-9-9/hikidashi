@@ -1,4 +1,4 @@
-// claude.ai の画面を開く仕事場の Claude 欄（無料のアカウントでも使える）。
+// claude.ai の画面。claude.ai の画面の仕事場では Claude のタブ（無料のアカウントでも使える）、Claude Code の仕事場では「claude.ai」のタブ（チャットの履歴・続き）。
 // 下の枠の場所を裏方に伝えると、そこに claude.ai（仕事場ごとに別のログイン）が重なって出る。
 // 設定や使用状況を開いているあいだは、それが隠れないよう claude.ai を引っ込める（active が false）。
 import { useEffect, useRef, useState } from 'react';
@@ -43,21 +43,22 @@ export function WebClaudePanel({ active, visible, profile, onUseCode }: { active
   }, [active, visible, profile.id]);
 
   const loginPage = !!st && /^https:\/\/claude\.ai\/(login|magic-link|signup)/.test(st.url);
-  const nav = (a: 'back' | 'forward' | 'reload' | 'home' | 'closePopup') => { setNotice(''); desk().web.nav(profile.id, a); };
+  const nav = (a: 'back' | 'forward' | 'reload' | 'home' | 'recents' | 'closePopup') => { setNotice(''); desk().web.nav(profile.id, a); };
 
   return (
-    <section className={`panel${active ? ' on' : ''}`} id="p-claude-web" role="tabpanel" aria-labelledby="tab-claude">
+    <section className={`panel${active ? ' on' : ''}`} id="p-claude-web" role="tabpanel" aria-labelledby={profile.claude === 'web' ? 'tab-claude' : 'tab-web'}>
       <div className="web-bar">
         <button className="btn small" type="button" disabled={!st?.canBack} onClick={() => nav('back')} aria-label="戻る">←</button>
         <button className="btn small" type="button" disabled={!st?.canForward} onClick={() => nav('forward')} aria-label="進む">→</button>
         <button className="btn small" type="button" onClick={() => nav('reload')}>再読み込み</button>
         <button className="btn small" type="button" onClick={() => nav('home')}>新しいチャット</button>
+        <button className="btn small" type="button" onClick={() => nav('recents')}>チャットの一覧</button>
         <span className="web-title">{st ? (st.loading ? '読み込み中…' : st.title || 'claude.ai') : 'claude.ai を開いています…'}</span>
         {st?.popup && <button className="btn small primary" type="button" onClick={() => nav('closePopup')}>ログインの画面を閉じる</button>}
         <span className="spacer" />
         <AcctChip text={(k, p) => `${k}のclaude.ai${p && p.name !== k ? `（${p.name}）` : ''}`} />
       </div>
-      {profile.kind === 'work' && (
+      {profile.kind === 'work' && profile.claude === 'web' && (
         <div className="web-hint web-hint-row" role="note">
           <p>{`会社の仕事場「${profile.name}」が「claude.ai の画面」になっています。会社のClaude Code（コネクタでNotion・Slack・カレンダーなどを読む）で使うなら、切り替えてください。`}</p>
           <button className="btn small primary" type="button" onClick={onUseCode}>Claude Code にする</button>

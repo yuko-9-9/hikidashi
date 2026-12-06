@@ -18,7 +18,7 @@ import { SettingsDrawer } from './components/SettingsDrawer';
 import { XTerm } from './components/XTerm';
 import type { TermHandle } from './components/XTerm';
 
-type Tab = 'claude' | 'muse' | 'login';
+type Tab = 'claude' | 'web' | 'muse' | 'login';
 type Res = { text: string; err?: boolean };
 
 // Claude に添える「今日の情報」。予定は、仕事場と同じ種類（会社なら会社）の取り込み先のものだけ添える
@@ -148,8 +148,8 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
     setUsageEpoch((e) => e + 1);
     const p = s.profiles.find((x) => x.id === s.activeProfile);
     left.switchAccount(p ? p.name : '');
-    // Muse Code を出さない仕事場に替えたら、Claude のタブに戻す
-    if (tab === 'muse' && !p?.muse) selectTab('claude');
+    // Muse Code を出さない仕事場や、claude.ai のタブが無い仕事場に替えたら、Claude のタブに戻す
+    if ((tab === 'muse' && !p?.muse) || (tab === 'web' && p?.claude === 'web')) selectTab('claude');
   };
 
   // 会社か個人の仕事場を足して、そこに切り替える
@@ -250,13 +250,15 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
           <main className="work">
             <div className="tabs" role="tablist">
               <button className="tab" role="tab" id="tab-claude" aria-selected={tab === 'claude'} aria-controls="p-claude" type="button" onClick={() => selectTab('claude')}>Claude</button>
+              {!web && <button className="tab" role="tab" id="tab-web" aria-selected={tab === 'web'} aria-controls="p-claude-web" type="button" title="claude.ai の画面（ブラウザやデスクトップアプリで話したチャットの続き・履歴）" onClick={() => selectTab('web')}>claude.ai</button>}
               <button className="tab" role="tab" id="tab-muse" aria-selected={tab === 'muse'} aria-controls="p-muse" type="button" hidden={!museOn} onClick={() => selectTab('muse')}>Muse Code</button>
               <button className="tab" role="tab" id="tab-login" aria-selected={tab === 'login'} aria-controls="p-login" type="button" hidden={!loginShown} onClick={() => selectTab('login')}>ログイン</button>
             </div>
             <ClaudePanel ref={claudeRef} active={tab === 'claude' && !web} settings={settings} contextText={() => contextFrom(left, kind)}
               onShareCtx={async (on) => applyAndKeep(await save({ shareCtx: on }))}
+              onOpenWeb={() => { if (ws) { desk().web.nav(ws.id, 'recents'); selectTab('web'); } }}
               onWs={async (patch) => applyAndKeep(await save({ profiles: settings.profiles.map((p) => (p.id === settings.activeProfile ? { ...p, ...patch } : p)) }))} />
-            {web && ws && <WebClaudePanel active={tab === 'claude'} visible={!drawer && !usageOpen} profile={ws} onUseCode={() => useCode(ws)} />}
+            {ws && <WebClaudePanel active={web ? tab === 'claude' : tab === 'web'} visible={!drawer && !usageOpen} profile={ws} onUseCode={() => useCode(ws)} />}
             <MusePanel ref={museRef} active={tab === 'muse' && museOn} settings={settings} onShowMe={() => { if (museOn) selectTab('muse'); }}
               onPrefs={async (p) => {
                 applyAndKeep(await save(p));

@@ -4,6 +4,7 @@ import { BrowserWindow, WebContentsView, session, shell } from 'electron';
 import type { Emit, Ok, WebBounds, WebNav } from '../shared/types';
 
 const HOME = 'https://claude.ai/new';
+const RECENTS = 'https://claude.ai/recents';
 const views = new Map<string, WebContentsView>();
 // ログインの小さな窓（Google・Apple）。別の窓にせず、claude.ai の画面の上に重ねる（macOS のフルスクリーンで別の窓を開くと、画面が真っ暗になるため）
 const popups = new Map<string, WebContentsView>();
@@ -54,7 +55,7 @@ function guard(id: string, url: string): boolean {
   return false;
 }
 
-function create(id: string): WebContentsView {
+function create(id: string, first = HOME): WebContentsView {
   const ses = session.fromPartition(partitionOf(id));
   // しごと机（Electron）の名前を外して、ふつうの Chrome と同じ名乗りにする
   ses.setUserAgent(ses.getUserAgent().replace(/\s(?:Electron|shigoto[^\s/]*)\/\S+/gi, ''));
@@ -89,7 +90,7 @@ function create(id: string): WebContentsView {
   });
   v.setVisible(false);
   views.set(id, v);
-  wc.loadURL(HOME);
+  wc.loadURL(first);
   return v;
 }
 
@@ -174,6 +175,9 @@ export function hide(): Ok {
 }
 
 export function nav(id: string, action: WebNav): Ok {
+  if (!safeId(id)) return { ok: false, message: 'その仕事場はありません。' };
+  // チャットの一覧（履歴）を開くときは、まだ開いていなければそこから開く
+  if (!views.has(id) && action === 'recents') { create(id, RECENTS); return { ok: true }; }
   const v = views.get(id);
   if (!v) return { ok: false, message: 'まだ開いていません。' };
   const wc = v.webContents;
@@ -181,6 +185,7 @@ export function nav(id: string, action: WebNav): Ok {
   else if (action === 'forward' && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
   else if (action === 'reload') wc.reload();
   else if (action === 'home') wc.loadURL(HOME);
+  else if (action === 'recents') wc.loadURL(RECENTS);
   else if (action === 'closePopup') { closePopup(id); state(id, v); }
   return { ok: true };
 }

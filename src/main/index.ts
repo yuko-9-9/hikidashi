@@ -235,12 +235,16 @@ function registerIpc(): void {
 
   // claude.ai の画面（claude.ai を開く仕事場の Claude 欄）
   handle('web:show', (profileId, bounds) => {
+    // claude.ai の画面：claude.ai の画面の仕事場は Claude のタブ、Claude Code の仕事場は「claude.ai」のタブ（チャットの履歴を見る）
     const p = store.profile(String(profileId || ''));
-    if (!p || p.claude !== 'web') return { ok: false, message: 'この仕事場は claude.ai の画面を開く設定ではありません。' };
+    if (!p) return { ok: false, message: 'その仕事場はありません。' };
     return webview.show(p.id, bounds);
   });
   handle('web:hide', () => webview.hide());
-  handle('web:nav', (profileId, action) => webview.nav(String(profileId || ''), action));
+  handle('web:nav', (profileId, action) => {
+    const p = store.profile(String(profileId || ''));
+    return p ? webview.nav(p.id, action) : { ok: false, message: 'その仕事場はありません。' };
+  });
 
   // しごと机そのもの（今の版・開き直し）
   handle('app:info', () => appinfo.info());

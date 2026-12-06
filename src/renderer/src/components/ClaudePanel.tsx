@@ -87,12 +87,13 @@ const EFFORT_LABEL: Record<string, string> = {
 
 export interface ClaudeHandle { reset(): Promise<void>; isBusy(): boolean }
 
-export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, contextText }: {
+export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, onOpenWeb, contextText }: {
   ref?: Ref<ClaudeHandle>;
   active: boolean;
   settings: PublicSettings;
   onShareCtx(on: boolean): void;
   onWs(patch: Partial<Profile>): void;   // 仕事場のモデル・考える深さを変える
+  onOpenWeb(): void;                      // claude.ai のチャットの一覧を、claude.ai のタブで開く
   contextText(): string;
 }) {
   const ws = settings.profiles.find((p) => p.id === settings.activeProfile);
@@ -277,6 +278,7 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, contextTe
         </div>
       </div>
       <HistoryPanel kind="claude" open={histOpen} current={hist.current} onClose={() => setHistOpen(false)} onPick={pick}
+        onOpenWeb={() => { setHistOpen(false); onOpenWeb(); }}
         onRemoved={(id) => { if (id === hist.current) reset(); }}
         onRenamed={(id, title) => { if (id === hist.current) setHist((h) => ({ ...h, title })); }} />
     </section>

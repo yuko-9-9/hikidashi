@@ -7,7 +7,7 @@ import { desk, KIND_LABEL, whenLabel } from '../lib/format';
 
 const EXT_LABEL: Record<string, string> = { 'claude-code': 'Claude Code', muse: 'Muse Code（端末など）' };
 const HELP: Record<ConvKind, string> = {
-  claude: '新しい順です。選ぶと開いて、続きから話せます。右上で選んでいるアカウントの、Claude Code（Codeタブ・ターミナル）の会話も出ます。claude.aiのチャットとCoworkの会話は、Anthropic側にあって取り出せないため出ません。',
+  claude: '新しい順です。選ぶと開いて、続きから話せます。右上で選んでいる仕事場の、Claude Code（Codeタブ・ターミナル）の会話も出ます。claude.aiのチャットは、いちばん上の「claude.aiのチャット」から、claude.aiの画面で見られます（Anthropic側にあって、ここには取り出せないため）。',
   muse: '新しい順です。選ぶと開いて、続きから話せます。Muse Codeの端末などで話した過去の会話も出ます。',
 };
 
@@ -20,6 +20,7 @@ interface Props {
   onPick(id: string): Promise<string | null>;
   onRemoved(id: string): void;
   onRenamed(id: string, title: string): void;
+  onOpenWeb?(): void;   // claude.ai のチャットの一覧を、claude.ai のタブで開く
 }
 
 function Item({ kind, m, current, onPick, onChanged, onRemoved, onRenamed }: {
@@ -89,7 +90,7 @@ function Item({ kind, m, current, onPick, onChanged, onRemoved, onRenamed }: {
   );
 }
 
-export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, onRenamed }: Props) {
+export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, onRenamed, onOpenWeb }: Props) {
   const [items, setItems] = useState<ConvMeta[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -130,6 +131,14 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
       <div className="hist-head"><b>会話の一覧</b><span className="spacer" /><button className="btn small" type="button" onClick={onClose}>閉じる</button></div>
       <p className="hist-help">{HELP[kind]}</p>
       <ul className="hist-list">
+        {onOpenWeb && (
+          <li className="hist-item hist-web">
+            <button type="button" className="hist-open" onClick={onOpenWeb}>
+              <span className="hist-title">claude.aiのチャット</span>
+              <span className="hist-when">claude.ai（ブラウザやデスクトップアプリ）で話した会話を、claude.aiのタブで開きます</span>
+            </button>
+          </li>
+        )}
         {notes.map((n, i) => <li key={`n${i}`} className="err">{n}</li>)}
         {loading && <li className="note hist-loading">{kind === 'claude' ? 'Claude Code（Codeタブ・ターミナル）の会話も読み込んでいます…' : 'Muse Code（端末など）の会話も読み込んでいます…'}</li>}
         {error && <li className="note">{error}</li>}

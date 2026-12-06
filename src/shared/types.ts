@@ -104,7 +104,8 @@ export interface ClaudeAuthStatus { ok: boolean; loggedIn: boolean; email: strin
 
 // ---------- claude.ai の画面（claude.ai を開く仕事場） ----------
 export interface WebBounds { x: number; y: number; width: number; height: number }
-export type WebNav = 'back' | 'forward' | 'reload' | 'home' | 'closePopup';
+// recents：claude.ai のチャットの一覧（履歴）を開く
+export type WebNav = 'back' | 'forward' | 'reload' | 'home' | 'recents' | 'closePopup';
 export interface WebState { profileId: string; url: string; title: string; loading: boolean; canBack: boolean; canForward: boolean; popup: boolean }
 
 // ---------- 使用状況 ----------

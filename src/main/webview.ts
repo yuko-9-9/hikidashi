@@ -20,7 +20,11 @@ export function isClaudeAi(u: string): boolean {
   } catch { return false; }
 }
 const isHttps = (u: string) => /^https:\/\//.test(u);
-const isGoogleLogin = (u: string) => { try { return new URL(u).hostname === 'accounts.google.com'; } catch { return false; } };
+const hostOf = (u: string) => { try { return new URL(u).hostname; } catch { return ''; } };
+const isGoogleLogin = (u: string) => hostOf(u) === 'accounts.google.com';
+// claude.ai の「Google で続ける」「Apple で続ける」は小さな窓（ポップアップ）で開く。その窓だけは開かせる
+const LOGIN_HOSTS = new Set(['accounts.google.com', 'appleid.apple.com']);
+const isLoginPopup = (u: string) => /^https:\/\//.test(u) && LOGIN_HOSTS.has(hostOf(u));
 
 function state(id: string, v: WebContentsView): void {
   const wc = v.webContents;
@@ -39,7 +43,7 @@ function state(id: string, v: WebContentsView): void {
 function guard(id: string, url: string): boolean {
   if (isClaudeAi(url)) return true;
   if (isGoogleLogin(url)) {
-    emit('web:notice', { profileId: id, message: 'Googleでのログインは、この中ではできません。「メールで続行」を使ってください。' });
+    emit('web:notice', { profileId: id, message: 'Googleのログインの画面に、この画面のまま移ろうとしたので止めました。もう一度「Google で続ける」を押すと小さな窓で開きます。うまくいかないときは「メールで続ける」を使ってください。' });
   } else if (isHttps(url)) {
     shell.openExternal(url);
   }
@@ -56,9 +60,24 @@ function create(id: string): WebContentsView {
   const v = new WebContentsView({ webPreferences: { session: ses, contextIsolation: true, nodeIntegration: false, sandbox: true } });
   const wc = v.webContents;
   wc.setWindowOpenHandler(({ url }) => {
+    if (isLoginPopup(url)) {
+      // ログインの窓：同じ保存場所で開き、終わると claude.ai に結果が戻る（Node は使わせない）
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 520, height: 700, parent: getWin() || undefined, autoHideMenuBar: true, title: 'claude.ai にログイン',
+          webPreferences: { partition: partitionOf(id), contextIsolation: true, nodeIntegration: false, sandbox: true },
+        },
+      };
+    }
     if (isClaudeAi(url)) wc.loadURL(url);
     else guard(id, url);
     return { action: 'deny' };
+  });
+  // ログインの窓の中：さらに窓は開かせない。https 以外へは移らせない
+  wc.on('did-create-window', (child) => {
+    child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    child.webContents.on('will-navigate', (e, url) => { if (!/^https:\/\//.test(url)) e.preventDefault(); });
   });
   wc.on('will-navigate', (e, url) => { if (!guard(id, url)) e.preventDefault(); });
   wc.on('will-redirect', (e) => { if (e.isMainFrame && !guard(id, e.url)) e.preventDefault(); });

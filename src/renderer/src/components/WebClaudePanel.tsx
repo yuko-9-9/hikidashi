@@ -6,7 +6,7 @@ import type { Profile, WebState } from '../../../shared/types';
 import { AcctChip } from '../lib/account';
 import { desk } from '../lib/format';
 
-export function WebClaudePanel({ active, visible, profile }: { active: boolean; visible: boolean; profile: Profile }) {
+export function WebClaudePanel({ active, visible, profile, onUseCode }: { active: boolean; visible: boolean; profile: Profile; onUseCode(): void }) {
   const frame = useRef<HTMLDivElement>(null);
   const [st, setSt] = useState<WebState | null>(null);
   const [notice, setNotice] = useState('');
@@ -56,11 +56,17 @@ export function WebClaudePanel({ active, visible, profile }: { active: boolean; 
         <span className="spacer" />
         <AcctChip text={(k, p) => `${k}のclaude.ai${p && p.name !== k ? `（${p.name}）` : ''}`} />
       </div>
+      {profile.kind === 'work' && (
+        <div className="web-hint web-hint-row" role="note">
+          <p>{`会社の仕事場「${profile.name}」が「claude.ai の画面」になっています。会社のClaude Code（コネクタでNotion・Slack・カレンダーなどを読む）で使うなら、切り替えてください。`}</p>
+          <button className="btn small primary" type="button" onClick={onUseCode}>Claude Code にする</button>
+        </div>
+      )}
       {(loginPage || notice) && (
         <div className="web-hint" role="status">
           {notice && <p className="err">{notice}</p>}
           {loginPage && (
-            <p>{`「${profile.name}」で使うアカウントでログインします。メールアドレスを入れて「メールで続行」を押し、届いたメールの「Sign in with Claude.ai」をスマホかブラウザで開くと確認コードが出るので、それをこの画面に入れます（Googleでのログインは、この中ではできません）。ログインはこの仕事場だけに残り、ほかの仕事場やブラウザとは混ざりません。`}</p>
+            <p>{`「${profile.name}」で使うアカウントでログインします。「Google で続ける」「Apple で続ける」は小さな窓が開きます（Google に断られることがあります）。そのときは、メールアドレスを入れて「メールで続ける」→ 届いたメールの「Sign in with Claude.ai」をスマホかブラウザで開く → 出た確認コードをこの画面に入れます。ログインはこの仕事場だけに残り、ほかの仕事場やブラウザとは混ざりません。`}</p>
           )}
         </div>
       )}

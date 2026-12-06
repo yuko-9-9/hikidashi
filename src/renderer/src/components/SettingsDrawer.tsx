@@ -4,6 +4,7 @@ import type { AccountKind, ClaudeAuthStatus, ClaudeMode, ColorKey, ColorPrefs, L
 import { AcctChip, useAccount } from '../lib/account';
 import { applyColors, COLOR_LABEL, DEFAULT_COLORS } from '../lib/colors';
 import { desk, KIND_LABEL } from '../lib/format';
+import { newWorkspace, toCode, toWeb } from '../lib/workspace';
 
 type Res = { text: string; err?: boolean };
 const SECRETS: { name: SecretName; left: LeftKind; label: string }[] = [
@@ -68,8 +69,9 @@ function ColorSettings({ colors, save, apply }: { colors: ColorPrefs; save(patch
   );
 }
 
-export function SettingsDrawer({ open, onClose, settings, save, apply, viaClaudeNotion, onLogin, onReloadNotion, onLoadAll, onLoadCalendar, onRelaunch }: {
+export function SettingsDrawer({ open, focus, onClose, settings, save, apply, viaClaudeNotion, onLogin, onReloadNotion, onLoadAll, onLoadCalendar, onRelaunch }: {
   open: boolean;
+  focus?: string;   // 開いたときに見せるところ（'ws'・'cal'・'left'）
   onClose(): void;
   settings: PublicSettings;
   save(patch: SettingsPatch): Promise<PublicSettings>;
@@ -120,13 +122,24 @@ export function SettingsDrawer({ open, onClose, settings, save, apply, viaClaude
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, settings.activeProfile]);
 
+  // 「〇〇の設定へ」から開いたときは、そのところまで送る
+  const drawerRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!open || !focus) return;
+    const t = setTimeout(() => {
+      const el = drawerRef.current?.querySelector<HTMLElement>(`#set-${focus}`);
+      if (el && drawerRef.current) drawerRef.current.scrollTop = el.offsetTop - 16;
+    }, 50);
+    return () => clearTimeout(t);
+  }, [open, focus]);
+
   const updProfile = async (p: Profile, patch: Partial<Profile>, after?: () => void) => {
     apply(await save({ profiles: settings.profiles.map((x) => (x.id === p.id ? { ...x, ...patch } : x)) }));
     if (after) after();
   };
   // 会社にしたら Muse Code は出さない（会社の情報を Muse Code に渡さないため）
   const setKind = (p: Profile, k: AccountKind) => updProfile(p, k === 'work' ? { kind: k, muse: false } : { kind: k });
-  const setMode = (p: Profile, m: ClaudeMode) => updProfile(p, m === 'web' ? { claude: m, calendar: false, left: p.left.filter((k) => k !== 'slack') } : { claude: m }, onLoadAll);
+  const setMode = (p: Profile, m: ClaudeMode) => { if (p.claude !== m) updProfile(p, m === 'web' ? toWeb(p) : toCode(p), onLoadAll); };
   const toggleLeft = (k: LeftKind, on: boolean) => {
     if (!ws) return;
     const next = on ? [...ws.left, k] : ws.left.filter((x) => x !== k);
@@ -135,9 +148,7 @@ export function SettingsDrawer({ open, onClose, settings, save, apply, viaClaude
   const addProfile = async () => {
     const name = f.profileName.trim();
     if (!name) return;
-    const id = `p${Date.now().toString(36)}`;
-    const p: Profile = { id, name, configDir: `~/.claude-shigoto-${id}`, kind: 'personal', claude: 'web', muse: true, left: ['notion'], calendar: false, model: '' };
-    apply(await save({ profiles: [...settings.profiles, p] }));
+    apply(await save({ profiles: [...settings.profiles, newWorkspace('personal', name)] }));
     setF((x) => ({ ...x, profileName: '' }));
   };
   const saveSecret = async (name: SecretName) => {
@@ -206,7 +217,7 @@ export function SettingsDrawer({ open, onClose, settings, save, apply, viaClaude
   return (
     <>
       <div className={`drawer-bg${open ? ' open' : ''}`} onClick={onClose} />
-      <aside className={`drawer${open ? ' open' : ''}`} aria-label="設定" aria-hidden={!open}>
+      <aside ref={drawerRef} className={`drawer${open ? ' open' : ''}`} aria-label="設定" aria-hidden={!open}>
         <button className="btn drawer-close" type="button" onClick={onClose}>閉じる</button>
         <h2>設定</h2>
         <p className="help lead">ふだんは触らなくて大丈夫です。最初に「はじめにやること」を済ませれば使えます。</p>
@@ -214,7 +225,7 @@ export function SettingsDrawer({ open, onClose, settings, save, apply, viaClaude
         <section className="set-group">
           <h3 className="set-title"><span className="step">はじめにやること</span></h3>
 
-          <h4>① 仕事場</h4>
+          <h4 id="set-ws">① 仕事場</h4>
           <p className="help">仕事場ごとに、使うClaudeと、左の欄・Muse Codeを分けます。右上の「仕事場」のボタンで切り替えます。名前は押すと変えられます。「会社」「個人」は画面の色で見分けられます（会社は濃いオレンジ、個人は紫苑色）。</p>
           <p className="help">Claudeは2通りです。「Claude Code」は、このアプリのチャット欄で話し、claude.aiでつないだコネクタ（Notion・Slack・Googleカレンダーなど）も使えます（有料のプランが要ります）。「claude.ai の画面」は、claude.aiをそのまま開きます（無料のアカウントでも使えます）。</p>
           <ul className="list-plain ws-list">
@@ -264,7 +275,7 @@ export function SettingsDrawer({ open, onClose, settings, save, apply, viaClaude
             <button className="btn" type="button" onClick={addProfile}>仕事場を追加</button>
           </div>
 
-          <h4>② 予定（Googleカレンダー）</h4>
+          <h4 id="set-cal">② 予定（Googleカレンダー）</h4>
           <p className="help">左の欄の「今日の予定」には、ここに足したカレンダーを全部まとめて出します（どの仕事場でも同じ）。会社のGoogleアカウントは、会社のClaudeのコネクタ経由で読みます。ほかのGoogleアカウントは、カレンダーごとの「iCal形式の非公開アドレス」を足します（読むだけで、Claudeの利用枠も使いません）。</p>
           {codeProfiles.length > 0 && (
             <ul className="list-plain">
@@ -307,7 +318,7 @@ export function SettingsDrawer({ open, onClose, settings, save, apply, viaClaude
           <Result r={res.cal} />
           <p className="help">アドレスの場所：パソコンのブラウザでGoogleカレンダーを開き、右上の歯車 →「設定」→ 左の「マイカレンダーの設定」でカレンダーを選ぶ →「カレンダーの統合」の「iCal形式の非公開アドレス」。このアドレスを知っている人は予定を読めるので、ほかの人に見せないでください（漏れたときは同じ場所の「リセット」で変えられます）。会社のアカウントでは、管理者の設定で出ないことがあります。</p>
 
-          <h4>③ この仕事場の左の欄 <AcctChip text={(k, p) => `${k}${p && p.name !== k ? `：${p.name}` : ''}`} /></h4>
+          <h4 id="set-left">③ この仕事場の左の欄 <AcctChip text={(k, p) => `${k}${p && p.name !== k ? `：${p.name}` : ''}`} /></h4>
           <p className="help">右上で選んでいる仕事場で、左の欄に出すものです。</p>
           <div className="ws-checks">
             {LEFT_OPTS.map((o) => (

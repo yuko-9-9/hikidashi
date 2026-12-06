@@ -37,7 +37,7 @@ function Section<T>({ title, pane, children }: { title: string; pane: PaneState<
 }
 
 // 中身が無いとき：理由か案内を出す。設定で直せるものには「設定を開く」を付ける
-function Placeholder<T>({ pane, onSettings }: { pane: PaneState<T>; onSettings: () => void }) {
+function Placeholder<T>({ pane, onSettings, label }: { pane: PaneState<T>; onSettings: () => void; label: string }) {
   const e = pane.error;
   if (!e) return pane.note ? <p className="note">{pane.note}</p> : null;
   const setup = e.code === 'not_configured' || e.code === 'setup';
@@ -45,7 +45,7 @@ function Placeholder<T>({ pane, onSettings }: { pane: PaneState<T>; onSettings: 
   return (
     <>
       <p className={setup ? 'note' : 'note err'}>{e.message}</p>
-      {fixable && <button className="btn small" type="button" onClick={onSettings}>設定を開く</button>}
+      {fixable && <button className="btn small" type="button" onClick={onSettings}>{`${label}の設定へ`}</button>}
     </>
   );
 }
@@ -199,7 +199,7 @@ function Slack({ data }: { data: SlackData }) {
   );
 }
 
-export function Rail({ left, now, onSettings }: { left: LeftData; now: Date; onSettings: () => void }) {
+export function Rail({ left, now, onSettings }: { left: LeftData; now: Date; onSettings: (section?: string) => void }) {
   const { cal, cw, notion } = left;
   const { profileOf } = useAccount();
   const ws = profileOf();
@@ -213,13 +213,13 @@ export function Rail({ left, now, onSettings }: { left: LeftData; now: Date; onS
           title="左の欄を今すぐ取り直します。Claude経由の欄は1〜2分かかります（ふだんは自動で取り直しています）">左の欄を更新</button>
       </div>
       <Section title="今日の予定" pane={cal}>
-        {cal.value ? <Calendar data={cal.value} now={now} /> : <Placeholder pane={cal} onSettings={onSettings} />}
+        {cal.value ? <Calendar data={cal.value} now={now} /> : <Placeholder pane={cal} label="予定" onSettings={() => onSettings('cal')} />}
       </Section>
       {shows('chatwork') && <Section title="Chatwork" pane={cw}>
         {cw.value ? <Chatwork cw={cw.value} /> : (
           <>
             <div className="sub">未読のあるチャット</div>
-            <Placeholder pane={cw} onSettings={onSettings} />
+            <Placeholder pane={cw} label="Chatwork" onSettings={() => onSettings('left')} />
             <div className="sub">自分のタスク</div>
             {!cw.error && cw.note === PLAIN_LOADING && <p className="note">{PLAIN_LOADING}</p>}
           </>
@@ -227,10 +227,10 @@ export function Rail({ left, now, onSettings }: { left: LeftData; now: Date; onS
       </Section>}
       {shows('slack') && <Section title="Slack" pane={slack}>
         <div className="sub">今日の自分あて（メンション・DM）</div>
-        {slack.value ? <Slack data={slack.value} /> : <Placeholder pane={slack} onSettings={onSettings} />}
+        {slack.value ? <Slack data={slack.value} /> : <Placeholder pane={slack} label="Slack" onSettings={() => onSettings('left')} />}
       </Section>}
       {shows('notion') && <Section title="Notionの担当タスク" pane={notion}>
-        {notion.value ? <Notion lists={notion.value} /> : <Placeholder pane={notion} onSettings={onSettings} />}
+        {notion.value ? <Notion lists={notion.value} /> : <Placeholder pane={notion} label="Notion" onSettings={() => onSettings('left')} />}
       </Section>}
     </aside>
   );

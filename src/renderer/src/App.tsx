@@ -5,6 +5,7 @@ import { AccountContext, AcctChip, makeAccount } from './lib/account';
 import { desk, DOW, hm, KIND_LABEL, nextFrame, ymd } from './lib/format';
 import { useLeftData } from './lib/useLeftData';
 import { applyColors } from './lib/colors';
+import { newWorkspace, toCode } from './lib/workspace';
 import type { LeftData } from './lib/useLeftData';
 import { Rail } from './components/Rail';
 import { ClaudePanel } from './components/ClaudePanel';
@@ -69,6 +70,8 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
   const [loginShown, setLoginShown] = useState(false);
   const [loginHint, setLoginHint] = useState('');
   const [drawer, setDrawer] = useState(false);
+  const [drawerFocus, setDrawerFocus] = useState('');
+  const openSettings = (section = '') => { setDrawerFocus(section); setDrawer(true); };
   const [usageOpen, setUsageOpen] = useState(false);
   const [usageEpoch, setUsageEpoch] = useState(0);
   const [who, setWho] = useState('');
@@ -115,7 +118,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
         ? { text: `部品が増えました（${missing.join('、')}）。ターミナルで npm install をしてから開き直してください。`, canGo: false }
         : { text: `しごと机が更新されました${commit ? `（${commit}）` : ''}。開き直すと反映されます。`, canGo: true })),
       a.onProblem(({ message }) => setUpdate({ text: message || '開き直せませんでした。', canGo: false })),
-      a.onSettings(() => setDrawer(true)),
+      a.onSettings(() => openSettings()),
     ];
     return () => { for (const off of offs) off(); };
   }, []);
@@ -147,6 +150,20 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
     left.switchAccount(p ? p.name : '');
     // Muse Code を出さない仕事場に替えたら、Claude のタブに戻す
     if (tab === 'muse' && !p?.muse) selectTab('claude');
+  };
+
+  // 会社か個人の仕事場を足して、そこに切り替える
+  const addWorkspace = async (k: AccountKind) => {
+    const p = newWorkspace(k);
+    const s = await save({ profiles: [...settings.profiles, p] });
+    settingsRef.current = s;
+    apply(s);
+    await changeProfile(p.id);
+  };
+  // 仕事場の Claude を Claude Code にする（claude.ai の画面から戻すとき）
+  const useCode = async (p: Profile) => {
+    applyAndKeep(await save({ profiles: settings.profiles.map((x) => (x.id === p.id ? { ...x, ...toCode(x) } : x)) }));
+    left.loadAll();
   };
 
   const openLogin = async (p: Profile) => {
@@ -199,6 +216,11 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
                     title={`${KIND_LABEL[account.kindOf(p.id)]}の仕事場：${p.claude === 'code' ? 'Claude Code' : 'claude.ai の画面'}${p.muse ? '・Muse Code' : ''}`}
                     onClick={() => { if (p.id !== settings.activeProfile) changeProfile(p.id); }}>{p.name}</button>
                 ))}
+                {/* 会社か個人の仕事場がまだ無いときは、ここから足せる */}
+                {(['work', 'personal'] as AccountKind[]).filter((k) => !settings.profiles.some((p) => account.kindOf(p.id) === k)).map((k) => (
+                  <button key={k} type="button" className="add" title={`${KIND_LABEL[k]}の仕事場を足して切り替えます（設定でいつでも変えられます）`}
+                    onClick={() => addWorkspace(k)}>{`＋${KIND_LABEL[k]}`}</button>
+                ))}
               </span>
             ) : (
               <label className="account">
@@ -210,7 +232,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
             )}
             <span className="account-who">{who}</span>
             <button className="btn" id="usage-btn" type="button" aria-expanded={usageOpen} aria-controls="usage-pop" onClick={() => setUsageOpen((o) => !o)}>使用状況</button>
-            <button className="btn" type="button" onClick={() => setDrawer(true)}>設定</button>
+            <button className="btn" type="button" onClick={() => openSettings()}>設定</button>
           </div>
         </header>
         {update && (
@@ -224,7 +246,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
         <UsagePopover open={usageOpen} onClose={() => setUsageOpen(false)} epoch={usageEpoch} />
 
         <div className="body">
-          <Rail left={left} now={now} onSettings={() => setDrawer(true)} />
+          <Rail left={left} now={now} onSettings={openSettings} />
           <main className="work">
             <div className="tabs" role="tablist">
               <button className="tab" role="tab" id="tab-claude" aria-selected={tab === 'claude'} aria-controls="p-claude" type="button" onClick={() => selectTab('claude')}>Claude</button>
@@ -234,7 +256,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
             <ClaudePanel ref={claudeRef} active={tab === 'claude' && !web} settings={settings} contextText={() => contextFrom(left, kind)}
               onShareCtx={async (on) => applyAndKeep(await save({ shareCtx: on }))}
               onModel={async (m) => applyAndKeep(await save({ profiles: settings.profiles.map((p) => (p.id === settings.activeProfile ? { ...p, model: m } : p)) }))} />
-            {web && ws && <WebClaudePanel active={tab === 'claude'} visible={!drawer && !usageOpen} profile={ws} />}
+            {web && ws && <WebClaudePanel active={tab === 'claude'} visible={!drawer && !usageOpen} profile={ws} onUseCode={() => useCode(ws)} />}
             <MusePanel ref={museRef} active={tab === 'muse' && museOn} settings={settings} onShowMe={() => { if (museOn) selectTab('muse'); }}
               onPrefs={async (p) => {
                 applyAndKeep(await save(p));
@@ -253,7 +275,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
           </main>
         </div>
       </div>
-      <SettingsDrawer open={drawer} onClose={() => setDrawer(false)} settings={settings} save={save} apply={applyAndKeep}
+      <SettingsDrawer open={drawer} focus={drawerFocus} onClose={() => setDrawer(false)} settings={settings} save={save} apply={applyAndKeep}
         viaClaudeNotion={left.viaClaude('notion')} onLogin={openLogin}
         onReloadNotion={() => left.loadNotion()} onLoadAll={() => left.loadAll()} onLoadCalendar={() => left.loadCalendar()} onRelaunch={relaunch} />
     </AccountContext.Provider>

@@ -70,10 +70,15 @@ header.top button, header.top select, header.top label { -webkit-app-region: no-
 
 .body { min-height: 0; display: grid; grid-template-columns: 340px 1fr; position: relative; }
 .rail { min-height: 0; overflow-y: auto; border-right: 1px solid var(--line); padding: 8px 0 24px; background: var(--rail-bg, var(--bg)); --muted: var(--rail-muted, #5A6673); color: var(--rail-ink, var(--ink)); }
-.sec { padding: 14px 20px 10px; }
-.sec + .sec { border-top: 1px solid var(--line); }
-.sec-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
-.sec-head h2 { font-size: 15px; margin: 0; }
+.sec { margin: 0 12px 12px; background: var(--surface); border: 1px solid var(--sec-line, var(--line)); border-radius: 10px; overflow: hidden; }
+.sec-head { display: flex; align-items: center; gap: 10px; padding: 9px 12px 8px; background: var(--sec-soft, var(--surface-2)); border-bottom: 1px solid var(--sec-line, var(--line)); }
+.sec-icon { flex: none; width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; background: var(--sec-c, var(--accent)); color: #fff; }
+.sec-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.sec-head h2 { font-size: 14px; margin: 0; color: var(--sec-ink, var(--ink)); display: flex; align-items: baseline; gap: 8px; letter-spacing: .01em; }
+.sec-count { white-space: nowrap; font-size: 11.5px; font-weight: 600; color: var(--sec-ink, var(--muted)); background: var(--surface); border-radius: 999px; padding: 0 7px; font-variant-numeric: tabular-nums; }
+.sec-body { padding: 8px 12px 10px; }
+.sec-body > .sub:first-child { margin-top: 4px; }
+.sec .sub { color: var(--sec-ink, var(--muted)); }
 .stamp { font-size: 11px; color: var(--muted); margin-left: auto; font-variant-numeric: tabular-nums; }
 .note { color: var(--muted); font-size: 13px; margin: 4px 0; }
 .note.err { color: var(--warn); }
@@ -280,9 +285,17 @@ header.top { box-shadow: inset 0 4px 0 var(--acct); }
 #p-claude .msg.user { background: var(--acct-soft); color: var(--ink); }
 #send.btn.primary { background: var(--acct-strong); border-color: var(--acct-strong); color: var(--on-strong); }
 /* 左の欄：Claude 経由で読んだ欄は、そのアカウントの色の線と札を付ける */
-.sec[data-acct] { box-shadow: inset 4px 0 0 var(--sec-acct); }
-.sec[data-acct="work"] { --sec-acct: var(--work); }
-.sec[data-acct="personal"] { --sec-acct: var(--personal); }
+/* 欄ごとの色（会社／個人の色とは別。どのアカウントで読んだかは札で見せる） */
+.sec[data-sec="cal"] { --sec-c: #3d63b8; --sec-soft: #dbe2f0; --sec-ink: #3657a2; --sec-line: #c9d3e6; }
+.sec[data-sec="cw"] { --sec-c: #1e8a74; --sec-soft: #d7e8e6; --sec-ink: #176958; --sec-line: #c3dbd6; }
+.sec[data-sec="slack"] { --sec-c: #b4426f; --sec-soft: #ecdee6; --sec-ink: #97375d; --sec-line: #dfc8d4; }
+.sec[data-sec="notion"] { --sec-c: #4e5866; --sec-soft: #dee1e4; --sec-ink: #4e5866; --sec-line: #cdd2d8; }
+@media (prefers-color-scheme: dark) {
+  .sec[data-sec="cal"] { --sec-c: #4569bb; --sec-soft: #222f47; --sec-ink: #8ba1d4; --sec-line: #2e3d5a; }
+  .sec[data-sec="cw"] { --sec-c: #1e8a74; --sec-soft: #1b3738; --sec-ink: #6fb4a6; --sec-line: #26484a; }
+  .sec[data-sec="slack"] { --sec-c: #b4426f; --sec-soft: #3c2737; --sec-ink: #d28ea9; --sec-line: #523446; }
+  .sec[data-sec="notion"] { --sec-c: #636c78; --sec-soft: #252c35; --sec-ink: #9ca1a9; --sec-line: #333b46; }
+}
 .stamp .acct-chip { margin-left: 4px; font-size: 10px; padding: 2px 6px; }
 .stamp .acct-chip::before { width: 6px; height: 6px; }
 /* 会話の一覧：どのアカウントの会話か */
@@ -300,7 +313,7 @@ header.top { box-shadow: inset 0 4px 0 var(--acct); }
 .kind-pick button.personal[aria-pressed="true"] { background: var(--personal-strong); color: var(--on-strong); font-weight: 700; }
 
 /* ---------- 左の欄の見出しと更新ボタン ---------- */
-.rail-head { display: flex; align-items: center; gap: 8px; padding: 6px 20px 4px; }
+.rail-head { display: flex; align-items: center; gap: 8px; padding: 4px 14px 10px; }
 .rail-title { font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: .04em; }
 .rail-head .btn { margin-left: auto; }
 
@@ -403,9 +416,9 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .rail-title, .rail-head .btn { white-space: nowrap; }
 
 /* ---------- 左の欄：アプリで開くボタン ---------- */
-.sec-head .sec-open { margin-left: auto; border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 11px; padding: 1px 8px; border-radius: 999px; cursor: pointer; white-space: nowrap; align-self: center; }
-.sec-head .sec-open:hover, .sec-head .sec-open:focus-visible { color: var(--ink); border-color: var(--accent); }
-.sec-head .stamp { flex-shrink: 1; min-width: 0; }
+.sec-head .sec-open { flex: none; border: 1px solid var(--sec-line, var(--line)); background: var(--surface); color: var(--sec-ink, var(--muted)); font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+.sec-head .sec-open:hover, .sec-head .sec-open:focus-visible { border-color: var(--sec-c, var(--accent)); outline: none; }
+.sec-head .stamp { margin-left: 0; font-size: 10.5px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
 /* ---------- Mac の「メモ」 ---------- */
 .memo-bg { position: fixed; inset: 0; background: var(--scrim); z-index: 50; display: grid; place-items: center; }

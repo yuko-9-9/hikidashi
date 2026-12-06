@@ -24,18 +24,32 @@ function Stamp<T>({ pane }: { pane: PaneState<T> }) {
   );
 }
 
-function Section<T>({ title, pane, children, open }: { title: string; pane: PaneState<T>; children: ReactNode; open?: { label: string; title: string; go(): void } }) {
+// 欄の目印（小さな絵）。色は欄ごと（予定＝青・Chatwork＝青緑・Slack＝ローズ・Notion＝墨色）。会社／個人の色とは分ける
+type SecKey = 'cal' | 'cw' | 'slack' | 'notion';
+const ICON: Record<SecKey, ReactNode> = {
+  cal: <svg viewBox="0 0 16 16" width="14" height="14"><rect x="2" y="3.2" width="12" height="10.8" rx="2" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="M2 6.8h12M5.2 1.8v2.6M10.8 1.8v2.6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>,
+  cw: <svg viewBox="0 0 16 16" width="14" height="14"><path d="M2.5 4.2A1.7 1.7 0 0 1 4.2 2.5h7.6a1.7 1.7 0 0 1 1.7 1.7v5.1a1.7 1.7 0 0 1-1.7 1.7H7.4L4.6 13.5v-2.5h-.4a1.7 1.7 0 0 1-1.7-1.7Z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" /></svg>,
+  slack: <svg viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="8" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="M10.4 8v1.1a1.9 1.9 0 0 0 3.6.8A6 6 0 1 0 11 13.2" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>,
+  notion: <svg viewBox="0 0 16 16" width="14" height="14"><rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="m5.4 8.2 1.8 1.8 3.6-3.8" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg>,
+};
+
+function Section<T>({ sec, title, count, pane, children, open }: {
+  sec: SecKey; title: string; count?: string; pane: PaneState<T>; children: ReactNode; open?: { label: string; title: string; go(): void };
+}) {
   const { kindOf } = useAccount();
-  // どのアカウントの Claude で読んだかを、札と欄の左の線の色で見せる
+  // どのアカウントの Claude で読んだかは、札（「会社のClaude経由」など）で見せる
   const acct = pane.stamp?.via === 'claude' ? kindOf(pane.stamp.profileId) : undefined;
   return (
-    <section className="sec" data-acct={acct}>
+    <section className="sec" data-sec={sec} data-acct={acct}>
       <div className="sec-head">
-        <h2>{title}</h2>
-        <Stamp pane={pane} />
+        <span className="sec-icon" aria-hidden="true">{ICON[sec]}</span>
+        <div className="sec-titles">
+          <h2>{title}{count && <span className="sec-count">{count}</span>}</h2>
+          <Stamp pane={pane} />
+        </div>
         {open && <button type="button" className="sec-open" title={open.title} onClick={open.go}>{open.label}</button>}
       </div>
-      {children}
+      <div className="sec-body">{children}</div>
     </section>
   );
 }
@@ -217,10 +231,10 @@ export function Rail({ left, now, onSettings, onClose }: { left: LeftData; now: 
           title="左の欄を今すぐ取り直します。Claude経由の欄は1〜2分かかります（ふだんは自動で取り直しています）">更新</button>
         <button className="btn small" type="button" title="左の欄を閉じます（⌘\\）。開くときは右の上の「今日の情報 ›」" aria-label="左の欄を閉じる" onClick={onClose}>‹</button>
       </div>
-      <Section title="今日の予定" pane={cal} open={{ label: 'カレンダー ↗', title: 'Google Chrome で Googleカレンダーを開きます', go: () => desk().openApp('gcal') }}>
+      <Section sec="cal" title="今日の予定" count={cal.value ? `${cal.value.events.length}件` : undefined} pane={cal} open={{ label: 'カレンダー ↗', title: 'Google Chrome で Googleカレンダーを開きます', go: () => desk().openApp('gcal') }}>
         {cal.value ? <Calendar data={cal.value} now={now} /> : <Placeholder pane={cal} label="予定" onSettings={() => onSettings('cal')} />}
       </Section>
-      {shows('chatwork') && <Section title="Chatwork" pane={cw}>
+      {shows('chatwork') && <Section sec="cw" title="Chatwork" count={cw.value ? `未読 ${cw.value.unreadTotal}` : undefined} pane={cw}>
         {cw.value ? <Chatwork cw={cw.value} /> : (
           <>
             <div className="sub">未読のあるチャット</div>
@@ -230,11 +244,12 @@ export function Rail({ left, now, onSettings, onClose }: { left: LeftData; now: 
           </>
         )}
       </Section>}
-      {shows('slack') && <Section title="Slack" pane={slack} open={{ label: 'Slack ↗', title: 'Slack のアプリを開きます（下のメッセージは、押すとそのメッセージを開きます）', go: () => desk().openApp('slack') }}>
+      {shows('slack') && <Section sec="slack" title="Slack" count={slack.value ? `${slack.value.items.length}件` : undefined} pane={slack} open={{ label: 'Slack ↗', title: 'Slack のアプリを開きます（下のメッセージは、押すとそのメッセージを開きます）', go: () => desk().openApp('slack') }}>
         <div className="sub">今日の自分あて（メンション・DM）</div>
         {slack.value ? <Slack data={slack.value} /> : <Placeholder pane={slack} label="Slack" onSettings={() => onSettings('left')} />}
       </Section>}
-      {shows('notion') && <Section title="Notionの担当タスク" pane={notion} open={{ label: 'Notion ↗', title: 'Notion のアプリを開きます（下のタスクは、押すとアプリでそのページを開きます）', go: () => desk().openApp('notion') }}>
+      {shows('notion') && <Section sec="notion" title="Notion" count={notion.value ? `${notion.value.reduce((n, x) => n + (x.items ? x.items.length : 0), 0)}件` : undefined} pane={notion} open={{ label: 'Notion ↗', title: 'Notion のアプリを開きます（下のタスクは、押すとアプリでそのページを開きます）', go: () => desk().openApp('notion') }}>
+        <div className="sub">自分が担当の未完了タスク</div>
         {notion.value ? <Notion lists={notion.value} /> : <Placeholder pane={notion} label="Notion" onSettings={() => onSettings('left')} />}
       </Section>}
     </aside>

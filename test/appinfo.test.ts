@@ -39,6 +39,16 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shigoto-app-'));
     stop();
     assert.ok(calls >= 1 && calls <= 2, `知らせは1回（多くても2回）のはず：${calls}`);
     assert.deepStrictEqual(last.missing, ['@scope/missing']);
+
+    // フォルダの見張りが届かなくても、コミットが変わったら知らせる（定期的に見比べる）
+    let polled = null;
+    const stop2 = a.watchCode((c) => { polled = c; }, tmp, 50, 100);
+    await new Promise((r) => setTimeout(r, 150));
+    fs.writeFileSync(path.join(tmp, '.git', 'HEAD'), 'abcdef1234567890\n');
+    await new Promise((r) => setTimeout(r, 400));
+    stop2();
+    assert.ok(polled, 'コミットが変わったら知らせる');
+    assert.strictEqual(polled.commit, 'abcdef1');
     console.log('ok: しごと机の情報の試験に通りました');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

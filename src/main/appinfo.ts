@@ -39,18 +39,34 @@ export function info(root = ROOT): AppInfo {
   return { version, commit: gitHead(root), root, launcher: process.env.SHIGOTO_LAUNCHER === '1', missing: missingDeps(root) };
 }
 
-// src と package.json が変わったら知らせる（続けて変わるときは、まとめて1回）
-export function watchCode(onChange: (c: CodeChange) => void, root = ROOT, wait = 1500): () => void {
+// src と package.json が変わったら知らせる（続けて変わるときは、まとめて1回）。
+// フォルダの見張り（fs.watch）は、別の場所（Cowork の作業場など）から書き換えたときに届かないことがあるので、
+// コミット（.git の HEAD）と package.json の更新時刻も、every ミリ秒ごとに見比べる
+const mtimeOf = (f: string) => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } };
+export function watchCode(onChange: (c: CodeChange) => void, root = ROOT, wait = 1500, every = 10000): () => void {
   let timer: NodeJS.Timeout | undefined;
+  const pkg = path.join(root, 'package.json');
+  let head = gitHead(root);
+  let pkgAt = mtimeOf(pkg);
   const fire = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => onChange({ commit: gitHead(root), missing: missingDeps(root) }), wait);
+    timer = setTimeout(() => {
+      head = gitHead(root);
+      pkgAt = mtimeOf(pkg);
+      onChange({ commit: head, missing: missingDeps(root) });
+    }, wait);
   };
   const ignore = (f: string | Buffer | null) => !f || /(^|[\\/])\.|\.tmp$|~$/.test(String(f));
   const watchers: fs.FSWatcher[] = [];
   try { watchers.push(fs.watch(path.join(root, 'src'), { recursive: true }, (_ev, f) => { if (!ignore(f)) fire(); })); } catch { /* 見張れなくても続ける */ }
   try { watchers.push(fs.watch(root, (_ev, f) => { if (f === 'package.json' || f === 'package-lock.json') fire(); })); } catch { /* 同上 */ }
-  return () => { clearTimeout(timer); for (const w of watchers) w.close(); };
+  const poll = setInterval(() => {
+    const h = gitHead(root);
+    const p = mtimeOf(pkg);
+    if ((h && h !== head) || p !== pkgAt) { head = h || head; pkgAt = p; fire(); }
+  }, every);
+  poll.unref?.();
+  return () => { clearTimeout(timer); clearInterval(poll); for (const w of watchers) w.close(); };
 }
 
 // デスクトップのアイコンから開くと PATH が短いので、ふだんのターミナルと同じ PATH をもらう

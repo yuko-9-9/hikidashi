@@ -7,7 +7,7 @@ export type AccountKind = 'work' | 'personal';
 //   muse：Muse Code のタブを出すか（会社の情報を Muse Code に渡さないため、会社の仕事場では出さない）
 //   left：左の欄に出すもの（予定はどの仕事場でも出す）
 //   calendar：この仕事場の Claude（claude.ai のコネクタ）経由で Googleカレンダーを読むか。読んだ予定はどの仕事場の予定にも出る
-//   model：チャット欄で使うモデル（空ならアカウントの初期のモデル）
+//   model・effort：チャット欄で使うモデルと考える深さ（空ならアカウントの初期のモデル・モデルの既定）
 export type ClaudeMode = 'code' | 'web';
 export type LeftKind = 'chatwork' | 'notion' | 'slack';
 export interface Profile {
@@ -20,6 +20,7 @@ export interface Profile {
   left: LeftKind[];
   calendar: boolean;
   model: string;
+  effort: string;   // チャット欄の考える深さ（空ならモデルの既定）
 }
 // 予定の取り込み先のうち、Googleカレンダーの「iCal形式の非公開アドレス」で読むもの（URL は鍵として暗号化して別に持つ）
 export interface IcalSource { id: string; name: string; kind: AccountKind }
@@ -94,7 +95,8 @@ export interface TermStartOpts { kind: TermId; cols?: number; rows?: number; pro
 // model：この1回だけ使うモデル（見直しを頼むとき）。review：直前の回答の見直しを頼む（text は画面に出す文）
 export interface ClaudeSendPayload { text: string; context?: string; model?: string; review?: boolean }
 // チャット欄で選べるモデル（そのアカウントの Claude Code が返す一覧）
-export interface ModelChoice { value: string; name: string; description: string }
+// name：画面に出す名前（「Opus 5.5」など）。efforts：選べる考える深さ
+export interface ModelChoice { value: string; name: string; description: string; efforts: string[] }
 export interface ModelList { ok: boolean; message?: string; models: ModelChoice[] }
 export interface ClaudeAccountInfo { profileId: string; email: string; organization: string; plan: string }
 // アカウントごとのログインの状態（`claude auth status --json`。会話は始めないので利用枠は使わない）

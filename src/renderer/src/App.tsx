@@ -255,7 +255,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
             </div>
             <ClaudePanel ref={claudeRef} active={tab === 'claude' && !web} settings={settings} contextText={() => contextFrom(left, kind)}
               onShareCtx={async (on) => applyAndKeep(await save({ shareCtx: on }))}
-              onModel={async (m) => applyAndKeep(await save({ profiles: settings.profiles.map((p) => (p.id === settings.activeProfile ? { ...p, model: m } : p)) }))} />
+              onWs={async (patch) => applyAndKeep(await save({ profiles: settings.profiles.map((p) => (p.id === settings.activeProfile ? { ...p, ...patch } : p)) }))} />
             {web && ws && <WebClaudePanel active={tab === 'claude'} visible={!drawer && !usageOpen} profile={ws} onUseCode={() => useCode(ws)} />}
             <MusePanel ref={museRef} active={tab === 'muse' && museOn} settings={settings} onShowMe={() => { if (museOn) selectTab('muse'); }}
               onPrefs={async (p) => {

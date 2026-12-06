@@ -45,8 +45,10 @@
 - コネクタ経由で Claude に使わせるのは読み取りツールだけ（`list_events`・`list_rooms`・`list_my_tasks`・`notion-query-data-sources`・`slack_search_public_and_private`、設定画面では `notion-search`・`notion-fetch`）。入力はアプリが決めたものに差し替える（`leftCanonical`）。書き込みのツールと Bash などの組み込みツールは断る。この方針は変えない。
 - Slack の入力は2つだけ：今日（`on:<Macの日付>`）の、`keywords` が `<@自分のID>` の1つだけのもの（形を正規表現で確かめる）と、`channel_types: im,mpim` のもの。自分の ID はツールの説明にあるものを Claude が入れ、答えの `me` が探すときに使った ID と違えば使わない。自分が書いたものは出さない。リンクは `https://<ワークスペース>.slack.com/archives/…` だけ開く。
 - claude.ai の画面の中では claude.ai（`https://claude.ai`・`*.claude.ai`）だけを開き、ほかのリンクはブラウザで開く。「Google で続ける」「Apple で続ける」の小さな窓（`accounts.google.com`・`appleid.apple.com` を開く `window.open`）だけは開かせる。別の窓（`BrowserWindow`）にはせず、`setWindowOpenHandler` の `createWindow` で `WebContentsView` を作って claude.ai の画面の上に重ねる（macOS のフルスクリーンで子の窓を開くと画面が真っ暗になったため。`window.opener` はつながったまま。ページの `window.close()` で `close`・`destroyed` が届くので外す）。その中からは、さらに窓を開かせない・https 以外へ移らせない。やめるときは上の帯の「ログインの画面を閉じる」。Google が埋め込みの画面でのログインを断ったときのために、メールのログイン（別のブラウザでリンクを開くと出る確認コードを入れる）も案内する。通知・マイク・カメラなどの許可は出さない（クリップボードへの書き込みだけ）。設定や使用状況を開いているあいだは引っ込める（画面の上に重なるため）。外した仕事場の保存場所は消す。
-- チャット欄のモデルは、そのアカウントの Claude Code の `supportedModels()`（会話は始めない）の一覧から選ぶ。「別のモデルに見直してもらう」は、その1回だけ別のモデルで、直前の回答の見直しを頼む（ファイルの変更やコマンドの実行はしないよう頼む）。
+- チャット欄のモデルと考える深さは、そのアカウントの Claude Code の `supportedModels()`（会話は始めない）の一覧から選ぶ（仕事場の `model`・`effort`）。名前は説明の先頭（「Opus 5.5 · …」）、既定は「既定（Opus 5.5）」（`toChoice`）。深さは `supportedEffortLevels` にあるものだけ送る（`effortFor`）。「別のモデルに見直してもらう」は、その1回だけ別のモデルで、直前の回答の見直しを頼む（ファイルの変更やコマンドの実行はしないよう頼む）。
 - Notion のコネクタは会社の共有アカウントでつながっているので「me」では絞れない。担当者は設定のユーザーIDで絞る。
+- Chatwork は claude.ai のコネクタが無い（Claude デスクトップアプリの拡張機能の Chatwork は Claude Code からは見えない）ので、Claude Code の仕事場でも API トークンの欄を隠さずに出す。
+- 使用状況の Muse Code の分は、Muse Code のタブを出す仕事場（個人）でだけ出す。claude.ai の画面の仕事場の Claude の使用状況は取れない（Claude Code のログインが無い。無料のプランは claude.ai でも数字が出ない）。
 - コネクタ経由は利用枠を使うので、自動更新は30分ごと、モデルは haiku（決まった形の返事がなければ既定のモデルで1回だけ取り直す）、3分で打ち切る。
 - トークンや URL を平文でファイルやログに書き出さない。
 - 画面に出すリンクは `https://` のものだけ。外から来た文字列は React の `{文字列}` で入れ、`dangerouslySetInnerHTML` は使わない（返事の書式は `src/renderer/src/lib/Markdown.tsx` で要素として組み立てる）。

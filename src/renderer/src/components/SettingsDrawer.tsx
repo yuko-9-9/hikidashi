@@ -201,7 +201,7 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
   const code = ws?.claude === 'code';
   const codeProfiles = settings.profiles.filter((p) => p.claude === 'code');
   const leftOn = (k: LeftKind) => !!ws?.left.includes(k);
-  const tokenFields = SECRETS.filter((x) => leftOn(x.left)).map(({ name, label }) => (
+  const tokenField = ({ name, label }: { name: SecretName; label: string }) => (
     <div key={name}>
       <div className="field">
         <label className="lbl" htmlFor={`sec-${name}`}>{label}</label>
@@ -212,7 +212,11 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
       </div>
       <Result r={res[name]} />
     </div>
-  ));
+  );
+  const tokenFields = SECRETS.filter((x) => leftOn(x.left)).map(tokenField);
+  // Chatwork は claude.ai のコネクタが無いので、Claude Code の仕事場でもトークンの欄を隠さずに出す
+  const cwOpen = code && leftOn('chatwork');
+  const hiddenTokens = SECRETS.filter((x) => leftOn(x.left) && !(cwOpen && x.name === 'chatworkToken')).map(tokenField);
 
   return (
     <>
@@ -334,11 +338,17 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
               {tokenFields}
             </>
           )}
-          {code && tokenFields.length > 0 && (
+          {cwOpen && (
+            <>
+              <p className="help">Chatworkは、claude.aiのコネクタが無いので、APIトークンで直接読みます（Claudeを通さず、利用枠も使いません）。トークンは、Chatworkの右上の名前 →「サービス連携」→「APIトークン」で出せます。会社のプランでは、先に組織管理者へのAPIの利用申請が要ります。</p>
+              {tokenField(SECRETS[0])}
+            </>
+          )}
+          {code && hiddenTokens.length > 0 && (
             <details className="more">
               <summary>Claudeを通さずに読む（トークン）</summary>
               <p className="help">ふだんはこの仕事場のClaudeが、claude.aiでつないだコネクタ経由で読みます（30分ごと。プランの利用枠を使います）。トークンを入れた欄だけは、Claudeを通さずにそのサービスから直接読みます（速く、利用枠も使いません）。空にして保存すると、Claude経由に戻ります。</p>
-              {tokenFields}
+              {hiddenTokens}
             </details>
           )}
 

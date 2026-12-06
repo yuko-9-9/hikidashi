@@ -170,6 +170,8 @@ function send({ text, context, model, review }: Partial<ClaudeSendPayload> = {})
     resume: sessions.get(profile.id) || undefined,
     // 見直しのときはこの1回だけ別のモデル。ふだんは仕事場で選んだモデル（空ならアカウントの初期のモデル）
     model: (model && MODEL_RE.test(model) ? model : '') || (profile.model && MODEL_RE.test(profile.model) ? profile.model : '') || undefined,
+    // 考える深さ（仕事場で選んだもの。そのモデルで選べないときは付けない）
+    ...(effortFor(profile, model) ? { effort: effortFor(profile, model) as Options['effort'] } : {}),
     systemPrompt: { type: 'preset', preset: 'claude_code', append: APPEND },
     allowedTools: AUTO_ALLOW,
     canUseTool: (toolName, input, opts) => askPermission(toolName, input, opts),
@@ -400,7 +402,7 @@ function fromRateEvent(info: Loose): UsageRow | null {
 }
 async function usage(): Promise<UsageResult> {
   const profile = store.activeProfile();
-  if (profile.claude === 'web') return { ok: false, info: true, at: Date.now(), profileId: profile.id, message: 'この仕事場は claude.ai の画面で話します。使用状況は claude.ai の設定で見られます。' };
+  if (profile.claude === 'web') return { ok: false, info: true, at: Date.now(), profileId: profile.id, message: 'この仕事場は claude.ai の画面で話すので、ここでは使用状況を取れません（Claude Code のログインが無いため）。有料のプランなら claude.ai の「設定 → 使用状況」で見られます。無料のプランでは、claude.ai でも使用状況の数字は出ません（5時間ごとに枠が戻ります）。' };
   const settings = store.get();
   const cwd = expandHome(settings.claudeDir || '~/しごと机');
   try { fs.mkdirSync(cwd, { recursive: true }); } catch { /* 無くても続ける */ }
@@ -431,6 +433,29 @@ async function usage(): Promise<UsageResult> {
   }
 }
 
+// Claude Code が返すモデルの1行を、画面に出す形にする。名前は説明の先頭（「Opus 5.5 · …」）、既定は「既定（Opus 5.5）」
+function toChoice(m: Loose): ModelChoice {
+  const value = sstr(m && m.value).trim();
+  const description = sstr(m && m.description).trim().slice(0, 200);
+  const head = description.split(' · ')[0].trim();
+  const current = /currently ([^)]+)\)/.exec(description);
+  let name = sstr(m && m.displayName).trim() || value;
+  if (value === 'default') name = current ? `既定（${current[1].trim()}）` : '既定';
+  else if (/\d/.test(head) && head.length <= 30) name = head;
+  const efforts = (Array.isArray(m && m.supportedEffortLevels) ? m.supportedEffortLevels : []).map(String).filter((e: string) => ['low', 'medium', 'high', 'xhigh', 'max'].includes(e));
+  return { value, name, description, efforts };
+}
+// 送るときの考える深さ：そのモデル（一覧を読んでいれば）で選べるものだけ
+function effortFor(profile: Profile, oneOff?: string): string {
+  const e = profile.effort || '';
+  if (!['low', 'medium', 'high', 'xhigh', 'max'].includes(e)) return '';
+  const list = modelCache.get(profile.id)?.models;
+  if (!list) return e;
+  const v = (oneOff && MODEL_RE.test(oneOff) ? oneOff : '') || profile.model || 'default';
+  const row = list.find((m) => m.value === v);
+  return !row || row.efforts.includes(e) ? e : '';
+}
+
 // チャット欄で選べるモデル。そのアカウントの Claude Code が返す一覧を使う（会話は始めないので利用枠は使わない）。半日覚えておく
 const modelCache = new Map<string, { at: number; models: ModelChoice[] }>();
 async function models(): Promise<ModelList> {
@@ -450,10 +475,7 @@ async function models(): Promise<ModelList> {
     const { query } = await loadSdk();
     const qy = query({ prompt: nothing(), options });
     const list = sarr(await withAbort(qy.supportedModels(), abort.signal));
-    const out: ModelChoice[] = list
-      .map((m: Loose) => ({ value: sstr(m && m.value).trim(), name: sstr(m && m.displayName).trim(), description: sstr(m && m.description).trim().slice(0, 200) }))
-      .filter((m) => MODEL_RE.test(m.value))
-      .map((m) => ({ ...m, name: m.name || m.value }));
+    const out: ModelChoice[] = list.map(toChoice).filter((m: ModelChoice) => MODEL_RE.test(m.value));
     modelCache.set(profile.id, { at: Date.now(), models: out });
     return { ok: true, models: out };
   } catch (e) {
@@ -558,6 +580,7 @@ function pickServer(servers: Loose, want: Want): { server?: Loose; error?: ConnE
   if (cands.some((s) => s.status === 'failed' || s.status === 'pending')) return { error: new ConnError('network', `claude.ai の${L}コネクタにつながりませんでした。少し待って「左の欄を更新」を押してください。`, true) };
   if (cands.some((s) => s.status === 'disabled')) return { error: new ConnError('no_connector', `claude.ai の${L}コネクタが無効になっています。claude.ai の「設定 → コネクタ」で有効にしてください。`) };
   if (cands.length) return { error: new ConnError('no_connector', `claude.ai の${L}コネクタに、使うツール（${want.tools.join('・')}）が見つかりませんでした。`) };
+  if (want.key === 'chatwork') return { error: new ConnError('no_connector', 'claude.ai には Chatwork のコネクタがつながっていません（Claude デスクトップアプリの拡張機能の Chatwork は、ここからは使えません）。設定の「この仕事場の左の欄」で Chatwork の API トークンを入れると、Claude を通さずに直接読みます。') };
   return { error: new ConnError('no_connector', `claude.ai に${L}のコネクタがつながっていません。claude.ai の「設定 → コネクタ」で${L}を追加${want.tokenHint ? `するか、ここの設定で${want.tokenHint}を入れて` : 'して'}ください。`) };
 }
 
@@ -1281,4 +1304,4 @@ export {
   left, leftCached, stopLeft, notionFindUser, notionDescribeSource,
 };
 // 試験用
-export const _test = { toEntries, shapeUsage, fromRateEvent, SERVICES, pickServer, normName, toolFullName, calendarInput, notionInput, leftCanonical, leftSchema, leftValidate, leftPrompt, toCalendar, toChatwork, toNotion, toSlack, slackInput, ConnError };
+export const _test = { toEntries, shapeUsage, fromRateEvent, SERVICES, pickServer, normName, toolFullName, calendarInput, notionInput, leftCanonical, leftSchema, leftValidate, leftPrompt, toCalendar, toChatwork, toNotion, toSlack, slackInput, toChoice, ConnError };

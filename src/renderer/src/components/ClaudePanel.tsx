@@ -1,7 +1,7 @@
 // Claude 欄：右上で選んでいるアカウントの Claude と話す。読む以外の操作は毎回ここで許可を聞く。
 import { useEffect, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import type { Ref } from 'react';
-import type { ConvLog, ModelChoice, PublicSettings } from '../../../shared/types';
+import type { ConvLog, ModelChoice, Profile, PublicSettings } from '../../../shared/types';
 import { AcctChip } from '../lib/account';
 import { autosize, desk, toolLabel } from '../lib/format';
 import { Markdown } from '../lib/Markdown';
@@ -80,14 +80,19 @@ function reducer(s: State, a: Action): State {
   }
 }
 
+// 考える深さの呼び名（Claude の深さの名前はそのまま出し、目安を添える）
+const EFFORT_LABEL: Record<string, string> = {
+  low: 'low（軽め・速い）', medium: 'medium（ふつう）', high: 'high（深め）', xhigh: 'xhigh（かなり深く・利用枠を多く使う）', max: 'max（最大・利用枠を多く使う）',
+};
+
 export interface ClaudeHandle { reset(): Promise<void>; isBusy(): boolean }
 
-export function ClaudePanel({ ref, active, settings, onShareCtx, onModel, contextText }: {
+export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, contextText }: {
   ref?: Ref<ClaudeHandle>;
   active: boolean;
   settings: PublicSettings;
   onShareCtx(on: boolean): void;
-  onModel(model: string): void;
+  onWs(patch: Partial<Profile>): void;   // 仕事場のモデル・考える深さを変える
   contextText(): string;
 }) {
   const ws = settings.profiles.find((p) => p.id === settings.activeProfile);
@@ -101,6 +106,10 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, onModel, contex
     return () => { alive = false; };
   }, [active, ws?.id, ws?.claude]);
   const nameOf = (v: string) => models.find((m) => m.value === v)?.name || v;
+  const def = models.find((m) => m.value === 'default');
+  const cur = models.find((m) => m.value === (model || 'default'));
+  const efforts = cur ? cur.efforts : [];
+  const effort = ws?.effort || '';
   const [st, dispatch] = useReducer(reducer, { items: [], cur: null, seq: 0 });
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState('');
@@ -242,13 +251,23 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, onModel, contex
           onChange={(e) => { setText(e.target.value); autosize(e.target); }}
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } }} />
         <div className="row">
-          <label><input type="checkbox" checked={!!settings.shareCtx} onChange={(e) => onShareCtx(e.target.checked)} /> 今日の予定とタスクを添える</label>
+          <label title="チェックを入れると、左の欄に出ている今日の予定・未読・タスクを、質問と一緒にClaudeに渡します（「今日の予定は？」「何からやる？」などに答えやすくなります）。">
+            <input type="checkbox" checked={!!settings.shareCtx} onChange={(e) => onShareCtx(e.target.checked)} /> 左の欄（今日の予定・タスク）も渡す
+          </label>
           <label className="model-pick">
             <span>モデル</span>
-            <select aria-label="使うモデル" value={model} title={models.find((m) => m.value === model)?.description || ''} onChange={(e) => onModel(e.target.value)}>
-              <option value="">アカウントの初期のモデル</option>
+            <select aria-label="使うモデル" value={model} title={cur?.description || ''} onChange={(e) => onWs({ model: e.target.value, effort: '' })}>
+              <option value="">{def ? def.name : '既定'}</option>
               {models.filter((m) => m.value !== 'default').map((m) => <option key={m.value} value={m.value}>{m.name}</option>)}
               {model && !models.some((m) => m.value === model) && <option value={model}>{model}</option>}
+            </select>
+          </label>
+          <label className="model-pick">
+            <span>考える深さ</span>
+            <select aria-label="考える深さ" value={effort} disabled={!!cur && !efforts.length} onChange={(e) => onWs({ effort: e.target.value })}>
+              <option value="">既定</option>
+              {efforts.map((x) => <option key={x} value={x}>{EFFORT_LABEL[x] || x}</option>)}
+              {effort && !efforts.includes(effort) && <option value={effort}>{EFFORT_LABEL[effort] || effort}</option>}
             </select>
           </label>
           <span className="spacer" />

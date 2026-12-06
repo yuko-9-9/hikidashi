@@ -99,6 +99,10 @@ try {
     store.save({ calendars: store.get().calendars.filter((c) => c.id !== added.id) });
     assert.strictEqual(store.calendarUrl(added.id), '', '外したらアドレスも消す');
 
+    // Claude の考える深さ：決まった名前だけ
+    store.save({ profiles: store.get().profiles.map((p) => ({ ...p, effort: p.id === 'default' ? 'xhigh' : 'ultra' })) });
+    assert.deepStrictEqual(store.get().profiles.map((p) => p.effort), ['xhigh', ''], 'Claude に ultra は無い');
+
     // Muse Code のモデルと考える深さ：形の合うものだけ
     store.save({ museModel: 'muse-spark-1.3', museEffort: 'xhigh' });
     assert.deepStrictEqual([store.get().museModel, store.get().museEffort], ['muse-spark-1.3', 'xhigh']);

@@ -25,7 +25,7 @@ const servers = [
 ];
 assert.strictEqual(t.pickServer(servers, { key: 'calendar', ...t.SERVICES.calendar }).server.name, 'claude.ai Google Calendar');
 const cw = t.pickServer(servers, { key: 'chatwork', ...t.SERVICES.chatwork });
-assert.ok(!cw.server && cw.error.code === 'no_connector' && /Chatworkのコネクタがつながっていません/.test(cw.error.message));
+assert.ok(!cw.server && cw.error.code === 'no_connector' && /Chatwork のコネクタがつながっていません/.test(cw.error.message) && /API トークン/.test(cw.error.message));
 const nt = t.pickServer(servers, { key: 'notion', ...t.SERVICES.notion });
 assert.ok(!nt.server && nt.error.code === 'no_connector' && /認証が切れています/.test(nt.error.message));
 const pend = t.pickServer([{ name: 'claude.ai Notion', status: 'pending', source: 'claudeai' }], { key: 'notion', ...t.SERVICES.notion });
@@ -186,5 +186,15 @@ assert.deepStrictEqual([ev.label, ev.percent, ev.resetsAt], ['5時間ごとの�
   assert.strictEqual(out.items[2].channel, '', 'DM は相手の名前だけ');
   const one = t.toSlack({ me: 'U077PMLR4RH', dms: [], mentions: [{ channel: '#a', author: 'x', authorId: 'U9', time: '', permalink: '', text: '> <@U077PMLR4RH|鳴海由子(WONQ)>さん\n> <@U0C9UHEN9QC|井手> と <#C0BTXTUV7KQ|iso> を見て <https://example.com|資料>' }] });
   assert.strictEqual(one.items[0].text, '@井手 と #iso を見て 資料', '自分あての呼びかけは省き、Slack の書き方を読める形に');
+}
+// ---------- モデルの一覧の名前 ----------
+{
+  const lv = ['low', 'medium', 'high', 'xhigh', 'max'];
+  assert.deepStrictEqual(t.toChoice({ value: 'default', displayName: 'Default (recommended)', description: 'Use the default model (currently Opus 5.5) · $4/$20 per Mtok', supportedEffortLevels: lv }),
+    { value: 'default', name: '既定（Opus 5.5）', description: 'Use the default model (currently Opus 5.5) · $4/$20 per Mtok', efforts: lv });
+  assert.strictEqual(t.toChoice({ value: 'sonnet', displayName: 'Sonnet', description: 'Sonnet 5.5 · Efficient for routine tasks · $2/$10 per Mtok' }).name, 'Sonnet 5.5');
+  assert.deepStrictEqual(t.toChoice({ value: 'sonnet', displayName: 'Sonnet', description: 'Sonnet 5.5 · x' }).efforts, [], '深さの情報が無ければ空');
+  assert.strictEqual(t.toChoice({ value: 'x', displayName: 'Custom', description: 'A model without numbers · y', supportedEffortLevels: ['low', 'bogus'] }).name, 'Custom');
+  assert.deepStrictEqual(t.toChoice({ value: 'x', displayName: 'Custom', description: '', supportedEffortLevels: ['low', 'bogus'] }).efforts, ['low']);
 }
 console.log('ok: Claude経由の試験に通りました');

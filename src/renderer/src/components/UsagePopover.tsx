@@ -1,4 +1,4 @@
-// 使用状況：Claude（右上で選んでいるアカウント）と Muse Code の利用枠と、いつリセットされるか。
+// 使用状況：Claude（右上で選んでいる仕事場）と Muse Code（Muse Code を出す仕事場だけ）の利用枠と、いつリセットされるか。
 import { useEffect, useRef, useState } from 'react';
 import type { UsageResult, UsageRow } from '../../../shared/types';
 import { AcctChip, useAccount } from '../lib/account';
@@ -58,9 +58,11 @@ export function UsagePopover({ open, onClose, epoch }: { open: boolean; onClose(
     done.current[kind] = true;
   };
 
+  // Muse Code の使用状況は、Muse Code のタブを出す仕事場（個人）でだけ出す
+  const museOn = !!profileOf()?.muse;
   useEffect(() => {
     if (!open) return;
-    for (const k of ['claude', 'muse'] as Kind[]) if (!done.current[k]) refresh(k);
+    for (const k of ['claude', 'muse'] as Kind[]) if (!done.current[k] && (k === 'claude' || museOn)) refresh(k);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   useEffect(() => {
@@ -104,7 +106,7 @@ export function UsagePopover({ open, onClose, epoch }: { open: boolean; onClose(
   return (
     <div className="usage-pop" id="usage-pop" role="dialog" aria-label="使用状況" hidden={!open} ref={box}>
       {section('claude')}
-      {section('muse')}
+      {museOn && section('muse')}
     </div>
   );
 }

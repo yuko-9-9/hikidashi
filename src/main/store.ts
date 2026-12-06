@@ -49,13 +49,14 @@ const DEFAULTS: Stored = {
 };
 export const SECRET_NAMES: SecretName[] = ['chatworkToken', 'notionToken'];
 const LEFT_KINDS: LeftKind[] = ['chatwork', 'notion', 'slack'];
+export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const MUSE_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 
 // 仕事場の初期の中身。会社：Claude Code でログインし、コネクタで Chatwork・Notion・Slack・Googleカレンダーを読む。Muse Code は出さない。
 // 個人：claude.ai の画面を開き（無料のアカウントでも使える）、Muse Code を出す。Notion は個人の連携トークンで読む
 function workspace(p: { id: string; name: string; configDir: string; kind: AccountKind }): Profile {
   const work = p.kind === 'work';
-  return { ...p, claude: work ? 'code' : 'web', muse: !work, left: work ? ['chatwork', 'notion', 'slack'] : ['notion'], calendar: work, model: '' };
+  return { ...p, claude: work ? 'code' : 'web', muse: !work, left: work ? ['chatwork', 'notion', 'slack'] : ['notion'], calendar: work, model: '', effort: '' };
 }
 const NOTION_PROPS: NotionProps = { assignee: '担当者', status: 'ステータス', done: '完了', due: '対応期日' };
 const NOTION_KEYS = ['notionUserId', 'notionUserName', 'notionSources', 'notionProps'] as const;
@@ -130,6 +131,7 @@ function cleanProfiles(list: unknown): Profile[] | null {
       left: Array.isArray(p.left) ? LEFT_KINDS.filter((k) => p.left.includes(k)) : base.left,
       calendar: typeof p.calendar === 'boolean' ? p.calendar : base.calendar,
       model: str(p.model, 80).replace(/[^a-zA-Z0-9._\[\]-]/g, ''),
+      effort: CLAUDE_EFFORTS.includes(str(p.effort, 10)) ? str(p.effort, 10) : '',
     });
   }
   if (!out.some((p) => p.id === 'default')) out.unshift(structuredClone(DEFAULTS.profiles[0]));

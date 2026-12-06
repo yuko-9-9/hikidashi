@@ -99,6 +99,11 @@ try {
     store.save({ calendars: store.get().calendars.filter((c) => c.id !== added.id) });
     assert.strictEqual(store.calendarUrl(added.id), '', '外したらアドレスも消す');
 
+    // Muse Code の自動起動は初めはオン
+    assert.strictEqual(store.get().museAuto, true);
+    store.save({ museAuto: false });
+    assert.strictEqual(store.get().museAuto, false);
+
     // 左の欄の幅は220〜600、開け閉めは覚える
     store.save({ railWidth: 9999, railOpen: false });
     assert.deepStrictEqual([store.get().railWidth, store.get().railOpen], [600, false]);

@@ -23,6 +23,7 @@
 | `src/main/store.ts` | 設定の保存。トークン類は safeStorage（キーチェーン）で暗号化 |
 | `src/main/data.ts` | トークンで各サービスを直接読む部分 |
 | `src/main/calendar.ts` | 今日の予定：iCal のアドレスと、各仕事場の Claude 経由の Googleカレンダーをまとめる。Claude経由の分は覚えている結果を先に出し、裏で取り直して `data:changed` で知らせる（自分からの取り直しは5分に1回まで） |
+| `src/main/notes.ts` | Mac の「メモ」（Apple のメモ）。`osascript -l JavaScript` の決まった台本で、一覧・中身（`plaintext`）を読み、新しいメモを作り、メモで開く。メモの中身や ID は台本に埋め込まず引数（argv）で渡す。ID は `x-coredata://` の形だけ。「最近削除した項目」のメモは出さない。初めて使うとき macOS が許可を聞く（`.app` の Info.plist に `NSAppleEventsUsageDescription` が要るので `tools/make-app.sh` で足している） |
 | `src/main/webview.ts` | claude.ai の画面（`web` の仕事場の Claude のタブと、`code` の仕事場の「claude.ai」のタブ）。`WebContentsView` を仕事場ごとの保存場所（`persist:web-<id>`）で開き、画面から渡された場所に重ねる |
 | `src/main/claude.ts` | Claude 欄と、claude.ai のコネクタ経由で左の欄を読む部分 |
 | `src/main/terms.ts` | Muse Code とログイン用の端末（node-pty） |
@@ -46,6 +47,9 @@
 - Slack の入力は2つだけ：今日（`on:<Macの日付>`）の、`keywords` が `<@自分のID>` の1つだけのもの（形を正規表現で確かめる）と、`channel_types: im,mpim` のもの。自分の ID はツールの説明にあるものを Claude が入れ、答えの `me` が探すときに使った ID と違えば使わない。自分が書いたものは出さない。リンクは `https://<ワークスペース>.slack.com/archives/…` だけ開く。
 - claude.ai の画面の中では claude.ai（`https://claude.ai`・`*.claude.ai`）だけを開き、ほかのリンクはブラウザで開く。「Google で続ける」「Apple で続ける」の小さな窓（`accounts.google.com`・`appleid.apple.com` を開く `window.open`）だけは開かせる。別の窓（`BrowserWindow`）にはせず、`setWindowOpenHandler` の `createWindow` で `WebContentsView` を作って claude.ai の画面の上に重ねる（macOS のフルスクリーンで子の窓を開くと画面が真っ暗になったため。`window.opener` はつながったまま。ページの `window.close()` で `close`・`destroyed` が届くので外す）。その中からは、さらに窓を開かせない・https 以外へ移らせない。やめるときは上の帯の「ログインの画面を閉じる」。Google が埋め込みの画面でのログインを断ったときのために、メールのログイン（別のブラウザでリンクを開くと出る確認コードを入れる）も案内する。通知・マイク・カメラなどの許可は出さない（クリップボードへの書き込みだけ）。設定や使用状況を開いているあいだは引っ込める（画面の上に重なるため）。外した仕事場の保存場所は消す。
 - タブ：Claude Code の仕事場は「Claude Code」（しごと机のチャット欄。仕事場の `chat` が false なら出さない）と「claude.ai」、claude.ai の画面の仕事場は「claude.ai」。`muse` の仕事場は「Muse Code」も。その仕事場に無いタブを開いていたら、最初のタブにする。
+- 左の欄の背景は、設定の「画面の色」の「左の欄の色味」（`colors.rail`、初期 `#6a87a8`）を背景に混ぜて薄く色を付ける（`colors.ts` の `railVars`）。左の欄の中の薄い文字（`--muted`）は、読みやすさが足りるまで濃くした `--rail-muted` にする。
+- 左の欄の見出しの「カレンダー ↗」は Google Chrome で Googleカレンダー（`open -a "Google Chrome"`、無ければふだんのブラウザ）、「Slack ↗」は Slack のアプリ（`slack://open`）、「Notion ↗」と Notion のタスクは Notion のアプリ（`notion://www.notion.so/<ページのID>`）で開く（`open:app`）。アプリが入っていなければブラウザ。Slack のメッセージを直接開く形は Slack に無いので、メッセージはリンク（ブラウザ → Slack のアプリ）で開く。
+- Muse Code を「端末」で使っているときは、開いたときに端末を自動で起動する（設定の `museAuto`、初期はオン。しごと机を開いているあいだに1回だけ。タブは切り替えない）。
 - 左の欄は、ドラッグで幅を変えられ（220〜600px、`settings.json` の `railWidth`）、「‹」・⌘\ で閉じる（`railOpen`）。ドラッグ中は claude.ai の画面を引っ込める（重なっているとマウスの動きが届かないため）。
 - Claude Code の仕事場にも「claude.ai」のタブを出す（claude.ai のチャットの履歴・続きを見るため）。会話の一覧のいちばん上の「claude.aiのチャット」は、そのタブで `https://claude.ai/recents` を開く（`web:nav` の `recents`）。claude.ai のチャットを自動で読んで一覧に混ぜることはしない（Anthropic の利用規約で、API キー以外の自動のアクセスは禁止）。
 - チャット欄のモデルと考える深さは、そのアカウントの Claude Code の `supportedModels()`（会話は始めない）の一覧から選ぶ（仕事場の `model`・`effort`）。名前は説明の先頭（「Opus 5.5 · …」）、既定は「既定（Opus 5.5）」（`toChoice`）。深さは `supportedEffortLevels` にあるものだけ送る（`effortFor`）。「別のモデルに見直してもらう」は、その1回だけ別のモデルで、直前の回答の見直しを頼む（ファイルの変更やコマンドの実行はしないよう頼む）。

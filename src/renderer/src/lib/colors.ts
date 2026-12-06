@@ -3,8 +3,8 @@
 // 文字やボタンに使う色は、読みやすさ（コントラスト比）が足りるまで濃く／明るくする。
 import type { ColorKey, ColorPrefs } from '../../../shared/types';
 
-export const DEFAULT_COLORS: Record<ColorKey, string> = { work: '#c2410c', personal: '#867ba9', accent: '#4a6584' };
-export const COLOR_LABEL: Record<ColorKey, string> = { work: '会社のアカウントの色', personal: '個人のアカウントの色', accent: '基調の色（ボタン・線・自分の吹き出し）' };
+export const DEFAULT_COLORS: Record<ColorKey, string> = { work: '#c2410c', personal: '#867ba9', accent: '#4a6584', rail: '#6a87a8' };
+export const COLOR_LABEL: Record<ColorKey, string> = { work: '会社のアカウントの色', personal: '個人のアカウントの色', accent: '基調の色（ボタン・線・自分の吹き出し）', rail: '左の欄の色味' };
 
 type RGB = [number, number, number];
 const hex2rgb = (h: string): RGB => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as RGB;
@@ -25,6 +25,7 @@ const WHITE: RGB = [255, 255, 255];
 const BLACK: RGB = [0, 0, 0];
 // style.css の明るい表示・暗い表示の色（背景・面・塗りのボタンの文字）。明るい表示で変える変数は、暗い表示でも必ず変える（:root:root が両方に効くため）
 const LIGHT = { bg: hex2rgb('#e6eaee'), surface: hex2rgb('#f5f7f9'), ink: hex2rgb('#1c232b'), onStrong: WHITE };
+const MUTED = { light: hex2rgb('#5a6673'), dark: hex2rgb('#96a1ad') };
 const DARK = { bg: hex2rgb('#12161b'), surface: hex2rgb('#1a2027'), ink: hex2rgb('#e2e7ec'), onStrong: hex2rgb('#10141a'), accentInk: hex2rgb('#0e141a'), meInk: hex2rgb('#f1f5f9') };
 
 function acctVars(name: 'work' | 'personal', hex: string): { light: string; dark: string } {
@@ -66,7 +67,18 @@ function accentVars(hex: string): { light: string; dark: string } {
   };
 }
 
-// 選んだ色から CSS を作る。選んでいない項目は style.css の初期の色のまま
+// 左の欄の背景：選んだ色を背景に混ぜて薄く色を付ける。薄い文字（--muted）は、読みやすさが足りるまで濃く／明るくする
+function railVars(hex: string): { light: string; dark: string } {
+  const c = hex2rgb(hex);
+  const l = mix(c, LIGHT.bg, 0.8);
+  const d = mix(c, DARK.bg, 0.82);
+  return {
+    light: `--rail-bg: ${rgb2hex(l)}; --rail-muted: ${rgb2hex(toward(MUTED.light, BLACK, l, 4.6))}; --rail-ink: ${rgb2hex(toward(LIGHT.ink, BLACK, l, 7))}`,
+    dark: `--rail-bg: ${rgb2hex(d)}; --rail-muted: ${rgb2hex(toward(MUTED.dark, WHITE, d, 4.6))}; --rail-ink: ${rgb2hex(toward(DARK.ink, WHITE, d, 7))}`,
+  };
+}
+
+// 選んだ色から CSS を作る。選んでいない項目は style.css の初期の色のまま（左の欄の色味は、初期の色からも作る）
 export function colorCss(colors: ColorPrefs): string {
   const light: string[] = [];
   const dark: string[] = [];
@@ -75,7 +87,9 @@ export function colorCss(colors: ColorPrefs): string {
     if (v && /^#[0-9a-f]{6}$/i.test(v)) { const x = acctVars(k, v.toLowerCase()); light.push(x.light); dark.push(x.dark); }
   }
   if (colors.accent && /^#[0-9a-f]{6}$/i.test(colors.accent)) { const x = accentVars(colors.accent.toLowerCase()); light.push(x.light); dark.push(x.dark); }
-  if (!light.length) return '';
+  const rail = railVars((colors.rail && /^#[0-9a-f]{6}$/i.test(colors.rail) ? colors.rail : DEFAULT_COLORS.rail).toLowerCase());
+  light.push(rail.light);
+  dark.push(rail.dark);
   return `:root:root { ${light.join('; ')} }\n@media (prefers-color-scheme: dark) { :root:root { ${dark.join('; ')} } }`;
 }
 

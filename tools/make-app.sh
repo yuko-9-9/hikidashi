@@ -104,6 +104,8 @@ setp CFBundleDisplayName "しごと机"
 setp CFBundleIdentifier "jp.local.shigoto-tsukue"
 setp CFBundleIconFile "shigoto.icns"
 setp CFBundleShortVersionString "$VERSION"
+# Mac の「メモ」を osascript で読むときに、macOS が許可を聞くための説明（無いと聞かずに断られる）
+setp NSAppleEventsUsageDescription "しごと机が「メモ」の一覧と中身を読み、新しいメモを作るために使います。"
 
 TMP="$(mktemp -d)"
 ICONSET="$TMP/shigoto.iconset"

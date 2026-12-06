@@ -36,7 +36,7 @@ export interface NotionSettings {
   notionProps: NotionProps;
 }
 // 画面の色（自分で選んだもの）。空の項目は初期の色。#RRGGBB だけを受け付ける
-export type ColorKey = 'work' | 'personal' | 'accent';
+export type ColorKey = 'work' | 'personal' | 'accent' | 'rail';
 export type ColorPrefs = Partial<Record<ColorKey, string>>;
 export interface PublicSettings extends NotionSettings {
   claudeDir: string;
@@ -45,6 +45,7 @@ export interface PublicSettings extends NotionSettings {
   museCmd: string;
   museModel: string;   // Muse Code のモデル（空なら Muse Code の既定）
   museEffort: string;  // Muse Code の考える深さ（空ならモデルの既定）
+  museAuto: boolean;   // 開いたとき、Muse Code の端末を自動で起動する（端末で使っているとき）
   shareCtx: boolean;
   profiles: Profile[];
   activeProfile: string;
@@ -54,7 +55,7 @@ export interface PublicSettings extends NotionSettings {
   railOpen: boolean;  // 左の欄を開いているか
 }
 export type SettingsPatch = Partial<Pick<PublicSettings,
-  'claudeDir' | 'museDir' | 'museCmd' | 'museModel' | 'museEffort' | 'shareCtx' | 'railWidth' | 'railOpen' | 'colors' | 'profiles' | 'activeProfile' | 'calendars' |
+  'claudeDir' | 'museDir' | 'museCmd' | 'museModel' | 'museEffort' | 'museAuto' | 'shareCtx' | 'railWidth' | 'railOpen' | 'colors' | 'profiles' | 'activeProfile' | 'calendars' |
   'notionUserId' | 'notionUserName' | 'notionSources' | 'notionProps'>>;
 
 // ---------- 共通の返事 ----------
@@ -89,6 +90,11 @@ export type DataResult<T> =
   | ({ ok: true; value: T } & DataMeta)
   | ({ ok: false; code?: string; message: string; transient?: boolean } & DataMeta);
 export interface LoadOpts { force?: boolean }
+
+// ---------- Mac の「メモ」 ----------
+export interface MemoItem { id: string; name: string; mod: string; folder: string }
+export interface MemoList { ok: boolean; message?: string; items: MemoItem[] }
+export interface MemoNote extends MemoItem { text: string }
 
 // ---------- 端末 ----------
 export type TermId = 'muse' | 'login';
@@ -215,6 +221,8 @@ export interface InvokeMap {
   'notion:findUser': { args: [email: string]; ret: Wrapped<{ id: string; name: string }> };
   'notion:describeSource': { args: [input: string]; ret: Wrapped<NotionSource> };
   'open:external': { args: [url: string]; ret: void };
+  // アプリで開く：gcal は Google Chrome で Googleカレンダー、slack・notion はそのアプリ（無ければブラウザ）
+  'open:app': { args: [target: 'gcal' | 'slack' | 'notion', url?: string]; ret: Ok };
   'term:start': { args: [id: TermId, opts: TermStartOpts]; ret: Ok & { already?: boolean } };
   'term:kill': { args: [id: TermId]; ret: Ok };
   'claude:send': { args: [payload: ClaudeSendPayload]; ret: Ok };
@@ -241,6 +249,10 @@ export interface InvokeMap {
   'web:show': { args: [profileId: string, bounds: WebBounds]; ret: Ok };
   'web:hide': { args: []; ret: Ok };
   'web:nav': { args: [profileId: string, action: WebNav]; ret: Ok };
+  'memo:list': { args: []; ret: MemoList };
+  'memo:read': { args: [id: string]; ret: Wrapped<MemoNote> };
+  'memo:create': { args: [text: string]; ret: Wrapped<{ id: string }> };
+  'memo:show': { args: [id: string]; ret: Ok };
   'app:info': { args: []; ret: AppInfo };
   'app:relaunch': { args: []; ret: Ok };
 }
@@ -344,8 +356,10 @@ export interface Desk {
     onProblem: Listener<'muse:problem'>;
     onNotice: Listener<'muse:notice'>;
   };
+  memo: { list: Invoker<'memo:list'>; read: Invoker<'memo:read'>; create: Invoker<'memo:create'>; show: Invoker<'memo:show'> };
   web: { show: Invoker<'web:show'>; hide: Invoker<'web:hide'>; nav: Invoker<'web:nav'>; onState: Listener<'web:state'>; onNotice: Listener<'web:notice'> };
   history: { list: Invoker<'history:list'>; rename: Invoker<'history:rename'>; remove: Invoker<'history:remove'>; external: Invoker<'history:external'> };
   app: { info: Invoker<'app:info'>; relaunch: Invoker<'app:relaunch'>; onChanged: Listener<'app:changed'>; onProblem: Listener<'app:problem'>; onSettings: Listener<'menu:settings'> };
   openExternal: Invoker<'open:external'>;
+  openApp: Invoker<'open:app'>;
 }

@@ -2,11 +2,13 @@
 import { app, BrowserWindow, ipcMain, shell, safeStorage, nativeTheme, Menu, nativeImage } from 'electron';
 import type { IpcMainInvokeEvent, MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
 import * as store from './store';
 import * as data from './data';
 import * as claude from './claude';
 import * as calendar from './calendar';
 import * as webview from './webview';
+import * as notes from './notes';
 import * as terms from './terms';
 import * as muse from './muse';
 import * as history from './history';
@@ -52,6 +54,35 @@ function createWindow(): void {
     if (!inApp) { e.preventDefault(); if (isHttps(url)) shell.openExternal(url); }
   });
   w.on('closed', () => { if (win === w) win = null; webview.reset(); });
+}
+
+// アプリで開く。Googleカレンダーは Google Chrome（無ければふだんのブラウザ）。Slack・Notion はそのアプリ（入っていなければブラウザ）
+const hasApp = (scheme: string): boolean => { try { return !!app.getApplicationNameForProtocol(scheme); } catch { return false; } };
+function openInChrome(url: string): Promise<void> {
+  return new Promise((resolve) => {
+    execFile('open', ['-a', 'Google Chrome', url], (err) => { if (err) shell.openExternal(url); resolve(); });
+  });
+}
+async function openApp(target: 'gcal' | 'slack' | 'notion', url: string): Promise<Ok> {
+  if (target === 'gcal') {
+    await openInChrome(/^https:\/\/calendar\.google\.com\//.test(url) ? url : 'https://calendar.google.com/calendar/r/day');
+    return { ok: true };
+  }
+  if (target === 'slack') {
+    // Slack のアプリを開く（メッセージを直接開く形は Slack に無いので、メッセージはリンクから開く）
+    if (hasApp('slack://')) await shell.openExternal('slack://open');
+    else await shell.openExternal('https://app.slack.com/client');
+    return { ok: true };
+  }
+  if (target === 'notion') {
+    // Notion のページは notion://www.notion.so/<ページのID> でアプリに開く。ページの指定が無ければアプリだけ開く
+    const web = /^https:\/\/([a-z0-9-]+\.)*(notion\.so|notion\.com|notion\.site)\//i.test(url) ? url : '';
+    const id = web ? data.normalizeId(web).replace(/-/g, '') : '';
+    if (hasApp('notion://')) await shell.openExternal(id ? `notion://www.notion.so/${id}` : 'notion://www.notion.so/');
+    else await shell.openExternal(web || 'https://www.notion.so/');
+    return { ok: true };
+  }
+  return { ok: false, message: '開けませんでした。' };
 }
 
 // 後片付け（終了・開き直しの前）
@@ -200,6 +231,7 @@ function registerIpc(): void {
   handle('notion:describeSource', (input) => notionVia((t) => data.notionDescribeSource(t, input), () => claude.notionDescribeSource(input)));
 
   handle('open:external', (url) => { if (isHttps(url)) shell.openExternal(url); });
+  handle('open:app', (target, url) => openApp(target, typeof url === 'string' ? url : ''));
 
   handle('term:start', (id, opts) => terms.start(id, opts));
   listen('term:write', (id, d) => terms.write(id, d));
@@ -232,6 +264,12 @@ function registerIpc(): void {
   handle('muse:usage', (opts) => muse.usage({ refresh: !!(opts && opts.refresh) }));
   handle('muse:models', () => muse.models());
   handle('muse:applyModel', () => muse.applyModel());
+
+  // Mac の「メモ」
+  handle('memo:list', () => notes.list());
+  handle('memo:read', (id) => notes.read(String(id || '')));
+  handle('memo:create', (text) => notes.create(String(text || '')));
+  handle('memo:show', (id) => notes.show(String(id || '')));
 
   // claude.ai の画面（claude.ai を開く仕事場の Claude 欄）
   handle('web:show', (profileId, bounds) => {

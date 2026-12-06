@@ -16,6 +16,7 @@ import { WebClaudePanel } from './components/WebClaudePanel';
 import type { MuseHandle } from './components/MusePanel';
 import { UsagePopover } from './components/UsagePopover';
 import { SettingsDrawer } from './components/SettingsDrawer';
+import { MemoModal } from './components/MemoModal';
 import { XTerm } from './components/XTerm';
 import type { TermHandle } from './components/XTerm';
 
@@ -74,6 +75,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
   const [drawerFocus, setDrawerFocus] = useState('');
   const openSettings = (section = '') => { setDrawerFocus(section); setDrawer(true); };
   const [usageOpen, setUsageOpen] = useState(false);
+  const [memoOpen, setMemoOpen] = useState(false);
   const [usageEpoch, setUsageEpoch] = useState(0);
   const [who, setWho] = useState('');
   const [update, setUpdate] = useState<{ text: string; canGo: boolean } | null>(null);
@@ -276,6 +278,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
               </label>
             )}
             <span className="account-who">{who}</span>
+            <button className="btn" type="button" title="Macの「メモ」アプリのメモを見る・書く" onClick={() => setMemoOpen(true)}>メモ</button>
             <button className="btn" id="usage-btn" type="button" aria-expanded={usageOpen} aria-controls="usage-pop" onClick={() => setUsageOpen((o) => !o)}>使用状況</button>
             <button className="btn" type="button" onClick={() => openSettings()}>設定</button>
           </div>
@@ -311,8 +314,8 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
               onShareCtx={async (on) => applyAndKeep(await save({ shareCtx: on }))}
               onOpenWeb={() => { if (ws) { desk().web.nav(ws.id, 'recents'); selectTab('web'); } }}
               onWs={async (patch) => applyAndKeep(await save({ profiles: settings.profiles.map((p) => (p.id === settings.activeProfile ? { ...p, ...patch } : p)) }))} />
-            {ws && <WebClaudePanel active={tab === 'web'} visible={!drawer && !usageOpen && !resizing} profile={ws} onUseCode={() => useCode(ws)} />}
-            <MusePanel ref={museRef} active={tab === 'muse' && museOn} settings={settings} onShowMe={() => { if (museOn) selectTab('muse'); }}
+            {ws && <WebClaudePanel active={tab === 'web'} visible={!drawer && !usageOpen && !resizing && !memoOpen} profile={ws} onUseCode={() => useCode(ws)} />}
+            <MusePanel ref={museRef} active={tab === 'muse' && museOn} museOn={museOn} settings={settings} onShowMe={() => { if (museOn) selectTab('muse'); }}
               onPrefs={async (p) => {
                 applyAndKeep(await save(p));
                 // 今の会話にもすぐ合わせる（返事を待っているときは、次に送るときに合わせる）
@@ -330,6 +333,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
           </main>
         </div>
       </div>
+      <MemoModal open={memoOpen} onClose={() => setMemoOpen(false)} />
       <SettingsDrawer open={drawer} focus={drawerFocus} onClose={() => setDrawer(false)} settings={settings} save={save} apply={applyAndKeep}
         viaClaudeNotion={left.viaClaude('notion')} onLogin={openLogin}
         onReloadNotion={() => left.loadNotion()} onLoadAll={() => left.loadAll()} onLoadCalendar={() => left.loadCalendar()} onRelaunch={relaunch} />

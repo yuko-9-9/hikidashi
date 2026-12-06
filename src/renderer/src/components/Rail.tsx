@@ -24,13 +24,17 @@ function Stamp<T>({ pane }: { pane: PaneState<T> }) {
   );
 }
 
-function Section<T>({ title, pane, children }: { title: string; pane: PaneState<T>; children: ReactNode }) {
+function Section<T>({ title, pane, children, open }: { title: string; pane: PaneState<T>; children: ReactNode; open?: { label: string; title: string; go(): void } }) {
   const { kindOf } = useAccount();
   // どのアカウントの Claude で読んだかを、札と欄の左の線の色で見せる
   const acct = pane.stamp?.via === 'claude' ? kindOf(pane.stamp.profileId) : undefined;
   return (
     <section className="sec" data-acct={acct}>
-      <div className="sec-head"><h2>{title}</h2><Stamp pane={pane} /></div>
+      <div className="sec-head">
+        <h2>{title}</h2>
+        <Stamp pane={pane} />
+        {open && <button type="button" className="sec-open" title={open.title} onClick={open.go}>{open.label}</button>}
+      </div>
       {children}
     </section>
   );
@@ -160,7 +164,7 @@ function Notion({ lists }: { lists: NotionList[] }) {
                     return (
                       <li key={i}>
                         <div className="main">
-                          <LinkBtn label={t.title} url={t.url} />
+                          <button type="button" className="item" disabled={!isHttps(t.url)} title="Notion のアプリで開きます" onClick={() => desk().openApp('notion', t.url)}>{t.title}</button>
                           <div className="meta">{t.status || 'ステータス未設定'}</div>
                         </div>
                         {ds && <span className={`due${ds < todayStr ? ' over' : ''}`}>{`${Number(m)}/${Number(d)}`}</span>}
@@ -213,7 +217,7 @@ export function Rail({ left, now, onSettings, onClose }: { left: LeftData; now: 
           title="左の欄を今すぐ取り直します。Claude経由の欄は1〜2分かかります（ふだんは自動で取り直しています）">更新</button>
         <button className="btn small" type="button" title="左の欄を閉じます（⌘\\）。開くときは右の上の「今日の情報 ›」" aria-label="左の欄を閉じる" onClick={onClose}>‹</button>
       </div>
-      <Section title="今日の予定" pane={cal}>
+      <Section title="今日の予定" pane={cal} open={{ label: 'カレンダー ↗', title: 'Google Chrome で Googleカレンダーを開きます', go: () => desk().openApp('gcal') }}>
         {cal.value ? <Calendar data={cal.value} now={now} /> : <Placeholder pane={cal} label="予定" onSettings={() => onSettings('cal')} />}
       </Section>
       {shows('chatwork') && <Section title="Chatwork" pane={cw}>
@@ -226,11 +230,11 @@ export function Rail({ left, now, onSettings, onClose }: { left: LeftData; now: 
           </>
         )}
       </Section>}
-      {shows('slack') && <Section title="Slack" pane={slack}>
+      {shows('slack') && <Section title="Slack" pane={slack} open={{ label: 'Slack ↗', title: 'Slack のアプリを開きます（下のメッセージは、押すとそのメッセージを開きます）', go: () => desk().openApp('slack') }}>
         <div className="sub">今日の自分あて（メンション・DM）</div>
         {slack.value ? <Slack data={slack.value} /> : <Placeholder pane={slack} label="Slack" onSettings={() => onSettings('left')} />}
       </Section>}
-      {shows('notion') && <Section title="Notionの担当タスク" pane={notion}>
+      {shows('notion') && <Section title="Notionの担当タスク" pane={notion} open={{ label: 'Notion ↗', title: 'Notion のアプリを開きます（下のタスクは、押すとアプリでそのページを開きます）', go: () => desk().openApp('notion') }}>
         {notion.value ? <Notion lists={notion.value} /> : <Placeholder pane={notion} label="Notion" onSettings={() => onSettings('left')} />}
       </Section>}
     </aside>

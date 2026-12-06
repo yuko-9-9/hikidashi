@@ -261,9 +261,10 @@ function MuseModelPick({ settings, onPrefs, disabled }: { settings: PublicSettin
   );
 }
 
-export function MusePanel({ ref, active, settings, onShowMe, onPrefs }: {
+export function MusePanel({ ref, active, museOn, settings, onShowMe, onPrefs }: {
   ref?: Ref<MuseHandle>;
   active: boolean;
+  museOn: boolean;   // 選んでいる仕事場で Muse Code のタブを出しているか
   settings: PublicSettings;
   onShowMe(): void;
   onPrefs(p: SettingsPatch): Promise<string | null>;
@@ -388,6 +389,19 @@ export function MusePanel({ ref, active, settings, onShowMe, onPrefs }: {
     const ok = await termRef.current?.start({ kind: 'muse' });
     setTerm(ok ? { text: '動いています', running: true } : { text: '停止中', running: false });
   };
+
+  // 開いたとき：端末で使っているなら、Muse Code の端末を自動で起動する（タブは切り替えない。しごと机を開いているあいだに1回だけ）
+  const autoTried = useRef(false);
+  useEffect(() => {
+    if (!museOn || settings.museAuto === false || autoTried.current || term.running || viewRef.current !== 'term') return;
+    autoTried.current = true;
+    (async () => {
+      setTerm({ text: '起動中…', running: true });
+      await new Promise((r) => setTimeout(r, 300));
+      const ok = await termRef.current?.start({ kind: 'muse' });
+      setTerm(ok ? { text: '動いています', running: true } : { text: '停止中', running: false });
+    })();
+  }, [museOn, settings.museAuto]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 行を並べる。Muse Code 側の行が続くときは、2つ目から名前とアイコンを省く
   const rows: ReactNode[] = [];

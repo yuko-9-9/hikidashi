@@ -55,7 +55,7 @@ function ColorSettings({ colors, save, apply }: { colors: ColorPrefs; save(patch
   return (
     <details className="more">
       <summary>画面の色</summary>
-      <p className="help">会社・個人のアカウントの色と、ボタンや線の基調の色を変えられます。文字やボタンに使うところは、読みやすい濃さに自動で整えます。暗い表示（ダークモード）にも合わせます。</p>
+      <p className="help">会社・個人のアカウントの色、ボタンや線の基調の色、左の欄の色味を変えられます。文字やボタンに使うところは、読みやすい濃さに自動で整えます。暗い表示（ダークモード）にも合わせます。</p>
       {(Object.keys(DEFAULT_COLORS) as ColorKey[]).map((k) => (
         <div className="field color-field" key={k}>
           <label className="lbl" htmlFor={`color-${k}`}>{COLOR_LABEL[k]}</label>
@@ -420,6 +420,10 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
                 onBlur={async () => { if (f.claudeDir !== settings.claudeDir) apply(await save({ claudeDir: f.claudeDir })); }} />
             </div>
             <div className="field"><label className="lbl" htmlFor="muse-dir">Muse Codeのフォルダ</label><input type="text" id="muse-dir" autoComplete="off" value={f.museDir} onChange={set('museDir')} /></div>
+            <label className="ws-check">
+              <input type="checkbox" checked={settings.museAuto !== false} onChange={async (e) => apply(await save({ museAuto: e.target.checked }))} />
+              開いたとき、Muse Codeの端末を自動で起動する（Muse Codeを「端末」で使っているとき。Muse Codeのタブがある仕事場だけ）
+            </label>
             <div className="field"><label className="lbl" htmlFor="muse-cmd">Muse Codeの起動コマンド</label><input type="text" id="muse-cmd" autoComplete="off" value={f.museCmd} onChange={set('museCmd')} /></div>
             <div className="field">
               <button className="btn" type="button" onClick={async () => {

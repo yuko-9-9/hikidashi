@@ -1,7 +1,7 @@
 // Claude 欄：右上で選んでいるアカウントの Claude と話す。読む以外の操作は毎回ここで許可を聞く。
 import { useEffect, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import type { Ref } from 'react';
-import type { ConvLog, PublicSettings } from '../../../shared/types';
+import type { ConvLog, ModelChoice, PublicSettings } from '../../../shared/types';
 import { AcctChip } from '../lib/account';
 import { autosize, desk, toolLabel } from '../lib/format';
 import { Markdown } from '../lib/Markdown';
@@ -82,13 +82,25 @@ function reducer(s: State, a: Action): State {
 
 export interface ClaudeHandle { reset(): Promise<void>; isBusy(): boolean }
 
-export function ClaudePanel({ ref, active, settings, onShareCtx, contextText }: {
+export function ClaudePanel({ ref, active, settings, onShareCtx, onModel, contextText }: {
   ref?: Ref<ClaudeHandle>;
   active: boolean;
   settings: PublicSettings;
   onShareCtx(on: boolean): void;
+  onModel(model: string): void;
   contextText(): string;
 }) {
+  const ws = settings.profiles.find((p) => p.id === settings.activeProfile);
+  const model = ws?.model || '';
+  // 選べるモデル（そのアカウントの Claude Code が返す一覧）。仕事場を替えたら取り直す
+  const [models, setModels] = useState<ModelChoice[]>([]);
+  useEffect(() => {
+    if (!active || ws?.claude !== 'code') return undefined;
+    let alive = true;
+    desk().claude.models().then((r) => { if (alive) setModels(r.ok ? r.models : []); }).catch(() => {});
+    return () => { alive = false; };
+  }, [active, ws?.id, ws?.claude]);
+  const nameOf = (v: string) => models.find((m) => m.value === v)?.name || v;
   const [st, dispatch] = useReducer(reducer, { items: [], cur: null, seq: 0 });
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState('');
@@ -143,6 +155,18 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, contextText }: 
     const r = await desk().claude.send({ text: q, context: settings.shareCtx ? contextText() : '' });
     if (!r.ok) { dispatch({ t: 'tail', tail: { cls: 'err', text: r.message || '送れませんでした。' }, endTurn: true }); setBusy(false); }
   };
+
+  // 直前の回答を、別のモデルに見直してもらう（この1回だけそのモデルで答える）
+  const review = async (m: string) => {
+    if (!m || busy || hist.readonly) return;
+    const label = `「${nameOf(m)}」に見直してもらう`;
+    dispatch({ t: 'user', text: label });
+    setBusy(true);
+    const r = await desk().claude.send({ text: label, model: m, review: true });
+    if (!r.ok) { dispatch({ t: 'tail', tail: { cls: 'err', text: r.message || '送れませんでした。' }, endTurn: true }); setBusy(false); }
+  };
+  const last = st.items[st.items.length - 1];
+  const canReview = !busy && !hist.readonly && models.length > 1 && !!last && last.k === 'bot' && !!last.text.trim();
 
   const pick = async (id: string): Promise<string | null> => {
     if (busy) return '返事の途中なので開けません。止めてから選んでください。';
@@ -201,6 +225,14 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, contextText }: 
               <div><Markdown text={it.text} /></div>
               {it.thinking && <div className="status">考えています…</div>}
               {it.tail.map((x, i) => <div key={i} className={x.cls}>{x.text}</div>)}
+              {canReview && it === last && (
+                <div className="review">
+                  <select aria-label="別のモデルに見直してもらう" value="" onChange={(e) => review(e.target.value)}>
+                    <option value="">別のモデルに見直してもらう…</option>
+                    {models.filter((m) => m.value !== model && m.value !== 'default').map((m) => <option key={m.value} value={m.value}>{m.name}</option>)}
+                  </select>
+                </div>
+              )}
             </div>
           );
         })}
@@ -211,6 +243,14 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, contextText }: 
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } }} />
         <div className="row">
           <label><input type="checkbox" checked={!!settings.shareCtx} onChange={(e) => onShareCtx(e.target.checked)} /> 今日の予定とタスクを添える</label>
+          <label className="model-pick">
+            <span>モデル</span>
+            <select aria-label="使うモデル" value={model} title={models.find((m) => m.value === model)?.description || ''} onChange={(e) => onModel(e.target.value)}>
+              <option value="">アカウントの初期のモデル</option>
+              {models.filter((m) => m.value !== 'default').map((m) => <option key={m.value} value={m.value}>{m.name}</option>)}
+              {model && !models.some((m) => m.value === model) && <option value={model}>{model}</option>}
+            </select>
+          </label>
           <span className="spacer" />
           <button className="btn" type="button" onClick={reset}>新しい会話</button>
           <button className="btn" type="button" hidden={!busy} onClick={() => desk().claude.stop()}>止める</button>

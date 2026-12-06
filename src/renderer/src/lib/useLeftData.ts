@@ -3,10 +3,10 @@
 // Chatwork・Notion は選んでいる仕事場の分。トークンがある欄はそのサービスから直接、ない欄はその仕事場の Claude（コネクタ経由）で読む。
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
-import type { CalData, ChatworkData, DataResult, LeftKind, LoadOpts, NotionList, Profile, PublicSettings, SecretName, Via } from '../../../shared/types';
+import type { CalData, ChatworkData, DataResult, LeftKind, LoadOpts, NotionList, Profile, PublicSettings, SecretName, SlackData, Via } from '../../../shared/types';
 import { desk, errText } from './format';
 
-export type PaneKey = 'cal' | 'cw' | 'notion';
+export type PaneKey = 'cal' | 'cw' | 'notion' | 'slack';
 export interface PaneState<T> {
   value: T | null;
   stamp: { at: number; via?: Via; profileId?: string } | null;
@@ -18,11 +18,11 @@ export interface PaneState<T> {
 export const PLAIN_LOADING = '読み込み中…';
 const FIRST_NOTE = 'Claude経由で読み込み中です（1〜2分かかることがあります）…';
 const SECRET: Partial<Record<PaneKey, SecretName>> = { cw: 'chatworkToken', notion: 'notionToken' };
-const SHOWN: Partial<Record<PaneKey, LeftKind>> = { cw: 'chatwork', notion: 'notion' };
+const SHOWN: Partial<Record<PaneKey, LeftKind>> = { cw: 'chatwork', notion: 'notion', slack: 'slack' };
 export const activeOf = (s: PublicSettings | null): Profile | undefined => s?.profiles.find((p) => p.id === s.activeProfile);
 // 自動更新：トークンで直接読む欄は 予定5分・Chatwork 2分・Notion 10分、Claude経由の欄は30分ごと
 // （Claude経由で一時的に読めなかったときは5分後。画面が隠れているときは止める）
-const EVERY: Record<PaneKey, number> = { cal: 5, cw: 2, notion: 10 };
+const EVERY: Record<PaneKey, number> = { cal: 5, cw: 2, notion: 10, slack: 30 };
 
 const empty = <T,>(note = PLAIN_LOADING): PaneState<T> => ({ value: null, stamp: null, failMsg: null, error: null, note, loading: false });
 const isTransient = (r: { code?: string; transient?: boolean }) => r.code === 'network' || !!r.transient;
@@ -33,12 +33,14 @@ export function useLeftData(settingsRef: MutableRefObject<PublicSettings | null>
   const [cal, setCal] = useState<PaneState<CalData>>(() => empty());
   const [cw, setCw] = useState<PaneState<ChatworkData>>(() => empty());
   const [notion, setNotion] = useState<PaneState<NotionList[]>>(() => empty());
-  const last = useRef<Record<PaneKey, number>>({ cal: 0, cw: 0, notion: 0 });           // 最後に読みに行った時刻
-  const retrySoon = useRef<Record<PaneKey, boolean>>({ cal: false, cw: false, notion: false });
+  const [slack, setSlack] = useState<PaneState<SlackData>>(() => empty());
+  const last = useRef<Record<PaneKey, number>>({ cal: 0, cw: 0, notion: 0, slack: 0 });           // 最後に読みに行った時刻
+  const retrySoon = useRef<Record<PaneKey, boolean>>({ cal: false, cw: false, notion: false, slack: false });
 
   // その欄を、選んでいる仕事場の Claude 経由で読むか（予定は取り込み先ごとに裏で決まるので、ここでは false）
   const viaClaude = useCallback((k: PaneKey) => {
     const s = settingsRef.current;
+    if (k === 'slack') return activeOf(s)?.claude === 'code'; // Slack はトークンでは読まない
     const name = SECRET[k];
     return !!name && !s?.secretsSet?.[name] && activeOf(s)?.claude === 'code';
   }, [settingsRef]);
@@ -89,13 +91,19 @@ export function useLeftData(settingsRef: MutableRefObject<PublicSettings | null>
     apply(setNotion, await fetchPane('notion', setNotion, () => desk().data.notion(opts)));
   }, [fetchPane, settingsRef, shown]);
 
+  const loadSlack = useCallback(async (opts?: LoadOpts) => {
+    if (!shown('slack')) { last.current.slack = Date.now(); setSlack(() => empty('')); return; }
+    apply(setSlack, await fetchPane('slack', setSlack, () => desk().data.slack(opts)));
+  }, [fetchPane, shown]);
+
   // force：Claude経由の欄も、覚えている結果を使わずに取り直す（「左の欄を更新」ボタン）
-  const loadAll = useCallback((opts?: LoadOpts) => { loadCalendar(opts); loadChatwork(opts); loadNotion(opts); }, [loadCalendar, loadChatwork, loadNotion]);
+  const loadAll = useCallback((opts?: LoadOpts) => { loadCalendar(opts); loadChatwork(opts); loadNotion(opts); loadSlack(opts); }, [loadCalendar, loadChatwork, loadNotion, loadSlack]);
 
   // 起動したとき：Claude経由の欄には時間がかかることを出してから読む
   const start = useCallback(() => {
     const s = settingsRef.current;
     if (viaClaude('cw')) setCw(() => empty(FIRST_NOTE));
+    if (shown('slack') && viaClaude('slack')) setSlack(() => empty(FIRST_NOTE));
     if (viaClaude('notion') && s?.notionSources.length) setNotion(() => empty(FIRST_NOTE));
     loadAll();
   }, [loadAll, settingsRef, viaClaude]);
@@ -106,14 +114,16 @@ export function useLeftData(settingsRef: MutableRefObject<PublicSettings | null>
     const note = `「${name}」のClaude経由で読み込み中です…`;
     setCw(() => empty(viaClaude('cw') ? note : PLAIN_LOADING));      // Chatwork のトークンも仕事場ごと
     setNotion(() => empty(viaClaude('notion') ? note : PLAIN_LOADING)); // Notion の設定も仕事場ごと
+    setSlack(() => empty(note));
     loadChatwork();
     loadNotion();
-  }, [loadChatwork, loadNotion, viaClaude]);
+    loadSlack();
+  }, [loadChatwork, loadNotion, loadSlack, viaClaude]);
 
 
   // 自動の取り直しと、画面に戻ったときの読み直し（Claude経由の欄は30分以内なら覚えている結果を使う）
-  const loaders = useRef({ cal: loadCalendar, cw: loadChatwork, notion: loadNotion, all: loadAll });
-  loaders.current = { cal: loadCalendar, cw: loadChatwork, notion: loadNotion, all: loadAll };
+  const loaders = useRef({ cal: loadCalendar, cw: loadChatwork, notion: loadNotion, slack: loadSlack, all: loadAll });
+  loaders.current = { cal: loadCalendar, cw: loadChatwork, notion: loadNotion, slack: loadSlack, all: loadAll };
   // Claude経由の予定を読み終えたら、まとめ直したものを読み直す
   useEffect(() => desk().data.onChanged(() => { loaders.current.cal(); }), []);
   const [running, setRunning] = useState(false);
@@ -122,7 +132,7 @@ export function useLeftData(settingsRef: MutableRefObject<PublicSettings | null>
     const period = (k: PaneKey) => (viaClaude(k) ? (retrySoon.current[k] ? 5 : 30) : EVERY[k]) * 60000;
     const timer = setInterval(() => {
       if (document.visibilityState !== 'visible') return;
-      for (const k of ['cal', 'cw', 'notion'] as PaneKey[]) if (Date.now() - last.current[k] >= period(k)) loaders.current[k]();
+      for (const k of ['cal', 'cw', 'notion', 'slack'] as PaneKey[]) if (Date.now() - last.current[k] >= period(k)) loaders.current[k]();
     }, 30000);
     const onVis = () => { if (document.visibilityState === 'visible') loaders.current.all(); };
     document.addEventListener('visibilitychange', onVis);
@@ -130,8 +140,8 @@ export function useLeftData(settingsRef: MutableRefObject<PublicSettings | null>
   }, [running, viaClaude]);
 
   return {
-    cal, cw, notion, viaClaude, shown,
-    loadCalendar, loadChatwork, loadNotion, loadAll, switchAccount,
+    cal, cw, notion, slack, viaClaude, shown,
+    loadCalendar, loadChatwork, loadNotion, loadSlack, loadAll, switchAccount,
     start: () => { start(); setRunning(true); },
   };
 }

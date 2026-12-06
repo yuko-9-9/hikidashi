@@ -1,6 +1,6 @@
 // 左の欄：今日の予定（全部の取り込み先をまとめたもの）と、選んでいる仕事場の Chatwork・Notion の担当タスク。
 import type { ReactNode } from 'react';
-import type { CalData, ChatworkData, NotionList } from '../../../shared/types';
+import type { CalData, ChatworkData, NotionList, SlackData } from '../../../shared/types';
 import { AcctChip, useAccount } from '../lib/account';
 import { desk, hm, isHttps, KIND_LABEL, ymd } from '../lib/format';
 import { PLAIN_LOADING } from '../lib/useLeftData';
@@ -175,17 +175,42 @@ function Notion({ lists }: { lists: NotionList[] }) {
   );
 }
 
+// Slack：今日の自分あて（メンション・DM）。押すと Slack のそのメッセージを開く
+function Slack({ data }: { data: SlackData }) {
+  if (!data.items.length) return <p className="note">今日の自分あてのメッセージはありません。</p>;
+  return (
+    <ul className="list slack-list">
+      {data.items.map((m, i) => {
+        const when = m.at ? hm(new Date(m.at)) : '';
+        const where = m.kind === 'dm' ? (m.channel ? `グループDM ${m.channel}` : 'DM') : m.channel;
+        const body = m.text || '（本文なし）';
+        return (
+          <li key={i}>
+            <div className="main">
+              <LinkBtn label={body.length > 60 ? `${body.slice(0, 60)}…` : body} url={m.url} />
+              <div className="meta">{[m.author, where].filter(Boolean).join('・')}</div>
+            </div>
+            <span className={`pill${m.kind === 'mention' ? ' mention' : ''}`}>{m.kind === 'mention' ? '@' : 'DM'}</span>
+            {when && <span className="due">{when}</span>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export function Rail({ left, now, onSettings }: { left: LeftData; now: Date; onSettings: () => void }) {
   const { cal, cw, notion } = left;
   const { profileOf } = useAccount();
   const ws = profileOf();
-  const shows = (k: 'chatwork' | 'notion') => !!ws?.left.includes(k);
+  const shows = (k: 'chatwork' | 'notion' | 'slack') => !!ws?.left.includes(k);
+  const { slack } = left;
   return (
     <aside className="rail" aria-label="今日の情報">
       <div className="rail-head">
         <span className="rail-title">今日の情報</span>
         <button className="btn small" id="reload" type="button" onClick={() => left.loadAll({ force: true })}
-          title="予定・Chatwork・Notionを今すぐ取り直します。Claude経由の欄は1〜2分かかります（ふだんは自動で取り直しています）">左の欄を更新</button>
+          title="左の欄を今すぐ取り直します。Claude経由の欄は1〜2分かかります（ふだんは自動で取り直しています）">左の欄を更新</button>
       </div>
       <Section title="今日の予定" pane={cal}>
         {cal.value ? <Calendar data={cal.value} now={now} /> : <Placeholder pane={cal} onSettings={onSettings} />}
@@ -199,6 +224,10 @@ export function Rail({ left, now, onSettings }: { left: LeftData; now: Date; onS
             {!cw.error && cw.note === PLAIN_LOADING && <p className="note">{PLAIN_LOADING}</p>}
           </>
         )}
+      </Section>}
+      {shows('slack') && <Section title="Slack" pane={slack}>
+        <div className="sub">今日の自分あて（メンション・DM）</div>
+        {slack.value ? <Slack data={slack.value} /> : <Placeholder pane={slack} onSettings={onSettings} />}
       </Section>}
       {shows('notion') && <Section title="Notionの担当タスク" pane={notion}>
         {notion.value ? <Notion lists={notion.value} /> : <Placeholder pane={notion} onSettings={onSettings} />}

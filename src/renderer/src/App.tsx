@@ -44,6 +44,12 @@ function contextFrom(left: LeftData, kind: AccountKind): string {
     if (!cw.tasks.length) lines.push('- なし');
     for (const t of cw.tasks) lines.push(`- ${t.body.slice(0, 80)}${t.limit ? `（期限 ${new Date(t.limit * 1000).toLocaleDateString('ja-JP')}）` : ''}`);
   }
+  const slack = left.slack.value;
+  if (slack && left.shown('slack')) {
+    lines.push('Slackの今日の自分あて：');
+    if (!slack.items.length) lines.push('- なし');
+    for (const m of slack.items.slice(0, 10)) lines.push(`- ${m.author}${m.channel ? `（${m.channel}）` : ''}：${m.text.slice(0, 80)}`);
+  }
   if (notion) {
     lines.push('Notionの担当タスク：');
     const all = notion.flatMap((s) => s.items || []);
@@ -78,6 +84,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
   const museOn = !!ws?.muse;
   const showCw = !!ws?.left.includes('chatwork');
   const showNotion = !!ws?.left.includes('notion');
+  const showSlack = !!ws?.left.includes('slack') && ws?.claude === 'code';
 
   // 画面の色を、選んでいるアカウントの種類に合わせる。自分で選んだ色があれば当てる
   useEffect(() => { document.body.dataset.acct = kind; }, [kind]);
@@ -160,6 +167,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
   const notionVal = showNotion ? left.notion.value : null;
   const counts = {
     cal: left.cal.value ? left.cal.value.events.length : '–',
+    slack: showSlack && left.slack.value ? left.slack.value.items.length : '–',
     cw: cwVal ? cwVal.unreadTotal : '–',
     task: notionVal || cwVal
       ? (notionVal || []).reduce((n, x) => n + (x.items ? x.items.length : 0), 0) + (cwVal ? cwVal.tasks.length : 0)
@@ -178,6 +186,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
           <div className="counts" aria-live="polite">
             <span>予定 <b>{counts.cal}</b></span>
             {showCw && <span>未読 <b>{counts.cw}</b></span>}
+            {showSlack && <span>Slack <b>{counts.slack}</b></span>}
             {(showCw || showNotion) && <span>担当タスク <b>{counts.task}</b></span>}
           </div>
           <div className="top-actions">
@@ -212,8 +221,9 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
               <button className="tab" role="tab" id="tab-login" aria-selected={tab === 'login'} aria-controls="p-login" type="button" hidden={!loginShown} onClick={() => selectTab('login')}>ログイン</button>
             </div>
             <ClaudePanel ref={claudeRef} active={tab === 'claude' && !web} settings={settings} contextText={() => contextFrom(left, kind)}
-              onShareCtx={async (on) => applyAndKeep(await save({ shareCtx: on }))} />
-            {web && ws && <WebClaudePanel active={tab === 'claude'} profile={ws} />}
+              onShareCtx={async (on) => applyAndKeep(await save({ shareCtx: on }))}
+              onModel={async (m) => applyAndKeep(await save({ profiles: settings.profiles.map((p) => (p.id === settings.activeProfile ? { ...p, model: m } : p)) }))} />
+            {web && ws && <WebClaudePanel active={tab === 'claude'} visible={!drawer && !usageOpen} profile={ws} />}
             <MusePanel ref={museRef} active={tab === 'muse' && museOn} settings={settings} onShowMe={() => { if (museOn) selectTab('muse'); }} />
             <section className={`panel${tab === 'login' ? ' on' : ''}`} id="p-login" role="tabpanel" aria-labelledby="tab-login">
               <div className="term-bar">

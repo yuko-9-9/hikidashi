@@ -141,4 +141,50 @@ assert.strictEqual(t.shapeUsage({ rate_limits_available: false, rate_limits: nul
 const ev = t.fromRateEvent({ status: 'allowed', rateLimitType: 'five_hour', utilization: 0.5, resetsAt: 1796470000, at: 1 });
 assert.deepStrictEqual([ev.label, ev.percent, ev.resetsAt], ['5時間ごとの枠', 50, 1796470000000]);
 
+
+// ---------- Slack ----------
+{
+  const sp: Record<string, unknown> = { key: 'k' };
+  const splan = { now: new Date(2026, 11, 7, 9, 0), profileId: 'default', kinds: { slack: sp } };
+  const c = t.leftCanonical(splan as never);
+  // メンション：自分の ID の形だけ受け付け、ほかの項目は決めたものにする
+  const m = c('slack', 'slack_search_public_and_private', { keywords: ['<@U077PMLR4RH>'], filters: 'from:<@U1>', limit: 99, channel_types: 'public_channel' });
+  assert.deepStrictEqual(m, t.slackInput(splan.now, '<@U077PMLR4RH>'));
+  assert.strictEqual(m.filters, 'on:2026-12-07');
+  assert.strictEqual(m.limit, 20);
+  assert.strictEqual(sp.me, 'U077PMLR4RH', '探すときに使った ID を覚える');
+  assert.strictEqual(c('slack', 'slack_search_public_and_private', { keywords: ['給与'] }), null, '自分の ID 以外の言葉では探させない');
+  assert.strictEqual(c('slack', 'slack_search_public_and_private', { keywords: ['<@U077PMLR4RH>', 'x'] }), null);
+  // DM：入力が何でも、今日の DM・グループDM だけ
+  const d = c('slack', 'slack_search_public_and_private', { filters: 'in:<#C1>' });
+  assert.strictEqual(d.channel_types, 'im,mpim');
+  assert.strictEqual(d.filters, 'on:2026-12-07');
+  assert.strictEqual(c('slack', 'slack_send_message', {}), null, '書くツールは使わせない');
+
+  // 答えの整え方：自分が書いたものは除く。DM でのメンションは1つにする。リンクは Slack のものだけ。新しい順
+  const link = 'https://wonqhq.slack.com/archives/D07798GEU23/p1796370804550159';
+  const out = t.toSlack({
+    me: 'U077PMLR4RH',
+    mentions: [
+      { channel: '#iso-dev (ID: C1)', author: '岡田佳彦(WONQ) <okada@example.com>', authorId: 'U04', time: '2026-12-07 10:15:00 JST', permalink: 'https://wonqhq.slack.com/archives/C1/p1', text: '> 確認お願いします' },
+      { channel: 'DM', author: '岡田佳彦(WONQ)', authorId: 'U04', time: '2026-12-07 09:30:00 JST', permalink: link, text: 'メンション付きDM' },
+      { channel: '#x', author: 'yuko narumi', authorId: 'U077PMLR4RH', time: '2026-12-07 11:00:00 JST', permalink: 'https://wonqhq.slack.com/archives/C2/p2', text: '自分の発言' },
+    ],
+    dms: [
+      { channel: 'DM', author: '岡田佳彦(WONQ)', authorId: 'U04', time: '2026-12-07 09:30:00 JST', permalink: link, text: 'メンション付きDM' },
+      { channel: 'DM', author: '山田', authorId: 'U05', time: '2026-12-07 08:00:00 JST', permalink: 'https://evil.example.com/archives/D1/p1', text: 'あやしいリンク' },
+    ],
+  });
+  assert.deepStrictEqual(out.items.map((x) => [x.kind, x.author, x.text]), [
+    ['mention', '岡田佳彦(WONQ)', '確認お願いします'],
+    ['mention', '岡田佳彦(WONQ)', 'メンション付きDM'],
+    ['dm', '山田', 'あやしいリンク'],
+  ]);
+  assert.strictEqual(out.items[0].at, '2026-12-07T01:15:00.000Z', 'JST の時刻');
+  assert.strictEqual(out.items[0].channel, '#iso-dev');
+  assert.strictEqual(out.items[2].url, '', 'Slack 以外のリンクは開かない');
+  assert.strictEqual(out.items[2].channel, '', 'DM は相手の名前だけ');
+  const one = t.toSlack({ me: 'U077PMLR4RH', dms: [], mentions: [{ channel: '#a', author: 'x', authorId: 'U9', time: '', permalink: '', text: '> <@U077PMLR4RH|鳴海由子(WONQ)>さん\n> <@U0C9UHEN9QC|井手> と <#C0BTXTUV7KQ|iso> を見て <https://example.com|資料>' }] });
+  assert.strictEqual(one.items[0].text, '@井手 と #iso を見て 資料', '自分あての呼びかけは省き、Slack の書き方を読める形に');
+}
 console.log('ok: Claude経由の試験に通りました');

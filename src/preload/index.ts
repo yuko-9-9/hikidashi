@@ -24,6 +24,7 @@ const desk: Desk = {
     calendar: invoke('data:calendar'),
     chatwork: invoke('data:chatwork'),
     notion: invoke('data:notion'),
+    slack: invoke('data:slack'),
     // Claude経由の予定を読み終えたら知らせる（読み直すと出る）
     onChanged: on('data:changed'),
   },
@@ -43,6 +44,7 @@ const desk: Desk = {
     answer: invoke('claude:permission'),
     open: invoke('claude:open'),
     usage: invoke('claude:usage'),
+    models: invoke('claude:models'),
     authStatus: invoke('claude:authStatus'),
     onHistory: on('claude:history'),
     onDelta: on('claude:delta'),
@@ -75,6 +77,8 @@ const desk: Desk = {
     onProblem: on('muse:problem'),
     onNotice: on('muse:notice'),
   },
+  // claude.ai の画面（画面の中の場所を渡すと、そこに claude.ai を出す）
+  web: { show: invoke('web:show'), hide: invoke('web:hide'), nav: invoke('web:nav'), onState: on('web:state'), onNotice: on('web:notice') },
   history: {
     list: invoke('history:list'),
     rename: invoke('history:rename'),

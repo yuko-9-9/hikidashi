@@ -74,6 +74,9 @@ export interface CwTask { id: number; body: string; roomId?: number; roomName: s
 export interface ChatworkData { rooms: CwRoom[]; tasks: CwTask[]; unreadTotal: number }
 export interface NotionTask { title: string; status: string; due: string; url: string }
 export interface NotionList { id: string; name: string; items?: NotionTask[]; error?: string }
+// Slack：今日の自分あて（メンションと DM・グループDM）。channel は DM のとき空
+export interface SlackMsg { kind: 'mention' | 'dm'; channel: string; author: string; text: string; at: string; url: string }
+export interface SlackData { items: SlackMsg[] }
 export type Via = 'token' | 'claude' | 'ical';
 interface DataMeta { via?: Via; at?: number; profileId?: string }
 export type DataResult<T> =
@@ -86,10 +89,19 @@ export type TermId = 'muse' | 'login';
 export interface TermStartOpts { kind: TermId; cols?: number; rows?: number; profileId?: string }
 
 // ---------- Claude 欄 ----------
-export interface ClaudeSendPayload { text: string; context?: string }
+// model：この1回だけ使うモデル（見直しを頼むとき）。review：直前の回答の見直しを頼む（text は画面に出す文）
+export interface ClaudeSendPayload { text: string; context?: string; model?: string; review?: boolean }
+// チャット欄で選べるモデル（そのアカウントの Claude Code が返す一覧）
+export interface ModelChoice { value: string; name: string; description: string }
+export interface ModelList { ok: boolean; message?: string; models: ModelChoice[] }
 export interface ClaudeAccountInfo { profileId: string; email: string; organization: string; plan: string }
 // アカウントごとのログインの状態（`claude auth status --json`。会話は始めないので利用枠は使わない）
 export interface ClaudeAuthStatus { ok: boolean; loggedIn: boolean; email: string; organization: string; plan: string; method: string; message?: string }
+
+// ---------- claude.ai の画面（claude.ai を開く仕事場） ----------
+export interface WebBounds { x: number; y: number; width: number; height: number }
+export type WebNav = 'back' | 'forward' | 'reload' | 'home';
+export interface WebState { profileId: string; url: string; title: string; loading: boolean; canBack: boolean; canForward: boolean }
 
 // ---------- 使用状況 ----------
 export interface UsageRow { label: string; percent: number | null; resetsAt: number | null; status?: string; at?: number }
@@ -188,6 +200,7 @@ export interface InvokeMap {
   'cal:add': { args: [src: { name: string; kind: AccountKind; url: string }]; ret: Wrapped<PublicSettings> };
   'data:chatwork': { args: [opts?: LoadOpts]; ret: DataResult<ChatworkData> };
   'data:notion': { args: [opts?: LoadOpts]; ret: DataResult<NotionList[]> };
+  'data:slack': { args: [opts?: LoadOpts]; ret: DataResult<SlackData> };
   'notion:findUser': { args: [email: string]; ret: Wrapped<{ id: string; name: string }> };
   'notion:describeSource': { args: [input: string]; ret: Wrapped<NotionSource> };
   'open:external': { args: [url: string]; ret: void };
@@ -199,6 +212,7 @@ export interface InvokeMap {
   'claude:permission': { args: [id: string, allow: boolean]; ret: Ok };
   'claude:open': { args: [id: string]; ret: OpenResult };
   'claude:usage': { args: []; ret: UsageResult };
+  'claude:models': { args: []; ret: ModelList };
   'claude:authStatus': { args: [profileId: string]; ret: ClaudeAuthStatus };
   'history:list': { args: [kind: ConvKind]; ret: ConvMeta[] };
   'history:rename': { args: [id: string, title: string]; ret: RenameResult };
@@ -211,6 +225,9 @@ export interface InvokeMap {
   'muse:question': { args: [id: string, answers: QuestionAnswer[]]; ret: Ok };
   'muse:open': { args: [id: string]; ret: OpenResult };
   'muse:usage': { args: [opts?: { refresh?: boolean }]; ret: UsageResult };
+  'web:show': { args: [profileId: string, bounds: WebBounds]; ret: Ok };
+  'web:hide': { args: []; ret: Ok };
+  'web:nav': { args: [profileId: string, action: WebNav]; ret: Ok };
   'app:info': { args: []; ret: AppInfo };
   'app:relaunch': { args: []; ret: Ok };
 }
@@ -250,6 +267,8 @@ export interface EventMap {
   'app:problem': Ok;
   'menu:settings': Record<string, never>;
   'data:changed': { pane: 'cal' };
+  'web:state': WebState;
+  'web:notice': { profileId: string; message: string };
 }
 export type EventName = keyof EventMap;
 export type Emit = <K extends EventName>(channel: K, payload: EventMap[K]) => void;
@@ -260,7 +279,7 @@ type Listener<K extends EventName> = (cb: (payload: EventMap[K]) => void) => () 
 
 export interface Desk {
   settings: { get: Invoker<'settings:get'>; save: Invoker<'settings:save'>; setSecret: Invoker<'secret:set'>; addCalendar: Invoker<'cal:add'> };
-  data: { calendar: Invoker<'data:calendar'>; chatwork: Invoker<'data:chatwork'>; notion: Invoker<'data:notion'>; onChanged: Listener<'data:changed'> };
+  data: { calendar: Invoker<'data:calendar'>; chatwork: Invoker<'data:chatwork'>; notion: Invoker<'data:notion'>; slack: Invoker<'data:slack'>; onChanged: Listener<'data:changed'> };
   notion: { findUser: Invoker<'notion:findUser'>; describeSource: Invoker<'notion:describeSource'> };
   term: {
     start: Invoker<'term:start'>;
@@ -277,6 +296,7 @@ export interface Desk {
     answer: Invoker<'claude:permission'>;
     open: Invoker<'claude:open'>;
     usage: Invoker<'claude:usage'>;
+    models: Invoker<'claude:models'>;
     authStatus: Invoker<'claude:authStatus'>;
     onHistory: Listener<'claude:history'>;
     onDelta: Listener<'claude:delta'>;
@@ -309,6 +329,7 @@ export interface Desk {
     onProblem: Listener<'muse:problem'>;
     onNotice: Listener<'muse:notice'>;
   };
+  web: { show: Invoker<'web:show'>; hide: Invoker<'web:hide'>; nav: Invoker<'web:nav'>; onState: Listener<'web:state'>; onNotice: Listener<'web:notice'> };
   history: { list: Invoker<'history:list'>; rename: Invoker<'history:rename'>; remove: Invoker<'history:remove'>; external: Invoker<'history:external'> };
   app: { info: Invoker<'app:info'>; relaunch: Invoker<'app:relaunch'>; onChanged: Listener<'app:changed'>; onProblem: Listener<'app:problem'>; onSettings: Listener<'menu:settings'> };
   openExternal: Invoker<'open:external'>;

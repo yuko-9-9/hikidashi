@@ -1,0 +1,134 @@
+// claude.ai の画面を開く仕事場の Claude 欄。仕事場ごとに別の保存場所（partition）で claude.ai を開くので、
+// 会社と個人など、別のアカウントのログインが混ざらない。claude.ai 以外のページはこの中では開かず、ブラウザで開く。
+import { BrowserWindow, WebContentsView, session, shell } from 'electron';
+import type { Emit, Ok, WebBounds, WebNav } from '../shared/types';
+
+const HOME = 'https://claude.ai/new';
+const views = new Map<string, WebContentsView>();
+let emit: Emit = () => {};
+let getWin: () => BrowserWindow | null = () => null;
+let shown: string | null = null;
+
+export function init(send: Emit, win: () => BrowserWindow | null): void { emit = send; getWin = win; }
+
+const safeId = (id: string) => String(id || '').replace(/[^a-z0-9-]/gi, '').slice(0, 40);
+const partitionOf = (id: string) => `persist:web-${safeId(id)}`;
+export function isClaudeAi(u: string): boolean {
+  try {
+    const x = new URL(u);
+    return x.protocol === 'https:' && (x.hostname === 'claude.ai' || x.hostname.endsWith('.claude.ai'));
+  } catch { return false; }
+}
+const isHttps = (u: string) => /^https:\/\//.test(u);
+const isGoogleLogin = (u: string) => { try { return new URL(u).hostname === 'accounts.google.com'; } catch { return false; } };
+
+function state(id: string, v: WebContentsView): void {
+  const wc = v.webContents;
+  if (wc.isDestroyed()) return;
+  emit('web:state', {
+    profileId: id,
+    url: wc.getURL(),
+    title: wc.getTitle(),
+    loading: wc.isLoading(),
+    canBack: wc.navigationHistory.canGoBack(),
+    canForward: wc.navigationHistory.canGoForward(),
+  });
+}
+
+// claude.ai 以外へ移ろうとしたら止める。Google のログインはこの中ではできない（Google が埋め込みの画面でのログインを断る）ので案内を出す
+function guard(id: string, url: string): boolean {
+  if (isClaudeAi(url)) return true;
+  if (isGoogleLogin(url)) {
+    emit('web:notice', { profileId: id, message: 'Googleでのログインは、この中ではできません。「メールで続行」を使ってください。' });
+  } else if (isHttps(url)) {
+    shell.openExternal(url);
+  }
+  return false;
+}
+
+function create(id: string): WebContentsView {
+  const ses = session.fromPartition(partitionOf(id));
+  // しごと机（Electron）の名前を外して、ふつうの Chrome と同じ名乗りにする
+  ses.setUserAgent(ses.getUserAgent().replace(/\s(?:Electron|shigoto[^\s/]*)\/\S+/gi, ''));
+  // 通知・マイク・カメラ・位置などは使わせない（クリップボードへの書き込みだけ許す）
+  ses.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'));
+  ses.setPermissionCheckHandler((_wc, permission) => permission === 'clipboard-sanitized-write');
+  const v = new WebContentsView({ webPreferences: { session: ses, contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  const wc = v.webContents;
+  wc.setWindowOpenHandler(({ url }) => {
+    if (isClaudeAi(url)) wc.loadURL(url);
+    else guard(id, url);
+    return { action: 'deny' };
+  });
+  wc.on('will-navigate', (e, url) => { if (!guard(id, url)) e.preventDefault(); });
+  wc.on('will-redirect', (e) => { if (e.isMainFrame && !guard(id, e.url)) e.preventDefault(); });
+  for (const ev of ['did-start-loading', 'did-stop-loading', 'did-navigate', 'did-navigate-in-page', 'page-title-updated'] as const) {
+    wc.on(ev as 'did-stop-loading', () => state(id, v));
+  }
+  wc.on('did-fail-load', (_e, code, desc, url, isMain) => {
+    if (isMain && code !== -3) emit('web:notice', { profileId: id, message: `claude.ai を開けませんでした（${desc || code}）。ネットワークを確かめて「再読み込み」を押してください。` });
+    void url;
+  });
+  v.setVisible(false);
+  views.set(id, v);
+  wc.loadURL(HOME);
+  return v;
+}
+
+const clean = (b: WebBounds) => ({
+  x: Math.max(0, Math.round(Number(b?.x) || 0)),
+  y: Math.max(0, Math.round(Number(b?.y) || 0)),
+  width: Math.max(0, Math.round(Number(b?.width) || 0)),
+  height: Math.max(0, Math.round(Number(b?.height) || 0)),
+});
+
+// id の仕事場の claude.ai を、画面の bounds の場所に出す（ほかの仕事場の分は隠す）
+export function show(id: string, bounds: WebBounds): Ok {
+  const w = getWin();
+  if (!w || !safeId(id)) return { ok: false, message: '画面がありません。' };
+  let v = views.get(id);
+  if (!v) v = create(id);
+  if (!w.contentView.children.includes(v)) w.contentView.addChildView(v);
+  for (const [other, ov] of views) if (other !== id) ov.setVisible(false);
+  v.setBounds(clean(bounds));
+  v.setVisible(true);
+  shown = id;
+  state(id, v);
+  return { ok: true };
+}
+
+export function hide(): Ok {
+  for (const v of views.values()) v.setVisible(false);
+  shown = null;
+  return { ok: true };
+}
+
+export function nav(id: string, action: WebNav): Ok {
+  const v = views.get(id);
+  if (!v) return { ok: false, message: 'まだ開いていません。' };
+  const wc = v.webContents;
+  if (action === 'back' && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
+  else if (action === 'forward' && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
+  else if (action === 'reload') wc.reload();
+  else if (action === 'home') wc.loadURL(HOME);
+  return { ok: true };
+}
+
+// 外した仕事場：開いている画面を閉じ、その仕事場の claude.ai のログイン情報（保存場所）も消す
+export async function forget(id: string): Promise<void> {
+  const v = views.get(id);
+  if (v) {
+    views.delete(id);
+    if (shown === id) shown = null;
+    try { getWin()?.contentView.removeChildView(v); } catch { /* 閉じたあと */ }
+    try { v.webContents.close(); } catch { /* 閉じたあと */ }
+  }
+  try { await session.fromPartition(partitionOf(id)).clearStorageData(); } catch { /* 消せなくても動く */ }
+}
+
+// 窓を閉じたら作り直す（views は窓といっしょに消える）
+export function reset(): void {
+  for (const v of views.values()) { try { v.webContents.close(); } catch { /* 閉じたあと */ } }
+  views.clear();
+  shown = null;
+}

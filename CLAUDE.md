@@ -7,8 +7,10 @@
 - Electron 45.3.0 製の自分用 Mac アプリ。言語は TypeScript、画面は React 19、組み立ては electron-vite 6（Vite 8）。左に今日の予定（Googleカレンダー）・Chatwork の未読と自分のタスク・Notion の担当タスク、右に Claude 欄と Muse Code（会話の表示と端末）を並べる。
 - Claude 欄と「Claude経由」のデータ取得は、Claude Agent SDK（0.3.322）を、この Mac でログインした Claude アカウントで動かす。API キーは使わない（第三者の製品で claude.ai ログインを提供するのは不可。自分の Mac で自分のログインの Claude Code を動かすのは可）。
 - Claude のアカウントのログインは、ログイン用の端末で `claude auth login --claudeai` を動かす（会話の画面を開かないので「このフォルダを信頼しますか」が出ない）。設定の各アカウントの下に、`claude auth status --json`（会話を始めないので利用枠は使わない）のメール・組織・プランを出し、ほかのアカウントと同じメールならそのことを出す。
+- 「仕事場」（`Profile`）ごとに使うものを分け、右上で切り替える。`claude`：`code`（Claude Code のログイン。アプリのチャット欄とコネクタ経由の読み込み）か `web`（claude.ai の画面をそのまま開く。無料のアカウント向け）、`muse`：Muse Code のタブを出すか、`left`：左の欄に出すもの（`chatwork`・`notion`・`slack`。予定はいつも出す）、`calendar`：その仕事場の Claude 経由で Googleカレンダーを読むか、`model`：チャット欄のモデル（空ならアカウントの初期のモデル）。会社（`work`）の仕事場では Muse Code のタブを出さない（設定でも入れられない。会社の情報を Muse Code に渡さないため）。前の版の設定は、種類に合わせた初期の中身にする（`store.ts` の `workspace`）。
 - Claude のアカウントは複数登録でき、アカウントごとに `CLAUDE_CONFIG_DIR` を分けて右上で切り替える。アカウントには種類（`kind`：`work` 会社＝濃いオレンジ `#C2410C`／`personal` 個人＝紫苑色 `#867BA9`）があり、画面は `body[data-acct]` と CSS の `--acct` 系の変数で色を変える。塗りのボタンの白文字は、読みやすい濃さの `--*-strong` を使う。
 - 画面の色は設定の「画面の色」で変えられる（`settings.json` の `colors`：`work`・`personal`・`accent`。`#RRGGBB` だけを保存し、ほかは捨てる）。`src/renderer/src/lib/colors.ts` が、選んだ1色から明るい表示・暗い表示の `--work-soft`・`--work-ink`・`--work-strong` などを作り、読みやすさ（コントラスト比）が足りるまで濃さを整えて `<style id="user-colors">`（`:root:root`）で上書きする。明るい表示で変える変数は、暗い表示でも必ず変える。
+- 鍵（`settings.json` の `secrets`）は `'<仕事場のid>/chatworkToken'`・`'<仕事場のid>/notionToken'`（仕事場ごと）と `'cal/<id>'`（予定の iCal のアドレス）。前の版の全体共通の鍵は、いつもの仕事場の分と予定の取り込み先に移す。外した仕事場の鍵は消す。
 - Notion の設定（担当者・タスクリスト・列の名前）はアカウントごと（`settings.json` の `byProfile`）。`store.get()`・`publicSettings()` が、選んでいるアカウントの分を `notionUserId` などの名前で上に重ねて返すので、読む側はアカウントを意識しなくてよい。左の欄の Claude 経由の結果も、アカウントを含む key ごとに覚える。
 
 ## ファイル
@@ -20,6 +22,8 @@
 | `src/preload/index.ts` | 画面に渡す機能を絞って公開する窓口（`window.desk`）。サンドボックスで動くので electron 以外は読まない |
 | `src/main/store.ts` | 設定の保存。トークン類は safeStorage（キーチェーン）で暗号化 |
 | `src/main/data.ts` | トークンで各サービスを直接読む部分 |
+| `src/main/calendar.ts` | 今日の予定：iCal のアドレスと、各仕事場の Claude 経由の Googleカレンダーをまとめる。Claude経由の分は覚えている結果を先に出し、裏で取り直して `data:changed` で知らせる（自分からの取り直しは5分に1回まで） |
+| `src/main/webview.ts` | claude.ai の画面（`web` の仕事場）。`WebContentsView` を仕事場ごとの保存場所（`persist:web-<id>`）で開き、画面から渡された場所に重ねる |
 | `src/main/claude.ts` | Claude 欄と、claude.ai のコネクタ経由で左の欄を読む部分 |
 | `src/main/terms.ts` | Muse Code とログイン用の端末（node-pty） |
 | `src/main/appinfo.ts` | しごと机そのものの情報（今のコミット・足りない部品）、コードの変更の見張り（「開き直して最新にする」のお知らせ）、開き直す前の組み立て（`build`）、デスクトップのアイコンから開いたときの PATH |
@@ -36,8 +40,12 @@
 
 ## 守ること
 
-- 左の欄は、トークン類（.ics のURL・Chatwork の API トークン・Notion の連携トークン）があれば `src/main/data.ts` で直接、なければ `src/main/claude.ts` で claude.ai のコネクタ経由で読む。
-- コネクタ経由で Claude に使わせるのは読み取りツールだけ（`list_events`・`list_rooms`・`list_my_tasks`・`notion-query-data-sources`、設定画面では `notion-search`・`notion-fetch`）。入力はアプリが決めたものに差し替える（`leftCanonical`）。書き込みのツールと Bash などの組み込みツールは断る。この方針は変えない。
+- 左の欄の Chatwork・Notion は、選んでいる仕事場のトークンがあれば `src/main/data.ts` で直接、なければその仕事場の Claude（`code` のときだけ）で claude.ai のコネクタ経由で読む。予定は、全部の取り込み先をまとめてどの仕事場でも出す（`src/main/calendar.ts`）。Slack はコネクタ経由だけ。
+- Claude 欄に添える「今日の情報」の予定は、仕事場と同じ種類（会社／個人）の取り込み先の分だけ（会社の Claude に個人の予定を、個人の Claude に会社の予定を渡さない）。
+- コネクタ経由で Claude に使わせるのは読み取りツールだけ（`list_events`・`list_rooms`・`list_my_tasks`・`notion-query-data-sources`・`slack_search_public_and_private`、設定画面では `notion-search`・`notion-fetch`）。入力はアプリが決めたものに差し替える（`leftCanonical`）。書き込みのツールと Bash などの組み込みツールは断る。この方針は変えない。
+- Slack の入力は2つだけ：今日（`on:<Macの日付>`）の、`keywords` が `<@自分のID>` の1つだけのもの（形を正規表現で確かめる）と、`channel_types: im,mpim` のもの。自分の ID はツールの説明にあるものを Claude が入れ、答えの `me` が探すときに使った ID と違えば使わない。自分が書いたものは出さない。リンクは `https://<ワークスペース>.slack.com/archives/…` だけ開く。
+- claude.ai の画面の中では claude.ai（`https://claude.ai`・`*.claude.ai`）だけを開き、ほかのリンクはブラウザで開く。Google のログインはこの中ではできない（埋め込みの画面でのログインを Google が断る）ので、メールのログイン（別のブラウザでリンクを開くと出る確認コードを入れる）を案内する。通知・マイク・カメラなどの許可は出さない（クリップボードへの書き込みだけ）。設定や使用状況を開いているあいだは引っ込める（画面の上に重なるため）。外した仕事場の保存場所は消す。
+- チャット欄のモデルは、そのアカウントの Claude Code の `supportedModels()`（会話は始めない）の一覧から選ぶ。「別のモデルに見直してもらう」は、その1回だけ別のモデルで、直前の回答の見直しを頼む（ファイルの変更やコマンドの実行はしないよう頼む）。
 - Notion のコネクタは会社の共有アカウントでつながっているので「me」では絞れない。担当者は設定のユーザーIDで絞る。
 - コネクタ経由は利用枠を使うので、自動更新は30分ごと、モデルは haiku（決まった形の返事がなければ既定のモデルで1回だけ取り直す）、3分で打ち切る。
 - トークンや URL を平文でファイルやログに書き出さない。

@@ -6,11 +6,12 @@ import * as store from './store';
 import * as data from './data';
 import * as claude from './claude';
 import * as calendar from './calendar';
+import * as webview from './webview';
 import * as terms from './terms';
 import * as muse from './muse';
 import * as history from './history';
 import * as appinfo from './appinfo';
-import type { DataResult, Emit, InvokeMap, LoadOpts, Ok, SecretName, SendMap, Wrapped } from '../shared/types';
+import type { DataResult, Emit, InvokeMap, LoadOpts, Ok, SecretName, SendMap, SlackData, Wrapped } from '../shared/types';
 
 // しごと机は1つだけ開く。デスクトップのアイコンをもう一度押したときは、開いているウインドウを前に出す
 const gotLock = app.requestSingleInstanceLock();
@@ -48,7 +49,7 @@ function createWindow(): void {
     const inApp = devUrl ? url.startsWith(devUrl) : url.startsWith('file://');
     if (!inApp) { e.preventDefault(); if (isHttps(url)) shell.openExternal(url); }
   });
-  w.on('closed', () => { if (win === w) win = null; });
+  w.on('closed', () => { if (win === w) win = null; webview.reset(); });
 }
 
 // 後片付け（終了・開き直しの前）
@@ -141,7 +142,13 @@ function listen<K extends keyof SendMap>(channel: K, fn: (...args: SendMap[K]) =
 
 function registerIpc(): void {
   handle('settings:get', () => store.publicSettings());
-  handle('settings:save', (patch) => store.save(patch));
+  handle('settings:save', (patch) => {
+    const before = store.get().profiles.map((p) => p.id);
+    const after = store.save(patch);
+    // 外した仕事場の claude.ai のログイン情報も消す
+    for (const id of before) if (!after.profiles.some((p) => p.id === id)) webview.forget(id);
+    return after;
+  });
   handle('secret:set', (name, value) => wrap(() => store.setSecret(name, value)));
 
   // 予定：全部の取り込み先（iCal のアドレス・各仕事場の Claude 経由）をまとめて出す
@@ -174,6 +181,13 @@ function registerIpc(): void {
     const s = store.get();
     return data.notionTasks(token, s.notionUserId, s.notionSources, s.notionProps);
   }));
+  // Slack：会社の Claude（コネクタ経由）だけで読む。トークンでは読まない
+  handle('data:slack', async (opts) => {
+    const p = store.activeProfile();
+    if (!p.left.includes('slack')) return { ok: false, code: 'hidden', message: 'この仕事場では出さない設定です。' };
+    if (p.claude !== 'code') return { ok: false, code: 'not_configured', message: 'Slackは、Claude Codeの仕事場のClaude（claude.aiのSlackコネクタ）経由で読みます。' };
+    return claude.left('slack', { force: !!(opts && opts.force), profileId: p.id }) as Promise<DataResult<SlackData>>;
+  });
   const notionVia = <T>(direct: (token: string) => Promise<T>, viaClaude: () => Promise<T>) => wrap(() => {
     const token = store.getSecret('notionToken');
     if (token) return direct(token);
@@ -196,6 +210,7 @@ function registerIpc(): void {
   handle('claude:permission', (id, allow) => claude.answerPermission(id, allow));
   handle('claude:open', (id) => claude.openConversation(String(id || '')));
   handle('claude:usage', () => claude.usage());
+  handle('claude:models', () => claude.models());
   handle('claude:authStatus', (profileId) => claude.authStatus(String(profileId || '')));
 
   // 会話の記録（一覧・名前の変更・削除）
@@ -213,6 +228,15 @@ function registerIpc(): void {
   handle('muse:question', (id, answers) => muse.answerQuestion(id, answers));
   handle('muse:open', (id) => muse.openConversation(String(id || '')));
   handle('muse:usage', (opts) => muse.usage({ refresh: !!(opts && opts.refresh) }));
+
+  // claude.ai の画面（claude.ai を開く仕事場の Claude 欄）
+  handle('web:show', (profileId, bounds) => {
+    const p = store.profile(String(profileId || ''));
+    if (!p || p.claude !== 'web') return { ok: false, message: 'この仕事場は claude.ai の画面を開く設定ではありません。' };
+    return webview.show(p.id, bounds);
+  });
+  handle('web:hide', () => webview.hide());
+  handle('web:nav', (profileId, action) => webview.nav(String(profileId || ''), action));
 
   // しごと机そのもの（今の版・開き直し）
   handle('app:info', () => appinfo.info());
@@ -239,6 +263,7 @@ app.whenReady().then(() => {
   history.init(app.getPath('userData'));
   claude.init(send, store);
   terms.init(send, store);
+  webview.init(send, () => win);
   muse.init(send, store, { expandHome: claude.expandHome, appVersion: app.getVersion(), dataDir: app.getPath('userData') });
   registerIpc();
   createWindow();

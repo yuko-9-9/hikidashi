@@ -7,7 +7,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import type { Options, PermissionResult, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type {
-  CalEvent, ChatworkData, ClaudeAuthStatus, ClaudeSendPayload, ConvEntry, ConvMeta, CwRoom, CwTask, DataResult, Emit, ExternalList,
+  CalEvent, ChatworkData, ClaudeAuthStatus, ModelChoice, ModelList, SlackData, SlackMsg, ClaudeSendPayload, ConvEntry, ConvMeta, CwRoom, CwTask, DataResult, Emit, ExternalList,
   NotionList, NotionProps, NotionSettings, NotionSource, NotionTask, Ok, OpenResult, Profile, SecretName, UsageResult, UsageRow,
 } from '../shared/types';
 import { normalizeId, cleanChatworkBody } from './data';
@@ -122,13 +122,22 @@ function answerPermission(id: string, allow: boolean): Ok {
   return { ok: !!fn };
 }
 
-function send({ text, context }: Partial<ClaudeSendPayload> = {}): Ok {
-  const q = String(text || '').trim();
+// 見直しを頼むときに送る文（画面には「〇〇に見直してもらう」とだけ出す）
+const REVIEW_PROMPT = [
+  'ここまでの会話の、直前のあなたの回答を、別の目で見直してください。',
+  '誤り・抜け・前提の思い違い・もっと良いやり方があれば、具体的に指摘して直した案を出してください。',
+  '問題が無ければ、そう短く伝えてください。ファイルの変更やコマンドの実行はしないでください。',
+].join('\n');
+const MODEL_RE = /^[a-zA-Z0-9._[\]-]{1,80}$/;
+
+function send({ text, context, model, review }: Partial<ClaudeSendPayload> = {}): Ok {
+  const q = review ? REVIEW_PROMPT : String(text || '').trim();
   if (!q) return { ok: false, message: '空の質問は送れません。' };
   if (current) return { ok: false, message: 'まだ返事の途中です。止めてから送ってください。' };
 
   const settings = store.get();
   const profile = store.activeProfile();
+  if (profile.claude === 'web') return { ok: false, message: 'この仕事場は claude.ai の画面で話す設定です。' };
   const cwd = cwdOverride.get(profile.id) || expandHome(settings.claudeDir || '~/しごと机');
   try { fs.mkdirSync(cwd, { recursive: true }); } catch (e) { return { ok: false, message: `作業フォルダを作れませんでした：${(e as Error).message}` }; }
 
@@ -148,7 +157,7 @@ function send({ text, context }: Partial<ClaudeSendPayload> = {}): Ok {
     emit('claude:history', { id: hid, title: meta.title });
   }
   const at = new Date().toISOString();
-  history.append(hid, { role: 'user', text: q, at });
+  history.append(hid, { role: 'user', text: review ? String(text || '見直してもらう').slice(0, 200) : q, at });
   history.append(hid, { role: 'assistant', text: '', tools: [], at });
   const logText = (t: string) => history.patchLast(hid, (e) => { e.text = (e.text || '') + t; });
   const logTool = (name: string) => history.patchLast(hid, (e) => { e.tools = [...(e.tools || []), name]; if (e.text && !e.text.endsWith('\n\n')) e.text += '\n\n'; });
@@ -159,6 +168,8 @@ function send({ text, context }: Partial<ClaudeSendPayload> = {}): Ok {
     abortController: abort,
     includePartialMessages: true,
     resume: sessions.get(profile.id) || undefined,
+    // 見直しのときはこの1回だけ別のモデル。ふだんは仕事場で選んだモデル（空ならアカウントの初期のモデル）
+    model: (model && MODEL_RE.test(model) ? model : '') || (profile.model && MODEL_RE.test(profile.model) ? profile.model : '') || undefined,
     systemPrompt: { type: 'preset', preset: 'claude_code', append: APPEND },
     allowedTools: AUTO_ALLOW,
     canUseTool: (toolName, input, opts) => askPermission(toolName, input, opts),
@@ -389,6 +400,7 @@ function fromRateEvent(info: Loose): UsageRow | null {
 }
 async function usage(): Promise<UsageResult> {
   const profile = store.activeProfile();
+  if (profile.claude === 'web') return { ok: false, info: true, at: Date.now(), profileId: profile.id, message: 'この仕事場は claude.ai の画面で話します。使用状況は claude.ai の設定で見られます。' };
   const settings = store.get();
   const cwd = expandHome(settings.claudeDir || '~/しごと机');
   try { fs.mkdirSync(cwd, { recursive: true }); } catch { /* 無くても続ける */ }
@@ -419,6 +431,40 @@ async function usage(): Promise<UsageResult> {
   }
 }
 
+// チャット欄で選べるモデル。そのアカウントの Claude Code が返す一覧を使う（会話は始めないので利用枠は使わない）。半日覚えておく
+const modelCache = new Map<string, { at: number; models: ModelChoice[] }>();
+async function models(): Promise<ModelList> {
+  const profile = store.activeProfile();
+  if (profile.claude !== 'code') return { ok: false, models: [], message: 'この仕事場は claude.ai の画面で話します。' };
+  const c = modelCache.get(profile.id);
+  if (c && Date.now() - c.at < 12 * 3600000) return { ok: true, models: c.models };
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 30000);
+  let release: () => void = () => {};
+  const idle = new Promise<void>((r) => { release = r; });
+  async function* nothing(): AsyncGenerator<SDKUserMessage> { await idle; }
+  const options: Options = { cwd: os.homedir(), env: envFor(profile), abortController: abort, stderr: () => {}, settingSources: [] };
+  const bin = binPath();
+  if (bin) options.pathToClaudeCodeExecutable = bin;
+  try {
+    const { query } = await loadSdk();
+    const qy = query({ prompt: nothing(), options });
+    const list = sarr(await withAbort(qy.supportedModels(), abort.signal));
+    const out: ModelChoice[] = list
+      .map((m: Loose) => ({ value: sstr(m && m.value).trim(), name: sstr(m && m.displayName).trim(), description: sstr(m && m.description).trim().slice(0, 200) }))
+      .filter((m) => MODEL_RE.test(m.value))
+      .map((m) => ({ ...m, name: m.name || m.value }));
+    modelCache.set(profile.id, { at: Date.now(), models: out });
+    return { ok: true, models: out };
+  } catch (e) {
+    return { ok: false, models: [], message: `モデルの一覧を取れませんでした：${abort.signal.aborted ? '時間がかかりすぎました' : String((e as Error)?.message || e).slice(0, 200)}` };
+  } finally {
+    clearTimeout(timer);
+    release();
+    abort.abort();
+  }
+}
+
 // =====================================================================
 // 左の欄（予定・Chatwork・Notion）を、claude.ai のコネクタ経由で読む。
 // トークン類が未設定の欄だけ、ここを使う。Claude には決まった読み取りツールだけを
@@ -433,14 +479,15 @@ const CONNECT_WAIT_NONE = 20000;      // claude.ai のコネクタが1つも見�
 
 // claude.ai のコネクタは Claude Code の中では「claude.ai <名前>」というサーバーになり、
 // ツール名は mcp__claude_ai_<名前>__<ツール名>（英数字・_・- 以外は _ に置き換え）になる。
-type LeftKind = 'calendar' | 'chatwork' | 'notion';
-const LEFT_KINDS: LeftKind[] = ['calendar', 'chatwork', 'notion'];
+type LeftKind = 'calendar' | 'chatwork' | 'notion' | 'slack';
+const LEFT_KINDS: LeftKind[] = ['calendar', 'chatwork', 'notion', 'slack'];
 interface Service { label: string; name: RegExp; tools: string[]; tokenHint: string }
 type Want = Service & { key: string };
 const SERVICES: Record<LeftKind, Service> = {
   calendar: { label: 'Googleカレンダー', name: /calendar/i, tools: ['list_events'], tokenHint: '.ics のURL' },
   chatwork: { label: 'Chatwork', name: /chatwork/i, tools: ['list_rooms', 'list_my_tasks'], tokenHint: 'APIトークン' },
   notion: { label: 'Notion', name: /notion/i, tools: ['notion-query-data-sources'], tokenHint: '連携トークン' },
+  slack: { label: 'Slack', name: /slack/i, tools: ['slack_search_public_and_private'], tokenHint: '' },
 };
 
 const MSG = {
@@ -511,7 +558,7 @@ function pickServer(servers: Loose, want: Want): { server?: Loose; error?: ConnE
   if (cands.some((s) => s.status === 'failed' || s.status === 'pending')) return { error: new ConnError('network', `claude.ai の${L}コネクタにつながりませんでした。少し待って「左の欄を更新」を押してください。`, true) };
   if (cands.some((s) => s.status === 'disabled')) return { error: new ConnError('no_connector', `claude.ai の${L}コネクタが無効になっています。claude.ai の「設定 → コネクタ」で有効にしてください。`) };
   if (cands.length) return { error: new ConnError('no_connector', `claude.ai の${L}コネクタに、使うツール（${want.tools.join('・')}）が見つかりませんでした。`) };
-  return { error: new ConnError('no_connector', `claude.ai に${L}のコネクタがつながっていません。claude.ai の「設定 → コネクタ」で${L}を追加するか、ここの設定で${want.tokenHint}を入れてください。`) };
+  return { error: new ConnError('no_connector', `claude.ai に${L}のコネクタがつながっていません。claude.ai の「設定 → コネクタ」で${L}を追加${want.tokenHint ? `するか、ここの設定で${want.tokenHint}を入れて` : 'して'}ください。`) };
 }
 
 // claude.ai のコネクタは後からつながるので、欲しいものがそろうか、落ち着くまで待つ。
@@ -699,8 +746,14 @@ function notionInput(sourceId: string, userId: string, props: NotionProps) {
     },
   };
 }
-// 左の欄の読み込みの計画（どの欄を、どの条件で読むか）
-interface PlanKind { key: string; fetch?: boolean; userId?: string; sources?: NotionSource[]; props?: NotionProps }
+// Slack：今日の自分あてのメンションと、DM・グループDM。自分の ID は、ツールの説明にあるもの（Claude が入れる）。形だけ確かめて、ほかの項目は決めたものにする
+const SLACK_ME = /^<@([UW][A-Z0-9]{6,15})>$/;
+function slackInput(now: Date, mention?: string) {
+  const base = { filters: `on:${ymdLocal(now)}`, sort: 'timestamp', limit: 20, response_format: 'detailed', include_context: false, include_bots: false, content_types: 'messages', natural_language_query: '' };
+  return mention ? { ...base, keywords: [mention] } : { ...base, channel_types: 'im,mpim' };
+}
+// 左の欄の読み込みの計画（どの欄を、どの条件で読むか）。me：Slack の自分の ID（メンションを探すときに使ったもの）
+interface PlanKind { key: string; fetch?: boolean; userId?: string; sources?: NotionSource[]; props?: NotionProps; me?: string }
 interface LeftPlan { now: Date; profileId: string; kinds: Partial<Record<LeftKind, PlanKind>> }
 
 function leftCanonical(plan: LeftPlan) {
@@ -713,6 +766,17 @@ function leftCanonical(plan: LeftPlan) {
       const n = plan.kinds.notion;
       if (!id || !n || !n.sources || !n.props || !n.sources.some((s) => normalizeId(s.id) === id)) return null;
       return notionInput(id, n.userId || '', n.props);
+    }
+    if (key === 'slack' && tool === 'slack_search_public_and_private') {
+      const kw = input && input.keywords;
+      if (Array.isArray(kw) && kw.length) {
+        const m = kw.length === 1 ? SLACK_ME.exec(String(kw[0])) : null;
+        if (!m) return null;
+        const sp = plan.kinds.slack;
+        if (sp) sp.me = m[1];
+        return slackInput(plan.now, m[0]);
+      }
+      return slackInput(plan.now);
     }
     return null;
   };
@@ -735,6 +799,11 @@ const LEFT_SCHEMA: Record<LeftKind, Record<string, unknown>> = {
   notion: obj({
     sources: list(obj({ id: T.str, ok: T.bool, error: T.str, rows: list(obj({ title: T.str, url: T.str, status: T.str, due: T.str })) })),
   }),
+  slack: obj({
+    ok: T.bool, error: T.str, me: T.str,
+    mentions: list(obj({ channel: T.str, author: T.str, authorId: T.str, time: T.str, permalink: T.str, text: T.str })),
+    dms: list(obj({ channel: T.str, author: T.str, authorId: T.str, time: T.str, permalink: T.str, text: T.str })),
+  }),
 };
 function leftSchema(keys: string[]): Record<string, unknown> {
   const props: Record<string, unknown> = {};
@@ -748,6 +817,7 @@ function leftValidate(out: Loose, keys: string[]): boolean {
     if (k === 'calendar' && !Array.isArray(v.events)) return false;
     if (k === 'chatwork' && (!Array.isArray(v.rooms) || !Array.isArray(v.tasks))) return false;
     if (k === 'notion' && !Array.isArray(v.sources)) return false;
+    if (k === 'slack' && (!Array.isArray(v.mentions) || !Array.isArray(v.dms))) return false;
   }
   return true;
 }
@@ -810,6 +880,21 @@ function leftPrompt(plan: LeftPlan, found: string[]): string {
       'has_more は気にしません。エラーが返ったタスクリストは ok を false にして、error に理由を書きます。'
     );
     parts.push(lines.join('\n'));
+  }
+  if (has('slack')) {
+    const me = '<@自分のID>';
+    parts.push([
+      `【Slack → slack】slack_search_public_and_private を、次の2つの入力で1回ずつ呼びます。「自分のID」は、このツールの説明にある「Current logged in user's user_id」の値（U から始まる）です。`,
+      `1. 自分あてのメンション：${JSON.stringify(slackInput(plan.now, me))}`,
+      `2. DM・グループDM：${JSON.stringify(slackInput(plan.now))}`,
+      'slack.me に自分のIDを入れます（<@ と > は付けない）。結果の Result ごとに、1 の結果は slack.mentions、2 の結果は slack.dms に入れます。',
+      '- channel ← Channel の行の、(ID: …) より前（「DM」「#名前」など）',
+      '- author ← From の行の名前（<メール> と (ID: …) は除く）、authorId ← From の行の (ID: …) の中',
+      '- time ← Time の行をそのまま（例：2026-12-04 16:53:24 JST）',
+      '- permalink ← Permalink の行の (…) の中の URL',
+      '- text ← Text の本文（行の先頭の > は除く。300文字まで）',
+      '0件のときは空の配列にします。',
+    ].join('\n'));
   }
   return parts.join('\n\n');
 }
@@ -898,13 +983,65 @@ function toNotion(out: Loose, sources: NotionSource[], props: NotionProps | unde
   });
 }
 
+// Slack の Time（「2026-12-04 16:53:24 JST」）を時刻にする。ほかの書き方なら Date に任せる
+function slackTime(s: unknown): Date | null {
+  const v = sstr(s).trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?\s*JST$/.exec(v);
+  if (m) return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]) - 9, Number(m[5]), Number(m[6] || 0)));
+  const d = v ? new Date(v) : null;
+  return d && !Number.isNaN(d.getTime()) ? d : null;
+}
+const SLACK_LINK = /^https:\/\/[a-z0-9-]+\.(?:enterprise\.)?slack\.com\/archives\/[A-Z0-9]+\/p\d+/;
+// Slack の書き方（<@U…|名前>・<#C…|名前>・<https://…|文字>）を読める形にする。先頭の自分あてのメンションは省く
+function slackText(raw: string, me: string): string {
+  let t = raw.replace(/^\s*>\s?/gm, '').trim();
+  if (/^[UW][A-Z0-9]{6,15}$/.test(me)) t = t.replace(new RegExp(`^<@${me}(?:\\|[^>]*)?>\\s*(?:さん|様)?[\\s、,]*`), '');
+  t = t
+    .replace(/<@[UW][A-Z0-9]+\|([^>]+)>/g, '@$1')
+    .replace(/<@[UW][A-Z0-9]+>/g, '@…')
+    .replace(/<#C[A-Z0-9]+\|([^>]*)>/g, '#$1')
+    .replace(/<(https?:\/\/[^|>]+)\|([^>]+)>/g, '$2')
+    .replace(/<(https?:\/\/[^>]+)>/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return t.slice(0, 300);
+}
+// 自分が書いたものは除く。DM でメンションされたものは両方に出るので1つにする。新しい順
+function toSlack(out: Loose): SlackData {
+  const me = sstr(out && out.me).trim();
+  const seen = new Set<string>();
+  const items: SlackMsg[] = [];
+  for (const [kind, arr] of [['mention', out && out.mentions], ['dm', out && out.dms]] as const) {
+    for (const r of sarr(arr)) {
+      if (!r || typeof r !== 'object') continue;
+      if (me && sstr(r.authorId).trim() === me) continue;
+      const url = SLACK_LINK.test(sstr(r.permalink).trim()) ? sstr(r.permalink).trim() : '';
+      const at = slackTime(r.time);
+      const key = url || `${sstr(r.authorId)}|${sstr(r.time)}|${sstr(r.text).slice(0, 40)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const channel = sstr(r.channel).replace(/\s*\(ID:[^)]*\)\s*$/, '').trim();
+      items.push({
+        kind,
+        channel: kind === 'dm' && /^(DM|Group DM|mpdm)/i.test(channel) ? '' : channel.slice(0, 80),
+        author: sstr(r.author).replace(/<[^>]*>/g, '').replace(/\(ID:[^)]*\)/g, '').trim().slice(0, 60) || '（名前なし）',
+        text: slackText(sstr(r.text), me),
+        at: at ? at.toISOString() : '',
+        url,
+      });
+    }
+  }
+  items.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  return { items };
+}
+
 function sectionError(label: string, part: Loose): ConnError {
   const why = sstr(part && part.error).trim();
   return new ConnError('claude', `${label}を読めませんでした${why ? '：' + why.slice(0, 200) : '。'}`, true);
 }
 
 // ---------- 左の欄：まとめて1回で読み、30分覚えておく ----------
-type LeftValue = CalEvent[] | ChatworkData | NotionList[];
+type LeftValue = CalEvent[] | ChatworkData | NotionList[] | SlackData;
 type LeftResult = DataResult<LeftValue>;
 interface CacheEntry { at: number; result: LeftResult; transient: boolean }
 // kind -> (key -> 結果)。key にアカウントが入るので、切り替えて戻ったときも覚えている結果を使える
@@ -918,9 +1055,10 @@ function leftPlan(profile: Profile, now = new Date()): LeftPlan {
   if (profile.claude !== 'code') return plan;
   const secret = (n: SecretName) => (store.getSecret ? store.getSecret(n, profile.id) : '');
   const active = store.activeProfile().id === profile.id;
-  const shown = (k: 'chatwork' | 'notion') => (profile.left ? profile.left.includes(k) : true);
+  const shown = (k: 'chatwork' | 'notion' | 'slack') => (profile.left ? profile.left.includes(k) : true);
   if (profile.calendar !== false) plan.kinds.calendar = { key: `${profile.id}|${ymdLocal(now)}` };
   if (active && shown('chatwork') && !secret('chatworkToken')) plan.kinds.chatwork = { key: `${profile.id}` };
+  if (active && shown('slack')) plan.kinds.slack = { key: `${profile.id}|${ymdLocal(now)}` };
   if (active && shown('notion') && !secret('notionToken')) {
     const s: NotionSettings = store.notionFor ? store.notionFor(profile.id) : store.get();
     const userId = normalizeId(s.notionUserId);
@@ -967,6 +1105,12 @@ async function fetchLeft(plan: LeftPlan, kinds: LeftKind[]): Promise<Partial<Rec
         } else if (k === 'chatwork') {
           if (part.ok === false) throw sectionError('Chatwork', part);
           out[k] = { ok: true, value: toChatwork(part), via: 'claude', at };
+        } else if (k === 'slack') {
+          if (part.ok === false) throw sectionError('Slack', part);
+          // メンションを探すときに使った ID と、自分の ID として返ってきたものが違えば使わない
+          const used = plan.kinds.slack?.me;
+          if (!used || sstr(part.me).trim() !== used) throw new ConnError('claude', 'Slackの自分のIDを確かめられませんでした。少し待って「左の欄を更新」を押してください。', true);
+          out[k] = { ok: true, value: toSlack(part), via: 'claude', at };
         } else {
           const n = plan.kinds.notion;
           out[k] = { ok: true, value: toNotion(part, n?.sources || [], n?.props), via: 'claude', at };
@@ -1133,8 +1277,8 @@ function authStatus(profileId: string): Promise<ClaudeAuthStatus> {
 
 export {
   authStatus,
-  init, send, stop, newChat, openConversation, codeSessions, usage, answerPermission, binPath, expandHome, envFor, cleanEnv,
+  init, send, stop, newChat, openConversation, codeSessions, usage, models, answerPermission, binPath, expandHome, envFor, cleanEnv,
   left, leftCached, stopLeft, notionFindUser, notionDescribeSource,
 };
 // 試験用
-export const _test = { toEntries, shapeUsage, fromRateEvent, SERVICES, pickServer, normName, toolFullName, calendarInput, notionInput, leftCanonical, leftSchema, leftValidate, leftPrompt, toCalendar, toChatwork, toNotion, ConnError };
+export const _test = { toEntries, shapeUsage, fromRateEvent, SERVICES, pickServer, normName, toolFullName, calendarInput, notionInput, leftCanonical, leftSchema, leftValidate, leftPrompt, toCalendar, toChatwork, toNotion, toSlack, slackInput, ConnError };

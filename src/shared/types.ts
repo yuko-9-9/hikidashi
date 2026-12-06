@@ -102,8 +102,8 @@ export interface ClaudeAuthStatus { ok: boolean; loggedIn: boolean; email: strin
 
 // ---------- claude.ai の画面（claude.ai を開く仕事場） ----------
 export interface WebBounds { x: number; y: number; width: number; height: number }
-export type WebNav = 'back' | 'forward' | 'reload' | 'home';
-export interface WebState { profileId: string; url: string; title: string; loading: boolean; canBack: boolean; canForward: boolean }
+export type WebNav = 'back' | 'forward' | 'reload' | 'home' | 'closePopup';
+export interface WebState { profileId: string; url: string; title: string; loading: boolean; canBack: boolean; canForward: boolean; popup: boolean }
 
 // ---------- 使用状況 ----------
 export interface UsageRow { label: string; percent: number | null; resetsAt: number | null; status?: string; at?: number }

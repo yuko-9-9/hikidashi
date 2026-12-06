@@ -5,6 +5,9 @@ import type { Emit, Ok, WebBounds, WebNav } from '../shared/types';
 
 const HOME = 'https://claude.ai/new';
 const views = new Map<string, WebContentsView>();
+// ログインの小さな窓（Google・Apple）。別の窓にせず、claude.ai の画面の上に重ねる（macOS のフルスクリーンで別の窓を開くと、画面が真っ暗になるため）
+const popups = new Map<string, WebContentsView>();
+const lastBounds = new Map<string, { x: number; y: number; width: number; height: number }>();
 let emit: Emit = () => {};
 let getWin: () => BrowserWindow | null = () => null;
 let shown: string | null = null;
@@ -36,6 +39,7 @@ function state(id: string, v: WebContentsView): void {
     loading: wc.isLoading(),
     canBack: wc.navigationHistory.canGoBack(),
     canForward: wc.navigationHistory.canGoForward(),
+    popup: popups.has(id),
   });
 }
 
@@ -61,29 +65,24 @@ function create(id: string): WebContentsView {
   const wc = v.webContents;
   wc.setWindowOpenHandler(({ url }) => {
     if (isLoginPopup(url)) {
-      // ログインの窓：同じ保存場所で開き、終わると claude.ai に結果が戻る（Node は使わせない）
-      return {
-        action: 'allow',
-        overrideBrowserWindowOptions: {
-          width: 520, height: 700, parent: getWin() || undefined, autoHideMenuBar: true, title: 'claude.ai にログイン',
-          webPreferences: { partition: partitionOf(id), contextIsolation: true, nodeIntegration: false, sandbox: true },
-        },
-      };
+      // ログインの窓：claude.ai の画面の上に重ねて開く。同じ保存場所で、終わると claude.ai に結果が戻る（Node は使わせない）
+      return { action: 'allow', createWindow: (options) => openPopup(id, v, options) };
     }
     if (isClaudeAi(url)) wc.loadURL(url);
     else guard(id, url);
     return { action: 'deny' };
-  });
-  // ログインの窓の中：さらに窓は開かせない。https 以外へは移らせない
-  wc.on('did-create-window', (child) => {
-    child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    child.webContents.on('will-navigate', (e, url) => { if (!/^https:\/\//.test(url)) e.preventDefault(); });
   });
   wc.on('will-navigate', (e, url) => { if (!guard(id, url)) e.preventDefault(); });
   wc.on('will-redirect', (e) => { if (e.isMainFrame && !guard(id, e.url)) e.preventDefault(); });
   for (const ev of ['did-start-loading', 'did-stop-loading', 'did-navigate', 'did-navigate-in-page', 'page-title-updated'] as const) {
     wc.on(ev as 'did-stop-loading', () => state(id, v));
   }
+  // claude.ai の画面が落ちたら（真っ白・真っ黒のまま止まらないよう）知らせて読み直す
+  wc.on('render-process-gone', (_e, d) => {
+    if (d.reason === 'clean-exit') return;
+    emit('web:notice', { profileId: id, message: 'claude.ai の画面が止まったので、読み直しました。' });
+    setTimeout(() => { if (!wc.isDestroyed()) wc.reload(); }, 500);
+  });
   wc.on('did-fail-load', (_e, code, desc, url, isMain) => {
     if (isMain && code !== -3) emit('web:notice', { profileId: id, message: `claude.ai を開けませんでした（${desc || code}）。ネットワークを確かめて「再読み込み」を押してください。` });
     void url;
@@ -92,6 +91,47 @@ function create(id: string): WebContentsView {
   views.set(id, v);
   wc.loadURL(HOME);
   return v;
+}
+
+function openPopup(id: string, parent: WebContentsView, options: Electron.BrowserWindowConstructorOptions): Electron.WebContents {
+  closePopup(id);
+  const pv = new WebContentsView({ webPreferences: { ...(options.webPreferences || {}), contextIsolation: true, nodeIntegration: false, sandbox: true }, webContents: (options as { webContents?: Electron.WebContents }).webContents });
+  const pwc = pv.webContents;
+  // ログインの窓の中：さらに窓は開かせない。https 以外へは移らせない
+  pwc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  pwc.on('will-navigate', (e, url) => { if (!/^https:\/\//.test(url)) e.preventDefault(); });
+  const done = () => {
+    if (popups.get(id) !== pv) return;
+    popups.delete(id);
+    try { getWin()?.contentView.removeChildView(pv); } catch { /* 閉じたあと */ }
+    state(id, parent);
+  };
+  // ページが window.close() を呼んだとき（ログインが終わったとき）。型の定義には無いが届く（Electron 45 で確かめた）
+  (pwc as unknown as NodeJS.EventEmitter).on('close', done);
+  pwc.on('destroyed', done);
+  popups.set(id, pv);
+  const w = getWin();
+  if (w) w.contentView.addChildView(pv);
+  pv.setBounds(popupBounds(lastBounds.get(id)));
+  pv.setVisible(shown === id);
+  state(id, parent);
+  return pwc;
+}
+
+// ログインの窓の場所：claude.ai の画面の真ん中に、幅520・高さ720まで
+function popupBounds(b?: { x: number; y: number; width: number; height: number }) {
+  if (!b) return { x: 0, y: 0, width: 520, height: 720 };
+  const width = Math.min(520, b.width);
+  const height = Math.min(720, b.height);
+  return { x: b.x + Math.round((b.width - width) / 2), y: b.y + Math.round((b.height - height) / 2), width, height };
+}
+
+function closePopup(id: string): void {
+  const pv = popups.get(id);
+  if (!pv) return;
+  popups.delete(id);
+  try { getWin()?.contentView.removeChildView(pv); } catch { /* 閉じたあと */ }
+  try { pv.webContents.close(); } catch { /* 閉じたあと */ }
 }
 
 const clean = (b: WebBounds) => ({
@@ -109,8 +149,18 @@ export function show(id: string, bounds: WebBounds): Ok {
   if (!v) v = create(id);
   if (!w.contentView.children.includes(v)) w.contentView.addChildView(v);
   for (const [other, ov] of views) if (other !== id) ov.setVisible(false);
-  v.setBounds(clean(bounds));
+  for (const [other, pv] of popups) if (other !== id) pv.setVisible(false);
+  const b = clean(bounds);
+  lastBounds.set(id, b);
+  v.setBounds(b);
   v.setVisible(true);
+  const pv = popups.get(id);
+  if (pv) {
+    // ログインの窓は、claude.ai の画面より上に置き直す
+    try { w.contentView.addChildView(pv); } catch { /* 閉じたあと */ }
+    pv.setBounds(popupBounds(b));
+    pv.setVisible(true);
+  }
   shown = id;
   state(id, v);
   return { ok: true };
@@ -118,6 +168,7 @@ export function show(id: string, bounds: WebBounds): Ok {
 
 export function hide(): Ok {
   for (const v of views.values()) v.setVisible(false);
+  for (const v of popups.values()) v.setVisible(false);
   shown = null;
   return { ok: true };
 }
@@ -130,11 +181,13 @@ export function nav(id: string, action: WebNav): Ok {
   else if (action === 'forward' && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
   else if (action === 'reload') wc.reload();
   else if (action === 'home') wc.loadURL(HOME);
+  else if (action === 'closePopup') { closePopup(id); state(id, v); }
   return { ok: true };
 }
 
 // 外した仕事場：開いている画面を閉じ、その仕事場の claude.ai のログイン情報（保存場所）も消す
 export async function forget(id: string): Promise<void> {
+  closePopup(id);
   const v = views.get(id);
   if (v) {
     views.delete(id);
@@ -147,6 +200,7 @@ export async function forget(id: string): Promise<void> {
 
 // 窓を閉じたら作り直す（views は窓といっしょに消える）
 export function reset(): void {
+  for (const id of [...popups.keys()]) closePopup(id);
   for (const v of views.values()) { try { v.webContents.close(); } catch { /* 閉じたあと */ } }
   views.clear();
   shown = null;

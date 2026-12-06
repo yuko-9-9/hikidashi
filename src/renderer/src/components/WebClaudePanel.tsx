@@ -43,7 +43,7 @@ export function WebClaudePanel({ active, visible, profile, onUseCode }: { active
   }, [active, visible, profile.id]);
 
   const loginPage = !!st && /^https:\/\/claude\.ai\/(login|magic-link|signup)/.test(st.url);
-  const nav = (a: 'back' | 'forward' | 'reload' | 'home') => { setNotice(''); desk().web.nav(profile.id, a); };
+  const nav = (a: 'back' | 'forward' | 'reload' | 'home' | 'closePopup') => { setNotice(''); desk().web.nav(profile.id, a); };
 
   return (
     <section className={`panel${active ? ' on' : ''}`} id="p-claude-web" role="tabpanel" aria-labelledby="tab-claude">
@@ -53,6 +53,7 @@ export function WebClaudePanel({ active, visible, profile, onUseCode }: { active
         <button className="btn small" type="button" onClick={() => nav('reload')}>再読み込み</button>
         <button className="btn small" type="button" onClick={() => nav('home')}>新しいチャット</button>
         <span className="web-title">{st ? (st.loading ? '読み込み中…' : st.title || 'claude.ai') : 'claude.ai を開いています…'}</span>
+        {st?.popup && <button className="btn small primary" type="button" onClick={() => nav('closePopup')}>ログインの画面を閉じる</button>}
         <span className="spacer" />
         <AcctChip text={(k, p) => `${k}のclaude.ai${p && p.name !== k ? `（${p.name}）` : ''}`} />
       </div>
@@ -66,7 +67,7 @@ export function WebClaudePanel({ active, visible, profile, onUseCode }: { active
         <div className="web-hint" role="status">
           {notice && <p className="err">{notice}</p>}
           {loginPage && (
-            <p>{`「${profile.name}」で使うアカウントでログインします。「Google で続ける」「Apple で続ける」は小さな窓が開きます（Google に断られることがあります）。そのときは、メールアドレスを入れて「メールで続ける」→ 届いたメールの「Sign in with Claude.ai」をスマホかブラウザで開く → 出た確認コードをこの画面に入れます。ログインはこの仕事場だけに残り、ほかの仕事場やブラウザとは混ざりません。`}</p>
+            <p>{`「${profile.name}」で使うアカウントでログインします。「Google で続ける」「Apple で続ける」は、この画面の上にログインの画面が重なって開きます（Google に断られることがあります。やめるときは上の「ログインの画面を閉じる」）。そのときは、メールアドレスを入れて「メールで続ける」→ 届いたメールの「Sign in with Claude.ai」をスマホかブラウザで開く → 出た確認コードをこの画面に入れます。ログインはこの仕事場だけに残り、ほかの仕事場やブラウザとは混ざりません。`}</p>
           )}
         </div>
       )}

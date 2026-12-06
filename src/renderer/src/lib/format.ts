@@ -52,3 +52,18 @@ export function autosize(t: HTMLTextAreaElement | null): void {
   t.style.height = 'auto';
   t.style.height = `${Math.min(t.scrollHeight, 200)}px`;
 }
+
+// Slack のリアクションの名前を絵文字にする（よく使うものだけ。知らないものとワークスペース独自のものは :名前: のまま）
+const EMOJI: Record<string, string> = {
+  '+1': '👍', thumbsup: '👍', '-1': '👎', eyes: '👀', pray: '🙏', bow: '🙇', 'man-bowing': '🙇‍♂️', 'woman-bowing': '🙇‍♀️',
+  ok: '🆗', ok_hand: '👌', ok_woman: '🙆‍♀️', ok_man: '🙆‍♂️', 'man-gesturing-ok': '🙆‍♂️', 'woman-gesturing-ok': '🙆‍♀️',
+  white_check_mark: '✅', heavy_check_mark: '✔️', ballot_box_with_check: '☑️', tada: '🎉', clap: '👏', raised_hands: '🙌',
+  joy: '😂', smile: '😄', smiley: '😃', laughing: '😆', sweat_smile: '😅', blush: '😊', relaxed: '☺️', grinning: '😀', innocent: '😇',
+  heart: '❤️', sob: '😭', cry: '😢', thinking_face: '🤔', fire: '🔥', sparkles: '✨', star: '⭐', muscle: '💪', '100': '💯',
+  bulb: '💡', memo: '📝', rocket: '🚀', wave: '👋', exclamation: '❗', question: '❓', warning: '⚠️', x: '❌', o: '⭕',
+  hugging_face: '🤗', sunglasses: '😎', scream: '😱', confused: '😕', bangbang: '‼️', point_up: '☝️', handshake: '🤝',
+};
+export const emojiOf = (name: string): string => {
+  const n = String(name || '').replace(/::skin-tone-\d$/, '');
+  return EMOJI[n] || `:${n}:`;
+};

@@ -108,6 +108,34 @@ END:VCALENDAR`;
   await assert.rejects(data.calendar(''), (e: data.DataError) => e.code === 'not_configured');
   await assert.rejects(data.notionTasks('', 'x', [], props), (e: data.DataError) => e.code === 'not_configured');
 
+  // 覗き見：予定の説明の HTML をただの文に、Chatwork の本文は改行を残す、Notion のブロックを文に
+  assert.strictEqual(data.plainText('<p>議題</p><ul><li>見積</li><li>日程 &amp; 場所</li></ul><br>以上'), '議題\n・見積\n・日程 & 場所\n\n以上');
+  assert.strictEqual(data.plainText('<b>x</b>a'), 'xa', 'タグは外す（中身は文として残る）');
+  assert.strictEqual(data.peekChatworkBody('[To:123]鳴海さん\n[info][title]確認[/title]資料を見る[/info]\n[rp aid=1 to=2-3]了解'), '鳴海さん\n\n確認\n資料を見る\n\n↩ 了解');
+  const doc = data.blocksToText([
+    { type: 'heading_2', heading_2: { rich_text: [{ plain_text: '背景' }] } },
+    { type: 'paragraph', paragraph: { rich_text: [{ plain_text: '一段目' }] } },
+    { type: 'to_do', to_do: { rich_text: [{ plain_text: '確認する' }], checked: true } },
+    { type: 'numbered_list_item', numbered_list_item: { rich_text: [{ plain_text: 'A' }] } },
+    { type: 'numbered_list_item', numbered_list_item: { rich_text: [{ plain_text: 'B' }] }, has_children: true },
+    { type: 'divider', divider: {} },
+  ]);
+  assert.strictEqual(doc.text, '## 背景\n一段目\n- [x] 確認する\n1. A\n2. B\n---');
+  assert.strictEqual(doc.nested, true, '入れ子があることを知らせる');
+  global.fetch = async (input) => {
+    const url = String(input);
+    if (url.includes('/rooms/42/messages?force=1')) return new Response(JSON.stringify(Array.from({ length: 35 }, (_, i) => ({ message_id: String(i), account: { name: `人${i}` }, body: `本文${i}`, send_time: 1796366492 + i }))), { status: 200 });
+    if (url.includes('/blocks/')) return new Response(JSON.stringify({ results: [{ type: 'paragraph', paragraph: { rich_text: [{ plain_text: 'こんにちは' }] } }], has_more: false }), { status: 200 });
+    throw new Error('unexpected ' + url);
+  };
+  const msgs = await data.chatworkMessages('token', 42);
+  assert.strictEqual(msgs.messages?.length, 30, '新しい30件だけ');
+  assert.strictEqual(msgs.messages?.[29].author, '人34', '古い順で、最後が新しい');
+  assert.strictEqual(msgs.more, true);
+  await assert.rejects(data.chatworkMessages('token', -1), (e: data.DataError) => e.code === 'bad_config');
+  const pg = await data.notionPage('token', 'https://www.notion.so/x-0123456789abcdef0123456789abcdef');
+  assert.strictEqual(pg.text, 'こんにちは');
+
   global.fetch = realFetch;
   console.log('ok: すべての試験に通りました');
 })().catch((e) => { console.error(e); process.exit(1); });

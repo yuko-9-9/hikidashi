@@ -14,7 +14,7 @@ import * as terms from './terms';
 import * as muse from './muse';
 import * as history from './history';
 import * as appinfo from './appinfo';
-import type { DataResult, Emit, InvokeMap, LoadOpts, Ok, SecretName, SendMap, SlackData, Wrapped } from '../shared/types';
+import type { DataResult, Emit, InvokeMap, LoadOpts, Ok, PeekData, SecretName, SendMap, SlackData, Wrapped } from '../shared/types';
 
 // しごと机は1つだけ開く。デスクトップのアイコンをもう一度押したときは、開いているウインドウを前に出す
 const gotLock = app.requestSingleInstanceLock();
@@ -235,6 +235,28 @@ function registerIpc(): void {
 
   handle('open:external', (url) => { if (isHttps(url)) shell.openExternal(url); });
   handle('icon:get', (key) => icons.get(key));
+  // 覗き見：左の欄の項目の中身を読む（読むだけ。Chatwork は既読にしない）
+  handle('peek:get', (req) => wrap(async (): Promise<PeekData> => {
+    const fail = (code: string, message: string) => Object.assign(new Error(message), { code });
+    if (!req || typeof req !== 'object') throw fail('bad_config', '読むものの指定が正しくありません。');
+    if (req.kind === 'cw-room') {
+      const token = store.getSecret('chatworkToken', store.activeProfile().id);
+      if (!token) throw fail('not_configured', 'Chatwork の APIトークンが入っていないので、ここでは中身を読めません。設定の「この仕事場の左の欄」でトークンを入れると読めるようになります。');
+      return data.chatworkMessages(token, Number(req.roomId));
+    }
+    if (req.kind === 'notion') {
+      if (!isHttps(req.url)) throw fail('bad_config', 'このタスクにはページのリンクがありません。');
+      const pid = typeof req.profileId === 'string' && req.profileId ? req.profileId : store.activeProfile().id;
+      const token = store.getSecret('notionToken', pid);
+      if (token) return data.notionPage(token, req.url);
+      return claude.peekNotion(pid, req.url);
+    }
+    if (req.kind === 'slack-thread') {
+      if (!isHttps(req.url)) throw fail('bad_config', 'このメッセージにはリンクがありません。');
+      return claude.peekSlackThread(typeof req.profileId === 'string' ? req.profileId : undefined, req.url);
+    }
+    throw fail('bad_config', '読むものの指定が正しくありません。');
+  }));
   handle('open:app', (target, url) => openApp(target, typeof url === 'string' ? url : ''));
 
   handle('term:start', (id, opts) => terms.start(id, opts));

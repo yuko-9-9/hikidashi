@@ -69,7 +69,8 @@ export interface Ok { ok: boolean; message?: string }
 export type Wrapped<T> = { ok: true; value: T } | { ok: false; code: string; message: string };
 
 // ---------- 左の欄 ----------
-export interface CalEvent { title: string; allDay: boolean; start: string; end: string | null; location: string; join: string; src?: string }
+// desc：予定の説明（HTML のタグは除いた文。覗き見の画面に出す）
+export interface CalEvent { title: string; allDay: boolean; start: string; end: string | null; location: string; join: string; src?: string; desc?: string }
 // 予定の取り込み先ごとの状態（src は 'ical:<id>' か 'claude:<仕事場のid>'）
 export interface CalSourceView {
   src: string;
@@ -87,8 +88,10 @@ export interface CwTask { id: number; body: string; roomId?: number; roomName: s
 export interface ChatworkData { rooms: CwRoom[]; tasks: CwTask[]; unreadTotal: number }
 export interface NotionTask { title: string; status: string; due: string; url: string }
 export interface NotionList { id: string; name: string; items?: NotionTask[]; error?: string }
-// Slack：今日の自分あて（メンションと DM・グループDM）。channel は DM のとき空
-export interface SlackMsg { kind: 'mention' | 'dm'; channel: string; author: string; text: string; at: string; url: string }
+// Slack：今日の自分あて（メンションと DM・グループDM）と、アクティビティ（自分が入っているスレッドの返信・自分の投稿へのリアクション）
+//   channel は DM のとき空。reaction のときは、author にリアクションを付けた人、text に自分の投稿、react に中身
+export interface SlackReact { emoji: string; count: number; users: string[] }
+export interface SlackMsg { kind: 'mention' | 'dm' | 'thread' | 'reaction'; channel: string; author: string; text: string; at: string; url: string; react?: SlackReact[] }
 export interface SlackData { items: SlackMsg[] }
 export type Via = 'token' | 'claude' | 'ical';
 interface DataMeta { via?: Via; at?: number; profileId?: string }
@@ -96,6 +99,22 @@ export type DataResult<T> =
   | ({ ok: true; value: T } & DataMeta)
   | ({ ok: false; code?: string; message: string; transient?: boolean } & DataMeta);
 export interface LoadOpts { force?: boolean }
+
+// ---------- 覗き見（左の欄の項目を、アプリを開かずにその場で読む） ----------
+//   cw-room：Chatwork のチャットの最近のメッセージ（APIトークンで読む。既読にはしない）
+//   notion：Notion のページの中身（連携トークンか、その仕事場の Claude のコネクタで読む）
+//   slack-thread：Slack のメッセージのスレッド（その仕事場の Claude のコネクタで読む）
+// profileId：その項目を読んだ仕事場（会社の情報は会社の Claude で読むため）
+export type PeekReq =
+  | { kind: 'cw-room'; roomId: number }
+  | { kind: 'notion'; url: string; profileId?: string }
+  | { kind: 'slack-thread'; url: string; profileId?: string };
+export interface PeekMsg { author: string; at: string; text: string }
+// text：本文（Markdown に近い書き方。見出し #・箇条書き -・チェック - [ ]）。messages：メッセージの並び（古い順）
+export interface PeekData { text?: string; messages?: PeekMsg[]; via: Via; more?: boolean }
+
+// 左の欄の見出しのアイコン。url は data: の URL（読めなければ空で、why にその理由）
+export interface IconResult { url: string; why: string }
 
 // ---------- Mac の「メモ」 ----------
 export interface MemoItem { id: string; name: string; mod: string; folder: string }
@@ -227,8 +246,10 @@ export interface InvokeMap {
   'notion:findUser': { args: [email: string]; ret: Wrapped<{ id: string; name: string }> };
   'notion:describeSource': { args: [input: string]; ret: Wrapped<NotionSource> };
   'open:external': { args: [url: string]; ret: void };
-  // 左の欄の見出しのアイコン（そのサービスのサイトのアイコン。data: の URL、読めなければ空）
-  'icon:get': { args: [key: RailKey]; ret: string };
+  // 左の欄の見出しのアイコン（Mac のそのアプリのアイコンか、サイトのアイコン）
+  'icon:get': { args: [key: RailKey]; ret: IconResult };
+  // 覗き見：左の欄の項目の中身を読む（読むだけ）
+  'peek:get': { args: [req: PeekReq]; ret: Wrapped<PeekData> };
   // アプリで開く：gcal は Google Chrome で Googleカレンダー、slack・notion はそのアプリ（無ければブラウザ）
   'open:app': { args: [target: 'gcal' | 'slack' | 'notion', url?: string]; ret: Ok };
   'term:start': { args: [id: TermId, opts: TermStartOpts]; ret: Ok & { already?: boolean } };
@@ -371,4 +392,5 @@ export interface Desk {
   openExternal: Invoker<'open:external'>;
   openApp: Invoker<'open:app'>;
   icon: Invoker<'icon:get'>;
+  peek: Invoker<'peek:get'>;
 }

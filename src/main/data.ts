@@ -1,6 +1,6 @@
 // 左の欄のデータ。Claude を通さず、各サービスの鍵で直接読む。
 import ical, { type CalendarResponse, type VEvent } from 'node-ical';
-import type { CalEvent, ChatworkData, CwRoom, CwTask, NotionList, NotionProps, NotionSource, NotionTask } from '../shared/types';
+import type { CalEvent, ChatworkData, CwRoom, CwTask, NotionList, NotionProps, NotionSource, NotionTask, PeekData, PeekMsg } from '../shared/types';
 
 export class DataError extends Error {
   code: string;
@@ -11,6 +11,20 @@ const TIMEOUT = 20000;
 const pad = (n: number) => String(n).padStart(2, '0');
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const text = (v: unknown): string => (typeof v === 'string' ? v : (v && typeof (v as { val?: unknown }).val === 'string' ? (v as { val: string }).val : ''));
+
+// 予定の説明などに入っている HTML を、ただの文にする（改行は残す）。画面には React の {} で文として入れる
+export function plainText(raw: unknown, max = 2000): string {
+  return String(raw || '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(?:p|div|li|h[1-6])>/gi, '\n')
+    .replace(/<li[^>]*>/gi, '・')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, max);
+}
 
 async function request(url: string, opts: RequestInit, label: string): Promise<Response> {
   let res: Response;
@@ -80,6 +94,7 @@ export function eventsForDay(parsed: CalendarResponse | null | undefined, now = 
         end: i.end ? i.end.toISOString() : null,
         location: text(src.location).trim(),
         join: meet || zoom,
+        desc: plainText(desc),
       });
     }
   }
@@ -121,6 +136,40 @@ export async function chatwork(token: string): Promise<ChatworkData> {
     }))
     .sort((a, b) => (a.limit || Infinity) - (b.limit || Infinity));
   return { rooms: unread, tasks: taskList, unreadTotal: roomList.reduce((s, r) => s + (r.unread_num || 0), 0) };
+}
+
+// 覗き見に出すメッセージの本文。Chatwork の書き方（[To:…]・[info] など）を外し、改行は残す
+export function peekChatworkBody(body: unknown): string {
+  return String(body || '')
+    .replace(/\[(?:To|piconname|picon):[^\]]*\]/g, '')
+    .replace(/\[rp [^\]]*\]/g, '↩ ')
+    .replace(/\[qtmeta[^\]]*\]/g, '')
+    .replace(/\[qt\]/g, '\n〔引用〕').replace(/\[\/qt\]/g, '\n')
+    .replace(/\[title\]/g, '').replace(/\[\/title\]/g, '\n')
+    .replace(/\[\/?info\]/g, '\n').replace(/\[\/?code\]/g, '\n').replace(/\[hr\]/g, '\n―――\n')
+    .replace(/\[download:[^\]]*\]([^[]*)\[\/download\]/g, '〔ファイル〕$1')
+    .replace(/\[(?:dtext|preview|deleted)[^\]]*\]/g, '')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+const PEEK_CW_MAX = 30;
+// チャットの最近のメッセージ（最大100件を読み、新しい30件を古い順に）。読むだけで、既読にはしない（既読にするのは別の窓口）
+export async function chatworkMessages(token: string, roomId: number): Promise<PeekData> {
+  if (!token) throw new DataError('not_configured', 'ChatworkのAPIトークンが未設定です。');
+  const id = Math.trunc(Number(roomId));
+  if (!(id > 0)) throw new DataError('bad_config', 'チャットの指定が正しくありません。');
+  const headers = { 'X-ChatWorkToken': token, Accept: 'application/json' };
+  const j = await json(`${CW}/rooms/${id}/messages?force=1`, { headers }, 'Chatwork');
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const all: any[] = Array.isArray(j) ? j : [];
+  const messages: PeekMsg[] = all.slice(-PEEK_CW_MAX).map((m) => ({
+    author: String((m && m.account && m.account.name) || '（名前なし）').slice(0, 60),
+    at: m && m.send_time ? new Date(Number(m.send_time) * 1000).toISOString() : '',
+    text: peekChatworkBody(m && m.body).slice(0, 4000),
+  }));
+  return { messages, via: 'token', more: all.length > PEEK_CW_MAX };
 }
 
 // ---------- Notion（連携トークン） ----------
@@ -177,6 +226,49 @@ export async function notionTasks(token: string, userId: string, sources: Notion
       return { id: src.id, name: src.name, error: msg };
     }
   }));
+}
+
+// ページの中身（いちばん上の段のブロック）を、Markdown に近い書き方の文にする。入れ子の中身は読まない（Notion で見る）
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function blocksToText(blocks: any[]): { text: string; nested: boolean } {
+  const lines: string[] = [];
+  let nested = false;
+  let n = 0;
+  for (const b of Array.isArray(blocks) ? blocks : []) {
+    if (!b || typeof b !== 'object') continue;
+    const t = b.type;
+    const v = (b[t] || {}) as { rich_text?: unknown; checked?: boolean; title?: string; url?: string; caption?: unknown };
+    const rt = plain(v.rich_text);
+    if (b.has_children) nested = true;
+    if (t !== 'numbered_list_item') n = 0;
+    switch (t) {
+      case 'paragraph': lines.push(rt); break;
+      case 'heading_1': lines.push(`# ${rt}`); break;
+      case 'heading_2': lines.push(`## ${rt}`); break;
+      case 'heading_3': case 'heading_4': lines.push(`### ${rt}`); break;
+      case 'bulleted_list_item': case 'toggle': lines.push(`- ${rt}`); break;
+      case 'numbered_list_item': n += 1; lines.push(`${n}. ${rt}`); break;
+      case 'to_do': lines.push(`- [${v.checked ? 'x' : ' '}] ${rt}`); break;
+      case 'quote': case 'callout': lines.push(`> ${rt}`); break;
+      case 'code': lines.push('```', rt, '```'); break;
+      case 'divider': lines.push('---'); break;
+      case 'child_page': lines.push(`〔ページ〕${v.title || ''}`); break;
+      case 'child_database': lines.push(`〔データベース〕${v.title || ''}`); break;
+      case 'table': lines.push('〔表〕（Notion で見てください）'); break;
+      case 'image': case 'file': case 'pdf': case 'video': case 'audio': lines.push(`〔${t === 'image' ? '画像' : 'ファイル'}〕${plain(v.caption)}`); break;
+      case 'bookmark': case 'embed': case 'link_preview': lines.push(`〔リンク〕${typeof v.url === 'string' ? v.url : ''}`); break;
+      default: if (rt) lines.push(rt);
+    }
+  }
+  return { text: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim(), nested };
+}
+export async function notionPage(token: string, pageUrl: string): Promise<PeekData> {
+  if (!token) throw new DataError('not_configured', 'Notionの連携トークンが未設定です。');
+  const id = normalizeId(pageUrl);
+  if (!id) throw new DataError('bad_config', 'ページの指定が正しくありません。');
+  const j = await json(`${NOTION}/blocks/${id}/children?page_size=100`, { headers: notionHeaders(token) }, 'Notion');
+  const { text: body, nested } = blocksToText((j && j.results) || []);
+  return { text: body.slice(0, 20000), via: 'token', more: !!(j && j.has_more) || nested };
 }
 
 export async function notionFindUser(token: string, email: string): Promise<{ id: string; name: string }> {

@@ -17,10 +17,28 @@ import type { MuseHandle } from './components/MusePanel';
 import { UsagePopover } from './components/UsagePopover';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { MemoModal } from './components/MemoModal';
+import { PeekModal } from './components/PeekModal';
+import type { Peek } from './components/PeekModal';
 import { XTerm } from './components/XTerm';
 import type { TermHandle } from './components/XTerm';
 
 type Tab = 'claude' | 'web' | 'muse' | 'login';
+// その仕事場で出すタブ：Claude Code の仕事場は「Claude Code」（出す設定のとき）と「claude.ai」、claude.ai の画面の仕事場は「claude.ai」。個人は「Muse Code」も
+function tabsOf(p: Profile): Tab[] {
+  const chat = p.claude !== 'web' && p.chat !== false;
+  return [...(chat ? ['claude' as Tab] : []), 'web', ...(p.muse ? ['muse' as Tab] : [])];
+}
+// 仕事場ごとのタブを、この Mac のこの画面に覚えておく（設定ファイルには書かない）
+const TABS_KEY = 'shigoto.tabs';
+function readTabs(): Record<string, Tab> {
+  try {
+    const j = JSON.parse(localStorage.getItem(TABS_KEY) || '{}');
+    const out: Record<string, Tab> = {};
+    if (j && typeof j === 'object') for (const [k, v] of Object.entries(j)) if (v === 'claude' || v === 'web' || v === 'muse') out[k] = v;
+    return out;
+  } catch { return {}; }
+}
+function keepTabs(t: Record<string, Tab>): void { try { localStorage.setItem(TABS_KEY, JSON.stringify(t)); } catch { /* 覚えられなくても動く */ } }
 type Res = { text: string; err?: boolean };
 
 // Claude に添える「今日の情報」。予定は、仕事場と同じ種類（会社なら会社）の取り込み先のものだけ添える
@@ -62,8 +80,9 @@ function contextFrom(left: LeftData, kind: AccountKind): string {
   return lines.length > 1 ? lines.join('\n') : '';
 }
 
-// 明るい表示・暗い表示の切り替え。押すたびに、今と逆の表示にする（Mac の設定に合わせるのは設定の「画面の色」から）
-function ThemeButton({ mode, onSet }: { mode: ThemeMode; onSet(m: ThemeMode): void }) {
+// 明るい表示・暗い表示の切り替え。「明るい」「暗い」の2つのボタンで、いまの表示の方が押されている
+// （Mac の設定に合わせるのは、設定の「見た目」から）
+function ThemeSwitch({ mode, onSet }: { mode: ThemeMode; onSet(m: ThemeMode): void }) {
   const mq = typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   const [dark, setDark] = useState(() => !!mq?.matches);
   useEffect(() => {
@@ -73,13 +92,12 @@ function ThemeButton({ mode, onSet }: { mode: ThemeMode; onSet(m: ThemeMode): vo
     mq.addEventListener('change', on);
     return () => mq.removeEventListener('change', on);
   }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
-  const label = dark ? '明るい表示にする' : '暗い表示にする';
+  const sys = mode === 'system' ? '（いまは Mac の設定に合わせています）' : '';
   return (
-    <button className="btn icon-btn" type="button" aria-label={label} title={`${label}（いま：${mode === 'system' ? 'Macの設定に合わせる' : dark ? '暗い表示' : '明るい表示'}）`} onClick={() => onSet(dark ? 'light' : 'dark')}>
-      {dark
-        ? <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="3.6" fill="none" stroke="currentColor" strokeWidth="1.7" /><path d="M10 2v2.2M10 15.8V18M2 10h2.2M15.8 10H18M4.3 4.3l1.6 1.6M14.1 14.1l1.6 1.6M4.3 15.7l1.6-1.6M14.1 5.9l1.6-1.6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg>
-        : <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M15.6 12.4A6.4 6.4 0 0 1 7.6 4.4a6.4 6.4 0 1 0 8 8Z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" /></svg>}
-    </button>
+    <span className="theme-seg" role="group" aria-label="画面の明るさ">
+      <button type="button" aria-pressed={!dark} title={`明るい表示にします${!dark ? sys : ''}`} onClick={() => onSet('light')}>明るい</button>
+      <button type="button" aria-pressed={dark} title={`暗い表示にします${dark ? sys : ''}`} onClick={() => onSet('dark')}>暗い</button>
+    </span>
   );
 }
 
@@ -125,7 +143,12 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
   const left = useLeftData(settingsRef);
   const account = useMemo(() => makeAccount(settings), [settings]);
   const [now, setNow] = useState(() => new Date());
-  const [tab, setTab] = useState<Tab>('claude');
+  // 開いているタブは仕事場ごとに覚える（会社と個人を行き来しても、戻ったら前のタブのまま）。開き直しても残す
+  const tabByWs = useRef<Record<string, Tab>>(readTabs());
+  const [tab, setTab] = useState<Tab>(() => tabByWs.current[settings.activeProfile] || 'claude');
+  // 仕事場ごとの、Claude Code のタブで開いていた会話（戻ったら同じ会話を開き直す）
+  const convByWs = useRef<Record<string, string>>({});
+  const [peek, setPeek] = useState<Peek | null>(null);
   const [loginShown, setLoginShown] = useState(false);
   const [loginHint, setLoginHint] = useState('');
   const [drawer, setDrawer] = useState(false);
@@ -147,7 +170,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
   const museOn = !!ws?.muse;
   // その仕事場で出すタブ：Claude Code の仕事場は「Claude Code」（出す設定のとき）と「claude.ai」、claude.ai の画面の仕事場は「claude.ai」。個人は「Muse Code」も
   const chatOn = !web && ws?.chat !== false;
-  const tabs: Tab[] = [...(chatOn ? ['claude' as Tab] : []), 'web', ...(museOn ? ['muse' as Tab] : [])];
+  const tabs: Tab[] = ws ? tabsOf(ws) : ['web'];
   const tabsKey = tabs.join(',');
   useEffect(() => { if (tab !== 'login' && !tabs.includes(tab)) setTab(tabs[0]); }, [tabsKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -247,6 +270,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
   // タブを替えたら、その欄の入力か端末にフォーカスを移す
   const selectTab = (t: Tab) => {
     setTab(t);
+    if (t !== 'login') { tabByWs.current[settingsRef.current?.activeProfile || ''] = t; keepTabs(tabByWs.current); }
     if (t === 'muse') museRef.current?.focusView();
     if (t === 'login') setTimeout(() => { loginRef.current?.refit(); loginRef.current?.focus(); }, 0);
   };
@@ -260,16 +284,29 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
   };
 
   const changeProfile = async (id: string) => {
+    // いまの仕事場のタブと会話を覚えておく
+    const from = settingsRef.current?.activeProfile || '';
+    if (from) {
+      if (tab !== 'login') tabByWs.current[from] = tab;
+      convByWs.current[from] = claudeRef.current?.currentId() || '';
+      keepTabs(tabByWs.current);
+    }
     const s = await save({ activeProfile: id });
     settingsRef.current = s;
     apply(s);
     setWho('');
-    // アカウントを替えたら、Claude 欄は新しい会話から。使用状況もそのアカウントで取り直す
-    await claudeRef.current?.reset();
-    setUsageEpoch((e) => e + 1);
     const p = s.profiles.find((x) => x.id === s.activeProfile);
+    // 行き先の仕事場で前に開いていたタブに戻す（その仕事場に無いタブなら最初のタブ）
+    if (p) {
+      const list = tabsOf(p);
+      const back = tabByWs.current[p.id];
+      setTab(back && list.includes(back) ? back : list[0]);
+    }
+    // Claude Code のタブは、その仕事場で前に開いていた会話に戻す（無ければ新しい会話）。使用状況もそのアカウントで取り直す
+    const conv = p ? convByWs.current[p.id] : '';
+    if (conv) await claudeRef.current?.restore(conv); else await claudeRef.current?.reset();
+    setUsageEpoch((e) => e + 1);
     left.switchAccount(p ? p.name : '');
-    // その仕事場に無いタブを開いていたら、最初のタブにする（上の tabs の効果で）
   };
 
   // 会社か個人の仕事場を足して、そこに切り替える
@@ -299,12 +336,13 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
   const closeLogin = async () => { await loginRef.current?.kill(); setLoginShown(false); selectTab(tabs[0]); };
 
   const applyAndKeep = (s: PublicSettings) => { settingsRef.current = s; apply(s); };
+  const closePeek = useCallback(() => setPeek(null), []);
 
   const cwVal = showCw ? left.cw.value : null;
   const notionVal = showNotion ? left.notion.value : null;
   const counts = {
     cal: left.cal.value ? left.cal.value.events.length : '–',
-    slack: showSlack && left.slack.value ? left.slack.value.items.length : '–',
+    slack: showSlack && left.slack.value ? left.slack.value.items.filter((m) => m.kind === 'mention' || m.kind === 'dm').length : '–',
     cw: cwVal ? cwVal.unreadTotal : '–',
     task: notionVal || cwVal
       ? (notionVal || []).reduce((n, x) => n + (x.items ? x.items.length : 0), 0) + (cwVal ? cwVal.tasks.length : 0)
@@ -351,7 +389,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
               </label>
             )}
             <span className="account-who">{who}</span>
-            <ThemeButton mode={settings.theme || 'system'} onSet={async (m) => applyAndKeep(await save({ theme: m }))} />
+            <ThemeSwitch mode={settings.theme || 'system'} onSet={async (m) => applyAndKeep(await save({ theme: m }))} />
             <button className="btn" type="button" title="Macの「メモ」アプリのメモを見る・書く" onClick={() => setMemoOpen(true)}>メモ</button>
             <button className="btn" id="usage-btn" type="button" aria-expanded={usageOpen} aria-controls="usage-pop" onClick={() => setUsageOpen((o) => !o)}>使用状況</button>
             <button className="btn" type="button" onClick={() => openSettings()}>設定</button>
@@ -368,7 +406,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
         <UsagePopover open={usageOpen} onClose={() => setUsageOpen(false)} epoch={usageEpoch} />
 
         <div className="body" style={{ gridTemplateColumns: railOpen ? `${railW}px 1fr` : '1fr' }}>
-          {railOpen && <Rail left={left} now={now} onSettings={openSettings} onClose={() => toggleRail(false)} folded={folded} onFold={toggleFold} />}
+          {railOpen && <Rail left={left} now={now} onSettings={openSettings} onClose={() => toggleRail(false)} folded={folded} onFold={toggleFold} onPeek={setPeek} />}
           {railOpen && (
             <div className="rail-resizer" role="separator" aria-orientation="vertical" aria-label="左の欄の幅" aria-valuenow={railW} aria-valuemin={220} aria-valuemax={600}
               tabIndex={0} title="ドラッグで幅を変えます（ダブルクリックで元の幅）" style={{ left: railW - 3 }}
@@ -399,7 +437,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
               onShareCtx={async (on) => applyAndKeep(await save({ shareCtx: on }))}
               onOpenWeb={() => { if (ws) { desk().web.nav(ws.id, 'recents'); selectTab('web'); } }}
               onWs={async (patch) => applyAndKeep(await save({ profiles: settings.profiles.map((p) => (p.id === settings.activeProfile ? { ...p, ...patch } : p)) }))} />
-            {ws && <WebClaudePanel active={tab === 'web'} visible={!drawer && !usageOpen && !resizing && !memoOpen && !tip} profile={ws} onUseCode={() => useCode(ws)} />}
+            {ws && <WebClaudePanel active={tab === 'web'} visible={!drawer && !usageOpen && !resizing && !memoOpen && !tip && !peek} profile={ws} onUseCode={() => useCode(ws)} />}
             <MusePanel ref={museRef} active={tab === 'muse' && museOn} museOn={museOn} settings={settings} onShowMe={() => { if (museOn) selectTab('muse'); }}
               onPrefs={async (p) => {
                 applyAndKeep(await save(p));
@@ -419,6 +457,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
         </div>
       </div>
       <MemoModal open={memoOpen} onClose={() => setMemoOpen(false)} />
+      <PeekModal peek={peek} settings={settings} onClose={closePeek} onSettings={(sec) => { setPeek(null); openSettings(sec); }} />
       <SettingsDrawer open={drawer} focus={drawerFocus} onClose={() => setDrawer(false)} settings={settings} save={save} apply={applyAndKeep}
         viaClaudeNotion={left.viaClaude('notion')} onLogin={openLogin}
         onReloadNotion={() => left.loadNotion()} onLoadAll={() => left.loadAll()} onLoadCalendar={() => left.loadCalendar()} onRelaunch={relaunch} />

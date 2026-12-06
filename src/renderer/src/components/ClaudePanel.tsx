@@ -85,7 +85,8 @@ const EFFORT_LABEL: Record<string, string> = {
   low: 'low（軽め・速い）', medium: 'medium（ふつう）', high: 'high（深め）', xhigh: 'xhigh（かなり深く・利用枠を多く使う）', max: 'max（最大・利用枠を多く使う）',
 };
 
-export interface ClaudeHandle { reset(): Promise<void>; isBusy(): boolean }
+// currentId：いま開いている会話（仕事場を行き来したときに、戻ったら同じ会話を開き直すため）。restore：その会話を開く（開けなければ新しい会話）
+export interface ClaudeHandle { reset(): Promise<void>; isBusy(): boolean; currentId(): string; restore(id: string): Promise<void> }
 
 export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, onOpenWeb, contextText }: {
   ref?: Ref<ClaudeHandle>;
@@ -153,7 +154,14 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, onOpenWeb
     dispatch({ t: 'reset' });
     setHist({ current: '', readonly: false, title: '' });
   };
-  useImperativeHandle(ref, () => ({ reset, isBusy: () => busyRef.current }));
+  const histRef = useRef(hist);
+  histRef.current = hist;
+  useImperativeHandle(ref, () => ({
+    reset,
+    isBusy: () => busyRef.current,
+    currentId: () => histRef.current.current,
+    restore: async (id: string) => { if (await pick(id)) await reset(); },
+  }));
 
   const send = async () => {
     const q = text.trim();

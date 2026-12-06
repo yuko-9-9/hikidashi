@@ -1,11 +1,14 @@
 // 左の欄：今日の予定（全部の取り込み先をまとめたもの）と、選んでいる仕事場の Chatwork・Notion の担当タスク。
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
-import type { CalData, ChatworkData, NotionList, RailKey, SlackData } from '../../../shared/types';
+import type { CalData, ChatworkData, NotionList, RailKey, SlackData, SlackMsg } from '../../../shared/types';
 import { AcctChip, useAccount } from '../lib/account';
-import { desk, hm, isHttps, KIND_LABEL, ymd } from '../lib/format';
+import { desk, emojiOf, hm, isHttps, KIND_LABEL, ymd } from '../lib/format';
 import { PLAIN_LOADING } from '../lib/useLeftData';
 import type { LeftData, PaneState } from '../lib/useLeftData';
+import type { Peek } from './PeekModal';
+
+type OnPeek = (p: Peek) => void;
 
 function LinkBtn({ label, url, cls = 'item' }: { label: string; url: string; cls?: string }) {
   const ok = isHttps(url);
@@ -34,17 +37,24 @@ const GLYPH: Record<SecKey, ReactNode> = {
   notion: <svg viewBox="0 0 16 16" width="13" height="13"><rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="m5.4 8.2 1.8 1.8 3.6-3.8" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg>,
 };
 const iconCache: Partial<Record<SecKey, string>> = {};
-function SecIcon({ sec }: { sec: SecKey }) {
+// アイコンを読めなかったときは代わりの絵を出し、マウスを乗せると理由が見える
+export function SecIcon({ sec }: { sec: SecKey }) {
   const [src, setSrc] = useState(iconCache[sec] || '');
+  const [why, setWhy] = useState('');
   useEffect(() => {
     if (iconCache[sec]) return;
     let alive = true;
-    desk().icon(sec).then((u) => { if (alive && u) { iconCache[sec] = u; setSrc(u); } }).catch(() => {});
+    desk().icon(sec)
+      .then((r) => {
+        if (!alive) return;
+        if (r && r.url) { iconCache[sec] = r.url; setSrc(r.url); } else setWhy((r && r.why) || '理由はわかりません');
+      })
+      .catch((e) => { if (alive) setWhy(`しごと机の裏方に聞けませんでした（${String((e as Error)?.message || e).slice(0, 80)}）`); });
     return () => { alive = false; };
   }, [sec]);
   return src
-    ? <span className="sec-icon img" aria-hidden="true"><img src={src} alt="" width={18} height={18} /></span>
-    : <span className="sec-icon" aria-hidden="true">{GLYPH[sec]}</span>;
+    ? <span className="sec-icon img" aria-hidden="true"><img src={src} alt="" width={18} height={18} onError={() => { delete iconCache[sec]; setSrc(''); setWhy('画像を表示できませんでした'); }} /></span>
+    : <span className="sec-icon" aria-hidden="true" title={why ? `アイコンを読めませんでした：${why}` : undefined}>{GLYPH[sec]}</span>;
 }
 
 interface Badge { text: string; strong?: boolean; title?: string }
@@ -107,7 +117,7 @@ function CalSources({ data }: { data: CalData }) {
   );
 }
 
-function Calendar({ data, now }: { data: CalData; now: Date }) {
+function Calendar({ data, now, onPeek }: { data: CalData; now: Date; onPeek: OnPeek }) {
   const { events } = data;
   // 取り込み先が2つ以上なら、予定ごとにどこの予定かを点の色（会社・個人）と名前で見せる
   const many = data.sources.length > 1;
@@ -136,7 +146,7 @@ function Calendar({ data, now }: { data: CalData; now: Date }) {
         title={many && from ? `${KIND_LABEL[from.kind]}：${from.name}` : undefined}>
         <div className="t">{raw.allDay ? '終日' : hm(start)}</div>
         <div className="ev">
-          <div className="title">{raw.title}</div>
+          <button type="button" className="title item" title="中身を見る" onClick={() => onPeek({ type: 'event', ev: raw, from })}>{raw.title}</button>
           {meta.length > 0 && <div className="meta">{meta}</div>}
         </div>
       </li>,
@@ -145,7 +155,7 @@ function Calendar({ data, now }: { data: CalData; now: Date }) {
   return <><ul className="tl">{items}</ul><CalSources data={data} /></>;
 }
 
-function Chatwork({ cw }: { cw: ChatworkData }) {
+function Chatwork({ cw, onPeek }: { cw: ChatworkData; onPeek: OnPeek }) {
   const now = Date.now() / 1000;
   return (
     <>
@@ -154,7 +164,7 @@ function Chatwork({ cw }: { cw: ChatworkData }) {
         <ul className="list">
           {cw.rooms.map((r) => (
             <li key={r.id}>
-              <div className="main"><LinkBtn label={r.name || '（名前なし）'} url={`https://www.chatwork.com/#!rid${encodeURIComponent(r.id)}`} /></div>
+              <div className="main"><button type="button" className="item" title="最近のメッセージを見る" onClick={() => onPeek({ type: 'cw-room', room: r })}>{r.name || '（名前なし）'}</button></div>
               {r.mention > 0 && <span className="pill mention">{`To ${r.mention}`}</span>}
               <span className="pill">{`未読 ${r.unread}`}</span>
             </li>
@@ -166,12 +176,11 @@ function Chatwork({ cw }: { cw: ChatworkData }) {
         <ul className="list">
           {cw.tasks.map((t) => {
             const body = t.body || '（本文なし）';
-            const url = t.roomId ? `https://www.chatwork.com/#!rid${encodeURIComponent(t.roomId)}${t.messageId ? `-${encodeURIComponent(t.messageId)}` : ''}` : '';
             const d = t.limit ? new Date(t.limit * 1000) : null;
             return (
               <li key={t.id}>
                 <div className="main">
-                  <LinkBtn label={body.length > 70 ? `${body.slice(0, 70)}…` : body} url={url} />
+                  <button type="button" className="item" title="タスクの内容を見る" onClick={() => onPeek({ type: 'cw-task', task: t })}>{body.length > 70 ? `${body.slice(0, 70)}…` : body}</button>
                   {t.roomName && <div className="meta">{t.roomName}</div>}
                 </div>
                 {d && <span className={`due${t.limit < now ? ' over' : ''}`}>{`${d.getMonth() + 1}/${d.getDate()}`}</span>}
@@ -184,7 +193,7 @@ function Chatwork({ cw }: { cw: ChatworkData }) {
   );
 }
 
-function Notion({ lists }: { lists: NotionList[] }) {
+function Notion({ lists, profileId, onPeek }: { lists: NotionList[]; profileId?: string; onPeek: OnPeek }) {
   const todayStr = ymd(new Date());
   return (
     <>
@@ -201,7 +210,7 @@ function Notion({ lists }: { lists: NotionList[] }) {
                     return (
                       <li key={i}>
                         <div className="main">
-                          <button type="button" className="item" disabled={!isHttps(t.url)} title="Notion のアプリで開きます" onClick={() => desk().openApp('notion', t.url)}>{t.title}</button>
+                          <button type="button" className="item" title="ページの中身を見る" onClick={() => onPeek({ type: 'notion', task: t, list: lists.length > 1 ? src.name : '', profileId })}>{t.title}</button>
                           <div className="meta">{t.status || 'ステータス未設定'}</div>
                         </div>
                         {ds && <span className={`due${ds < todayStr ? ' over' : ''}`}>{`${Number(m)}/${Number(d)}`}</span>}
@@ -216,33 +225,51 @@ function Notion({ lists }: { lists: NotionList[] }) {
   );
 }
 
-// Slack：今日の自分あて（メンション・DM）。押すと Slack のそのメッセージを開く
-function Slack({ data }: { data: SlackData }) {
-  if (!data.items.length) return <p className="note">今日の自分あてのメッセージはありません。</p>;
+// Slack：今日の自分あて（メンション・DM）と、アクティビティ（スレッドの返信・自分の投稿へのリアクション）。押すと覗き見
+function SlackList({ items, profileId, onPeek, empty }: { items: SlackMsg[]; profileId?: string; onPeek: OnPeek; empty: string }) {
+  if (!items.length) return <p className="note">{empty}</p>;
   return (
     <ul className="list slack-list">
-      {data.items.map((m, i) => {
+      {items.map((m, i) => {
         const when = m.at ? hm(new Date(m.at)) : '';
         const where = m.kind === 'dm' ? (m.channel ? `グループDM ${m.channel}` : 'DM') : m.channel;
-        const body = m.text || '（本文なし）';
+        const body = m.text.replace(/\s+/g, ' ') || '（本文なし）';
+        const react = m.kind === 'reaction' ? (m.react || []) : [];
         return (
           <li key={i}>
             <div className="main">
-              <LinkBtn label={body.length > 60 ? `${body.slice(0, 60)}…` : body} url={m.url} />
+              <button type="button" className="item" title="中身を見る" onClick={() => onPeek({ type: 'slack', msg: m, profileId })}>{body.length > 60 ? `${body.slice(0, 60)}…` : body}</button>
+              {react.length > 0 && <div className="reacts">{react.map((r) => <span key={r.emoji} className="react">{`${emojiOf(r.emoji)}${r.count > 1 ? ` ${r.count}` : ''}`}</span>)}</div>}
               <div className="meta">{[m.author, where].filter(Boolean).join('・')}</div>
             </div>
-            <span className={`pill${m.kind === 'mention' ? ' mention' : ''}`}>{m.kind === 'mention' ? '@' : 'DM'}</span>
-            {when && <span className="due">{when}</span>}
+            {m.kind === 'mention' && <span className="pill mention">@</span>}
+            {m.kind === 'dm' && <span className="pill">DM</span>}
+            {when && m.kind !== 'reaction' && <span className="due">{when}</span>}
           </li>
         );
       })}
     </ul>
   );
 }
+function Slack({ data, profileId, onPeek }: { data: SlackData; profileId?: string; onPeek: OnPeek }) {
+  const mine = data.items.filter((m) => m.kind === 'mention' || m.kind === 'dm');
+  const threads = data.items.filter((m) => m.kind === 'thread');
+  const reacts = data.items.filter((m) => m.kind === 'reaction');
+  return (
+    <>
+      <div className="sub">今日の自分あて（メンション・DM）</div>
+      <SlackList items={mine} profileId={profileId} onPeek={onPeek} empty="今日の自分あてのメッセージはありません。" />
+      <div className="sub">スレッドの返信（今日）</div>
+      <SlackList items={threads} profileId={profileId} onPeek={onPeek} empty="今日、自分が入っているスレッドへの返信はありません。" />
+      <div className="sub">自分の投稿へのリアクション（昨日・今日）</div>
+      <SlackList items={reacts} profileId={profileId} onPeek={onPeek} empty="リアクションはありません。" />
+    </>
+  );
+}
 
-export function Rail({ left, now, onSettings, onClose, folded, onFold }: {
+export function Rail({ left, now, onSettings, onClose, folded, onFold, onPeek }: {
   left: LeftData; now: Date; onSettings: (section?: string) => void; onClose(): void;
-  folded: RailKey[]; onFold(key: RailKey): void;
+  folded: RailKey[]; onFold(key: RailKey): void; onPeek: OnPeek;
 }) {
   const { cal, cw, notion } = left;
   const { profileOf } = useAccount();
@@ -252,7 +279,11 @@ export function Rail({ left, now, onSettings, onClose, folded, onFold }: {
   const { slack } = left;
   const fold = (k: RailKey) => ({ folded: folded.includes(k), onFold: () => onFold(k) });
   const mentions = cw.value ? cw.value.rooms.reduce((n, r) => n + r.mention, 0) : 0;
-  const slackMentions = slack.value ? slack.value.items.filter((m) => m.kind === 'mention').length : 0;
+  const slackItems = slack.value ? slack.value.items : [];
+  const slackMentions = slackItems.filter((m) => m.kind === 'mention').length;
+  const slackMine = slackItems.filter((m) => m.kind === 'mention' || m.kind === 'dm').length;
+  const slackThreads = slackItems.filter((m) => m.kind === 'thread').length;
+  const slackReacts = slackItems.filter((m) => m.kind === 'reaction').length;
   const notionCount = notion.value ? notion.value.reduce((n, x) => n + (x.items ? x.items.length : 0), 0) : 0;
   const now0 = now.getTime();
   const nextEv = cal.value ? cal.value.events.find((e) => !e.allDay && new Date(e.start).getTime() > now0) : undefined;
@@ -268,11 +299,11 @@ export function Rail({ left, now, onSettings, onClose, folded, onFold }: {
       {showCal && <Section sec="cal" title="今日の予定" {...fold('cal')} pane={cal}
         badges={cal.value ? [{ text: `${cal.value.events.length}件` }, ...(nextEv ? [{ text: `次 ${hm(new Date(nextEv.start))}`, title: `次の予定：${nextEv.title}` }] : [])] : undefined}
         open={{ label: 'カレンダー ↗', title: 'Google Chrome で Googleカレンダーを開きます', go: () => desk().openApp('gcal') }}>
-        {cal.value ? <Calendar data={cal.value} now={now} /> : <Placeholder pane={cal} label="予定" onSettings={() => onSettings('cal')} />}
+        {cal.value ? <Calendar data={cal.value} now={now} onPeek={onPeek} /> : <Placeholder pane={cal} label="予定" onSettings={() => onSettings('cal')} />}
       </Section>}
       {shows('chatwork') && <Section sec="cw" title="Chatwork" {...fold('cw')} pane={cw}
         badges={cw.value ? [{ text: `未読 ${cw.value.unreadTotal}` }, ...(mentions ? [{ text: `To ${mentions}`, strong: true, title: '自分あて（To）の未読' }] : []), ...(cw.value.tasks.length ? [{ text: `タスク ${cw.value.tasks.length}` }] : [])] : undefined}>
-        {cw.value ? <Chatwork cw={cw.value} /> : (
+        {cw.value ? <Chatwork cw={cw.value} onPeek={onPeek} /> : (
           <>
             <div className="sub">未読のあるチャット</div>
             <Placeholder pane={cw} label="Chatwork" onSettings={() => onSettings('left')} />
@@ -282,16 +313,25 @@ export function Rail({ left, now, onSettings, onClose, folded, onFold }: {
         )}
       </Section>}
       {shows('slack') && <Section sec="slack" title="Slack" {...fold('slack')} pane={slack}
-        badges={slack.value ? [{ text: `${slack.value.items.length}件` }, ...(slackMentions ? [{ text: `@ ${slackMentions}`, strong: true, title: '今日のメンション' }] : [])] : undefined}
-        open={{ label: 'Slack ↗', title: 'Slack のアプリを開きます（下のメッセージは、押すとそのメッセージを開きます）', go: () => desk().openApp('slack') }}>
-        <div className="sub">今日の自分あて（メンション・DM）</div>
-        {slack.value ? <Slack data={slack.value} /> : <Placeholder pane={slack} label="Slack" onSettings={() => onSettings('left')} />}
+        badges={slack.value ? [
+          { text: `${slackMine}件`, title: '今日の自分あて（メンション・DM）' },
+          ...(slackMentions ? [{ text: `@ ${slackMentions}`, strong: true, title: '今日のメンション' }] : []),
+          ...(slackThreads ? [{ text: `返信 ${slackThreads}`, title: '今日の、自分が入っているスレッドへの返信' }] : []),
+          ...(slackReacts ? [{ text: `反応 ${slackReacts}`, title: '昨日・今日の自分の投稿へのリアクション' }] : []),
+        ] : undefined}
+        open={{ label: 'Slack ↗', title: 'Slack のアプリを開きます（下のメッセージは、押すとその場で中身が見られます）', go: () => desk().openApp('slack') }}>
+        {slack.value ? <Slack data={slack.value} profileId={slack.stamp?.profileId} onPeek={onPeek} /> : (
+          <>
+            <div className="sub">今日の自分あて（メンション・DM）</div>
+            <Placeholder pane={slack} label="Slack" onSettings={() => onSettings('left')} />
+          </>
+        )}
       </Section>}
       {shows('notion') && <Section sec="notion" title="Notion" {...fold('notion')} pane={notion}
         badges={notion.value ? [{ text: `${notionCount}件` }] : undefined}
-        open={{ label: 'Notion ↗', title: 'Notion のアプリを開きます（下のタスクは、押すとアプリでそのページを開きます）', go: () => desk().openApp('notion') }}>
+        open={{ label: 'Notion ↗', title: 'Notion のアプリを開きます（下のタスクは、押すとその場でページの中身が見られます）', go: () => desk().openApp('notion') }}>
         <div className="sub">自分が担当の未完了タスク</div>
-        {notion.value ? <Notion lists={notion.value} /> : <Placeholder pane={notion} label="Notion" onSettings={() => onSettings('left')} />}
+        {notion.value ? <Notion lists={notion.value} profileId={notion.stamp?.profileId} onPeek={onPeek} /> : <Placeholder pane={notion} label="Notion" onSettings={() => onSettings('left')} />}
       </Section>}
     </aside>
   );

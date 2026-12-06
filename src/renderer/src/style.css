@@ -287,15 +287,15 @@ header.top { box-shadow: inset 0 4px 0 var(--acct); }
 /* 左の欄：Claude 経由で読んだ欄は、そのアカウントの色の線と札を付ける */
 /* 欄ごとの色（会社／個人の色とは別。どのアカウントで読んだかは札で見せる） */
 /* 欄ごとの色は、そのサービスの色に合わせる（Googleカレンダー＝青、Chatwork＝赤、Slack＝茄子紺、Notion＝墨） */
-.sec[data-sec="cal"] { --sec-c: #1a73e8; --sec-soft: #dbe7f7; --sec-ink: #155cba; --sec-line: #c5daf5; }
-.sec[data-sec="cw"] { --sec-c: #e5413c; --sec-soft: #f3e1e2; --sec-ink: #ae312e; --sec-line: #f1cfcf; }
-.sec[data-sec="slack"] { --sec-c: #4a154b; --sec-soft: #e0dce4; --sec-ink: #4a154b; --sec-line: #cfc5d3; }
-.sec[data-sec="notion"] { --sec-c: #37352f; --sec-soft: #dee0e1; --sec-ink: #37352f; --sec-line: #cbcccd; }
+:is(.sec, .peek)[data-sec="cal"] { --sec-c: #1a73e8; --sec-soft: #dbe7f7; --sec-ink: #155cba; --sec-line: #c5daf5; }
+:is(.sec, .peek)[data-sec="cw"] { --sec-c: #e5413c; --sec-soft: #f3e1e2; --sec-ink: #ae312e; --sec-line: #f1cfcf; }
+:is(.sec, .peek)[data-sec="slack"] { --sec-c: #4a154b; --sec-soft: #e0dce4; --sec-ink: #4a154b; --sec-line: #cfc5d3; }
+:is(.sec, .peek)[data-sec="notion"] { --sec-c: #37352f; --sec-soft: #dee0e1; --sec-ink: #37352f; --sec-line: #cbcccd; }
 @media (prefers-color-scheme: dark) {
-  .sec[data-sec="cal"] { --sec-c: #1a73e8; --sec-soft: #1a3251; --sec-ink: #6ca5f0; --sec-line: #1a3c69; }
-  .sec[data-sec="cw"] { --sec-c: #e5413c; --sec-soft: #47272c; --sec-ink: #ee827e; --sec-line: #5f2b2e; }
-  .sec[data-sec="slack"] { --sec-c: #7d577d; --sec-soft: #302c3a; --sec-ink: #ae97af; --sec-line: #3c3344; }
-  .sec[data-sec="notion"] { --sec-c: #676561; --sec-soft: #2b2f34; --sec-ink: #a1a09d; --sec-line: #34383b; }
+  :is(.sec, .peek)[data-sec="cal"] { --sec-c: #1a73e8; --sec-soft: #1a3251; --sec-ink: #6ca5f0; --sec-line: #1a3c69; }
+  :is(.sec, .peek)[data-sec="cw"] { --sec-c: #e5413c; --sec-soft: #47272c; --sec-ink: #ee827e; --sec-line: #5f2b2e; }
+  :is(.sec, .peek)[data-sec="slack"] { --sec-c: #7d577d; --sec-soft: #302c3a; --sec-ink: #ae97af; --sec-line: #3c3344; }
+  :is(.sec, .peek)[data-sec="notion"] { --sec-c: #676561; --sec-soft: #2b2f34; --sec-ink: #a1a09d; --sec-line: #34383b; }
 }
 .stamp .acct-chip { margin-left: 4px; font-size: 10px; padding: 2px 6px; }
 .stamp .acct-chip::before { width: 6px; height: 6px; }
@@ -491,3 +491,66 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .set-sec > h3 { margin: 0 0 4px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
 .set-sec > .help:first-of-type { margin-top: 0; }
 .set-sec .ws-list .ws-item { background: var(--surface); }
+
+/* ---------- 覗き見（左の欄の項目を、その場で読む） ---------- */
+.tl button.title { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 0; color: inherit; font: inherit; font-weight: 600; cursor: pointer; overflow-wrap: anywhere; }
+.tl button.title:hover { text-decoration: underline; }
+.tl button.title:focus-visible, .list .item:focus-visible { outline: 2px solid var(--sec-c, var(--accent)); outline-offset: 2px; border-radius: 3px; }
+.rail .reacts { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 1px; }
+.rail .react { font-size: 11.5px; line-height: 18px; padding: 0 6px; border-radius: 999px; background: var(--sec-soft, var(--surface-2)); color: var(--sec-ink, var(--ink)); }
+
+.peek { width: min(640px, 92vw); max-height: min(780px, 86vh); background: var(--surface); border: 1px solid var(--line); border-top: 4px solid var(--sec-c, var(--accent)); border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.25); display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; }
+.peek-head { display: flex; gap: 12px; align-items: flex-start; padding: 16px 20px 12px; border-bottom: 1px solid var(--line); background: var(--sec-soft, var(--surface-2)); }
+.peek-head .sec-icon { width: 32px; height: 32px; border-radius: 8px; margin-top: 2px; }
+.peek-head .sec-icon.img img { width: 28px; height: 28px; }
+.peek-titles { min-width: 0; flex: 1; }
+.peek-kind { font-size: 12px; font-weight: 600; color: var(--sec-ink, var(--muted)); }
+.peek-title { font-size: 17px; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; margin-top: 1px; }
+.peek-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+.peek-body { overflow: auto; padding: 14px 20px 18px; font-size: 13.5px; line-height: 1.75; }
+.peek-foot { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); }
+.peek-sub { font-size: 12px; font-weight: 700; color: var(--sec-ink, var(--muted)); margin: 14px 0 6px; }
+.peek-sub:first-child { margin-top: 0; }
+.peek-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.peek-rows { display: grid; gap: 6px; }
+.peek-row { display: grid; grid-template-columns: 84px 1fr; gap: 10px; align-items: baseline; }
+.peek-label { font-size: 12px; color: var(--muted); }
+.peek-val { overflow-wrap: anywhere; }
+.peek-ask { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.peek-err { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.peek-err-btns { display: flex; gap: 6px; }
+.peek-wait { animation: peek-pulse 1.6s ease-in-out infinite; }
+@keyframes peek-pulse { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .peek-wait { animation: none; } }
+.peek-msgs { list-style: none; margin: 0; padding: 0; }
+.peek-msgs li { padding: 8px 0; }
+.peek-msgs li + li { border-top: 1px dashed var(--line); }
+.peek-msg-head { display: flex; gap: 10px; align-items: baseline; font-size: 12.5px; }
+.peek-msg-head span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.peek-msg-text { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 2px; }
+.peek-reacts { list-style: none; margin: 0 0 4px; padding: 0; display: grid; gap: 6px; }
+.peek-reacts li { display: flex; align-items: baseline; gap: 8px; }
+.peek-emoji { font-size: 18px; line-height: 1; min-width: 1.4em; }
+.peek-emoji.custom { font-size: 12.5px; color: var(--sec-ink, var(--muted)); background: var(--sec-soft, var(--surface-2)); border-radius: 999px; padding: 2px 8px; }
+.peek-react-n { font-weight: 700; font-variant-numeric: tabular-nums; }
+.peek-react-who { color: var(--muted); font-size: 12.5px; }
+.peek-doc .peek-h { font-weight: 700; margin: 10px 0 2px; }
+.peek-doc .peek-h.h1 { font-size: 16px; }
+.peek-doc .peek-h.h2 { font-size: 15px; }
+.peek-doc .peek-h.h3 { font-size: 14px; }
+.peek-doc .peek-h:first-child { margin-top: 0; }
+.peek-doc .peek-p { margin: 0; overflow-wrap: anywhere; }
+.peek-doc .peek-li { display: grid; grid-template-columns: 1.4em 1fr; overflow-wrap: anywhere; }
+.peek-doc .peek-li > span { color: var(--muted); }
+.peek-doc .peek-quote { border-left: 3px solid var(--sec-line, var(--line)); padding-left: 10px; color: var(--muted); }
+.peek-doc .peek-gap { height: 6px; }
+.peek-doc hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
+.peek-code { background: var(--surface-2); border-radius: 6px; padding: 8px 10px; white-space: pre-wrap; font-size: 12.5px; margin: 4px 0; }
+
+/* 明るさの切り替え：「明るい」「暗い」の2つ。いまの表示の方が押されている */
+.theme-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.theme-seg button { border: 0; background: var(--surface); font-size: 12.5px; padding: 5px 11px; cursor: pointer; color: var(--muted); }
+.theme-seg button + button { border-left: 1px solid var(--line); }
+.theme-seg button[aria-pressed="true"] { background: var(--ink); color: var(--surface); font-weight: 700; }
+.theme-seg button:not([aria-pressed="true"]):hover { background: var(--surface-2); color: var(--ink); }
+.theme-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

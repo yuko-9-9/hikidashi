@@ -77,7 +77,7 @@ const cal = t.toCalendar({ events: [
   { title: 'http', start: '2026-11-25T17:00:00+09:00', end: '2026-11-25T18:00:00+09:00', allDay: false, location: '', conferenceUrl: 'http://example.com/x', status: '', myResponse: '' },
 ] }, now);
 assert.deepStrictEqual(cal.map((e) => e.title), ['締め日', 'MTG', 'http']);
-assert.deepStrictEqual(Object.keys(cal[1]).sort(), ['allDay', 'end', 'join', 'location', 'start', 'title']);
+assert.deepStrictEqual(Object.keys(cal[1]).sort(), ['allDay', 'desc', 'end', 'join', 'location', 'start', 'title']);
 assert.strictEqual(cal[1].join, 'https://meet.google.com/abc-defg-hij');
 assert.strictEqual(cal[1].location, 'CIC');
 assert.strictEqual(cal[1].start, new Date('2026-11-25T10:00:00+09:00').toISOString());
@@ -186,6 +186,51 @@ assert.deepStrictEqual([ev.label, ev.percent, ev.resetsAt], ['5時間ごとの�
   assert.strictEqual(out.items[2].channel, '', 'DM は相手の名前だけ');
   const one = t.toSlack({ me: 'U077PMLR4RH', dms: [], mentions: [{ channel: '#a', author: 'x', authorId: 'U9', time: '', permalink: '', text: '> <@U077PMLR4RH|鳴海由子(WONQ)>さん\n> <@U0C9UHEN9QC|井手> と <#C0BTXTUV7KQ|iso> を見て <https://example.com|資料>' }] });
   assert.strictEqual(one.items[0].text, '@井手 と #iso を見て 資料', '自分あての呼びかけは省き、Slack の書き方を読める形に');
+}
+// ---------- Slack のアクティビティ（スレッドの返信・リアクション）と覗き見 ----------
+{
+  const sp: Record<string, unknown> = { key: 'k' };
+  const splan = { now: new Date(2026, 11, 7, 9, 0), profileId: 'default', kinds: { slack: sp } };
+  const c = t.leftCanonical(splan as never);
+  const th = c('slack', 'slack_search_public_and_private', { filters: 'is:thread with:<@U077PMLR4RH> in:<#C1>', limit: 99 });
+  assert.strictEqual(th.filters, 'is:thread with:<@U077PMLR4RH> on:2026-12-07', 'スレッドの返信は今日の分');
+  assert.strictEqual(th.limit, 20);
+  const re = c('slack', 'slack_search_public_and_private', { filters: 'from:<@U077PMLR4RH> has:reaction' });
+  assert.strictEqual(re.filters, 'from:<@U077PMLR4RH> has:reaction after:2026-12-05', 'リアクションは昨日と今日の投稿');
+  assert.strictEqual(re.limit, 5);
+  assert.strictEqual(c('slack', 'slack_search_public_and_private', { filters: 'from:<@U0SOMEONE1> has:reaction' }), null, '別の人の ID は混ぜない');
+  assert.strictEqual(c('slack', 'slack_search_public_and_private', { keywords: ['<@U0SOMEONE1>'] }), null);
+  assert.deepStrictEqual(c('slack', 'slack_get_reactions', { channel_id: 'C0BTXTUV7KQ', message_ts: '1796364840.851669', extra: 1 }), { channel_id: 'C0BTXTUV7KQ', message_ts: '1796364840.851669' });
+  assert.strictEqual(c('slack', 'slack_get_reactions', { channel_id: 'x', message_ts: '1' }), null, '形の合わないものは読まない');
+  for (let i = 0; i < 9; i++) c('slack', 'slack_get_reactions', { channel_id: 'C0BTXTUV7KQ', message_ts: '1796364840.851669' });
+  assert.strictEqual(c('slack', 'slack_get_reactions', { channel_id: 'C0BTXTUV7KQ', message_ts: '1796364840.851669' }), null, '決まった回数まで');
+
+  const out = t.toSlack({
+    me: 'U077PMLR4RH',
+    mentions: [{ channel: '#iso (ID: C1)', author: '井手', authorId: 'U0C', time: '2026-12-07 10:00:00 JST', permalink: 'https://wonqhq.slack.com/archives/C1/p1796600000000001', text: '<@U077PMLR4RH|鳴海>さん 見てください' }],
+    dms: [],
+    threads: [
+      { channel: '#iso (ID: C1)', author: '井手', authorId: 'U0C', time: '2026-12-07 10:00:00 JST', permalink: 'https://wonqhq.slack.com/archives/C1/p1796600000000001', text: '重複' },
+      { channel: '#iso (ID: C1)', author: '山下', authorId: 'U0A', time: '2026-12-07 11:00:00 JST', permalink: 'https://wonqhq.slack.com/archives/C1/p1796600000000002?thread_ts=1796500000.000001&cid=C1', text: '一行目\n二行目' },
+      { channel: '#iso (ID: C1)', author: 'yuko', authorId: 'U077PMLR4RH', time: '2026-12-07 11:30:00 JST', permalink: 'https://wonqhq.slack.com/archives/C1/p1796600000000003', text: '自分' },
+    ],
+    reactions: [
+      { channel: '#iso (ID: C1)', time: '2026-12-06 15:00:00 JST', permalink: 'https://wonqhq.slack.com/archives/C1/p1796500000000009', text: '資料です', reactions: [
+        { emoji: 'eyes', count: 2, users: ['山下玲央 (U0A)', 'yuko'], userIds: ['U0A', 'U077PMLR4RH'] },
+        { emoji: '+1', count: 1, users: ['yuko'], userIds: ['U077PMLR4RH'] },
+      ] },
+      { channel: 'DM', time: '2026-12-06 16:00:00 JST', permalink: '', text: '自分だけ', reactions: [{ emoji: 'pray', count: 1, users: ['yuko'], userIds: ['U077PMLR4RH'] }] },
+    ],
+  });
+  assert.deepStrictEqual(out.items.map((x) => x.kind), ['thread', 'mention', 'reaction'], '重複と自分の分は除き、新しい順');
+  assert.strictEqual(out.items[0].text, '一行目\n二行目', '改行は残す');
+  const r0 = out.items[2];
+  assert.deepStrictEqual(r0.react, [{ emoji: 'eyes', count: 1, users: ['山下玲央'] }], '自分で付けたリアクションは数えない');
+  assert.strictEqual(r0.author, '山下玲央');
+
+  assert.deepStrictEqual(t.slackRef('https://wonqhq.slack.com/archives/C0BTXTUV7KQ/p1796366492526129'), { channel: 'C0BTXTUV7KQ', ts: '1796366492.526129' });
+  assert.deepStrictEqual(t.slackRef('https://wonqhq.slack.com/archives/C0BTXTUV7KQ/p1796364840851669?thread_ts=1796344717.924629&cid=C0BTXTUV7KQ'), { channel: 'C0BTXTUV7KQ', ts: '1796344717.924629' }, '返信のリンクはスレッドの親');
+  assert.strictEqual(t.slackRef('https://evil.example.com/archives/C1/p1796366492526129'), null);
 }
 // ---------- モデルの一覧の名前 ----------
 {

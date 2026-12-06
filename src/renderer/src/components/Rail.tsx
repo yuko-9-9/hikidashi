@@ -43,7 +43,7 @@ function SecIcon({ sec }: { sec: SecKey }) {
     return () => { alive = false; };
   }, [sec]);
   return src
-    ? <span className="sec-icon img" aria-hidden="true"><img src={src} alt="" width={16} height={16} /></span>
+    ? <span className="sec-icon img" aria-hidden="true"><img src={src} alt="" width={18} height={18} /></span>
     : <span className="sec-icon" aria-hidden="true">{GLYPH[sec]}</span>;
 }
 

@@ -66,6 +66,8 @@ try {
     }));
     store.init(tmp2, fakeSafe);
     const [w, me] = store.get().profiles;
+    assert.strictEqual(w.name, '会社', '初めの名前「いつものアカウント」は「会社」にする');
+    assert.strictEqual(me.name, '個人', '自分で付けた名前はそのまま');
     assert.deepStrictEqual([w.claude, w.muse, w.left, w.calendar], ['code', false, ['chatwork', 'notion', 'slack'], true], '会社：Claude Code・Muse Code なし・コネクタで読む');
     assert.deepStrictEqual([me.claude, me.muse, me.left, me.calendar], ['web', true, ['notion'], false], '個人：claude.ai の画面・Muse Code あり');
     assert.strictEqual(store.getSecret('chatworkToken'), 'cw-token', '前の鍵はいつもの仕事場のものになる');

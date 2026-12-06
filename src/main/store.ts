@@ -37,7 +37,7 @@ const DEFAULTS: Stored = {
   // 会社と個人でつながっている Notion が違うため。get()・publicSettings() は、選んでいるアカウントの分を上に重ねて返す
   byProfile: {},
   // 仕事場（Profile）。kind：'work'（会社）か 'personal'（個人）。画面の色分け（会社は濃いオレンジ、個人は紫苑色）に使う
-  profiles: [workspace({ id: 'default', name: 'いつものアカウント', configDir: '', kind: 'work' })],
+  profiles: [workspace({ id: 'default', name: '会社', configDir: '', kind: 'work' })],
   activeProfile: 'default',
   calendars: [],
   secrets: {},
@@ -114,7 +114,9 @@ function cleanProfiles(list: unknown): Profile[] | null {
     if (!id || out.some((x) => x.id === id)) continue;
     const kind: Profile['kind'] = p.kind === 'work' || p.kind === 'personal' ? p.kind : (id === 'default' ? 'work' : 'personal');
     // 前の版の設定（claude などが無い）は、種類に合わせた初期の中身にする
-    const base = workspace({ id, name: str(p.name, 40) || id, configDir: id === 'default' ? '' : str(p.configDir, 300), kind });
+    // 前の版の初めの名前「いつものアカウント」は、何の切り替えかわかりにくいので「会社」にする（自分で付けた名前はそのまま）
+    const name = str(p.name, 40);
+    const base = workspace({ id, name: (id === 'default' && name === 'いつものアカウント' ? '会社' : name) || id, configDir: id === 'default' ? '' : str(p.configDir, 300), kind });
     out.push({
       ...base,
       claude: p.claude === 'code' || p.claude === 'web' ? p.claude : base.claude,

@@ -54,7 +54,7 @@ export function WebClaudePanel({ active, visible, profile }: { active: boolean; 
         <button className="btn small" type="button" onClick={() => nav('home')}>新しいチャット</button>
         <span className="web-title">{st ? (st.loading ? '読み込み中…' : st.title || 'claude.ai') : 'claude.ai を開いています…'}</span>
         <span className="spacer" />
-        <AcctChip text={(k, p) => `${k}のclaude.ai${p ? `（${p.name}）` : ''}`} />
+        <AcctChip text={(k, p) => `${k}のclaude.ai${p && p.name !== k ? `（${p.name}）` : ''}`} />
       </div>
       {(loginPage || notice) && (
         <div className="web-hint" role="status">

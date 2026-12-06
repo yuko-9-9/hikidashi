@@ -190,13 +190,24 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
             {(showCw || showNotion) && <span>担当タスク <b>{counts.task}</b></span>}
           </div>
           <div className="top-actions">
-            <label className="account">
-              <span className="account-label">仕事場</span>
-              <span aria-hidden="true"><AcctChip id="acct-chip" text={(k) => k} /></span>
-              <select id="profile" aria-label="使う仕事場" title={`${KIND_LABEL[kind]}の仕事場`} value={settings.activeProfile} onChange={(e) => changeProfile(e.target.value)}>
-                {settings.profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
-            </label>
+            {/* 仕事場の切り替え：会社と個人のボタン（多いときは選ぶ欄） */}
+            <span className="account-label" id="ws-label">仕事場</span>
+            {settings.profiles.length <= 4 ? (
+              <span className="ws-switch" role="group" aria-labelledby="ws-label">
+                {settings.profiles.map((p) => (
+                  <button key={p.id} type="button" className={account.kindOf(p.id)} aria-pressed={p.id === settings.activeProfile}
+                    title={`${KIND_LABEL[account.kindOf(p.id)]}の仕事場：${p.claude === 'code' ? 'Claude Code' : 'claude.ai の画面'}${p.muse ? '・Muse Code' : ''}`}
+                    onClick={() => { if (p.id !== settings.activeProfile) changeProfile(p.id); }}>{p.name}</button>
+                ))}
+              </span>
+            ) : (
+              <label className="account">
+                <span aria-hidden="true"><AcctChip id="acct-chip" text={(k) => k} /></span>
+                <select id="profile" aria-labelledby="ws-label" title={`${KIND_LABEL[kind]}の仕事場`} value={settings.activeProfile} onChange={(e) => changeProfile(e.target.value)}>
+                  {settings.profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>
+              </label>
+            )}
             <span className="account-who">{who}</span>
             <button className="btn" id="usage-btn" type="button" aria-expanded={usageOpen} aria-controls="usage-pop" onClick={() => setUsageOpen((o) => !o)}>使用状況</button>
             <button className="btn" type="button" onClick={() => setDrawer(true)}>設定</button>

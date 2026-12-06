@@ -191,7 +191,7 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, onModel, contex
         <button className="btn small" type="button" aria-expanded={histOpen} aria-controls="claude-hist" onClick={() => setHistOpen((o) => !o)}>会話の一覧</button>
         <ConvTitle domId="claude-title" convId={hist.current} title={hist.title} onRenamed={(title) => setHist((h) => ({ ...h, title }))} />
         <span className="spacer" />
-        <AcctChip id="claude-acct" text={(k, p) => `${k}のClaude${p ? `（${p.name}）` : ''}`} />
+        <AcctChip id="claude-acct" text={(k, p) => `${k}のClaude${p && p.name !== k ? `（${p.name}）` : ''}`} />
       </div>
       <div className="chat" id="chat" ref={chatRef}>
         {!st.items.length && (

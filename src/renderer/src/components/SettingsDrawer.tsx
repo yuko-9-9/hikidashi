@@ -215,13 +215,18 @@ export function SettingsDrawer({ open, onClose, settings, save, apply, viaClaude
           <h3 className="set-title"><span className="step">はじめにやること</span></h3>
 
           <h4>① 仕事場</h4>
-          <p className="help">仕事場ごとに、使うClaudeと、左の欄・Muse Codeを分けます。右上で切り替えます。「会社」「個人」は画面の色で見分けられます（会社は濃いオレンジ、個人は紫苑色）。</p>
+          <p className="help">仕事場ごとに、使うClaudeと、左の欄・Muse Codeを分けます。右上の「仕事場」のボタンで切り替えます。名前は押すと変えられます。「会社」「個人」は画面の色で見分けられます（会社は濃いオレンジ、個人は紫苑色）。</p>
           <p className="help">Claudeは2通りです。「Claude Code」は、このアプリのチャット欄で話し、claude.aiでつないだコネクタ（Notion・Slack・Googleカレンダーなど）も使えます（有料のプランが要ります）。「claude.ai の画面」は、claude.aiをそのまま開きます（無料のアカウントでも使えます）。</p>
           <ul className="list-plain ws-list">
             {settings.profiles.map((p) => (
               <li key={p.id} className="ws-item" data-acct={kindOf(p.id)}>
                 <div className="ws-row">
-                  <span className="name">{p.name}{p.id === settings.activeProfile && <span className="ws-now">いま使っている仕事場</span>}</span>
+                  <span className="name">
+                    <input className="ws-name" type="text" aria-label="仕事場の名前" defaultValue={p.name} key={p.name} maxLength={40}
+                      onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== p.name) updProfile(p, { name: v }); else e.target.value = p.name; }}
+                      onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) (e.target as HTMLInputElement).blur(); }} />
+                    {p.id === settings.activeProfile && <span className="ws-now">いま使っている仕事場</span>}
+                  </span>
                   <span className="kind-pick" role="group" aria-label={`${p.name}の種類`}>
                     {(['work', 'personal'] as AccountKind[]).map((k) => (
                       <button key={k} className={k} type="button" aria-pressed={kindOf(p.id) === k} onClick={() => setKind(p, k)}>{KIND_LABEL[k]}</button>
@@ -302,7 +307,7 @@ export function SettingsDrawer({ open, onClose, settings, save, apply, viaClaude
           <Result r={res.cal} />
           <p className="help">アドレスの場所：パソコンのブラウザでGoogleカレンダーを開き、右上の歯車 →「設定」→ 左の「マイカレンダーの設定」でカレンダーを選ぶ →「カレンダーの統合」の「iCal形式の非公開アドレス」。このアドレスを知っている人は予定を読めるので、ほかの人に見せないでください（漏れたときは同じ場所の「リセット」で変えられます）。会社のアカウントでは、管理者の設定で出ないことがあります。</p>
 
-          <h4>③ この仕事場の左の欄 <AcctChip text={(k, p) => `${k}${p ? `：${p.name}` : ''}`} /></h4>
+          <h4>③ この仕事場の左の欄 <AcctChip text={(k, p) => `${k}${p && p.name !== k ? `：${p.name}` : ''}`} /></h4>
           <p className="help">右上で選んでいる仕事場で、左の欄に出すものです。</p>
           <div className="ws-checks">
             {LEFT_OPTS.map((o) => (

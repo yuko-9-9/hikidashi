@@ -99,6 +99,11 @@ try {
     store.save({ calendars: store.get().calendars.filter((c) => c.id !== added.id) });
     assert.strictEqual(store.calendarUrl(added.id), '', '外したらアドレスも消す');
 
+    // たたんだ欄は決まった名前だけ覚える。「今日の予定」は初めは出す
+    store.save({ railFolded: ['cw', 'bogus', 'slack'] as unknown as ('cal' | 'cw' | 'slack' | 'notion')[] });
+    assert.deepStrictEqual(store.get().railFolded, ['cw', 'slack']);
+    assert.strictEqual(store.profile('default')?.showCal, true);
+
     // Muse Code の自動起動は初めはオン
     assert.strictEqual(store.get().museAuto, true);
     store.save({ museAuto: false });

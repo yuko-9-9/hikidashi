@@ -1,12 +1,14 @@
 // 設定：はじめにやること（仕事場・予定・この仕事場の左の欄）と、必要なときだけ触るもの。
 import { useEffect, useRef, useState } from 'react';
-import type { AccountKind, ClaudeAuthStatus, ClaudeMode, ColorKey, ColorPrefs, LeftKind, Profile, PublicSettings, SecretName, SettingsPatch } from '../../../shared/types';
+import type { AccountKind, ClaudeAuthStatus, ClaudeMode, ColorKey, ColorPrefs, LeftKind, Profile, PublicSettings, SecretName, SettingsPatch, ThemeMode } from '../../../shared/types';
 import { AcctChip, useAccount } from '../lib/account';
 import { applyColors, COLOR_LABEL, DEFAULT_COLORS } from '../lib/colors';
 import { desk, KIND_LABEL } from '../lib/format';
 import { newWorkspace, toCode, toWeb } from '../lib/workspace';
 
 type Res = { text: string; err?: boolean };
+// 設定の上の、項目へ飛ぶボタン
+const SET_NAV: [string, string][] = [['ws', '仕事場'], ['cal', '予定'], ['left', '左の欄'], ['ai', 'Claude Code・Muse Code'], ['look', '見た目'], ['app', 'しごと机']];
 const SECRETS: { name: SecretName; left: LeftKind; label: string }[] = [
   { name: 'chatworkToken', left: 'chatwork', label: 'ChatworkのAPIトークン' },
   { name: 'notionToken', left: 'notion', label: 'Notionの連携トークン' },
@@ -40,7 +42,7 @@ function Result({ r }: { r?: Res }) {
 }
 
 // 画面の色：選ぶとすぐ画面に当て、少し待ってから保存する（色を選んでいる間に何度も保存しないため）
-function ColorSettings({ colors, save, apply }: { colors: ColorPrefs; save(patch: SettingsPatch): Promise<PublicSettings>; apply(s: PublicSettings): void }) {
+function ColorSettings({ colors, theme, save, apply }: { colors: ColorPrefs; theme: ThemeMode; save(patch: SettingsPatch): Promise<PublicSettings>; apply(s: PublicSettings): void }) {
   const [draft, setDraft] = useState<ColorPrefs>(colors);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => { setDraft(colors); }, [JSON.stringify(colors)]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -53,9 +55,16 @@ function ColorSettings({ colors, save, apply }: { colors: ColorPrefs; save(patch
   };
   const without = (k: ColorKey) => { const n = { ...draft }; delete n[k]; return n; };
   return (
-    <details className="more">
-      <summary>画面の色</summary>
-      <p className="help">会社・個人のアカウントの色、ボタンや線の基調の色、左の欄の色味を変えられます。文字やボタンに使うところは、読みやすい濃さに自動で整えます。暗い表示（ダークモード）にも合わせます。</p>
+    <>
+      <div className="field">
+        <span className="lbl">明るさ</span>
+        <span className="seg" role="group" aria-label="明るい表示・暗い表示">
+          {([['system', 'Macに合わせる'], ['light', '明るい'], ['dark', '暗い']] as const).map(([m, l]) => (
+            <button key={m} type="button" aria-pressed={(theme || 'system') === m} onClick={async () => apply(await save({ theme: m }))}>{l}</button>
+          ))}
+        </span>
+      </div>
+      <p className="help">色を選ぶとすぐ変わります。文字やボタンは、読みやすい濃さに自動で整えます。</p>
       {(Object.keys(DEFAULT_COLORS) as ColorKey[]).map((k) => (
         <div className="field color-field" key={k}>
           <label className="lbl" htmlFor={`color-${k}`}>{COLOR_LABEL[k]}</label>
@@ -65,7 +74,7 @@ function ColorSettings({ colors, save, apply }: { colors: ColorPrefs; save(patch
         </div>
       ))}
       <div className="field"><button className="btn" type="button" disabled={!Object.keys(draft).length} onClick={() => change({})}>すべて初期の色に戻す</button></div>
-    </details>
+    </>
   );
 }
 
@@ -132,6 +141,11 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
     }, 50);
     return () => clearTimeout(t);
   }, [open, focus]);
+
+  const jump = (id: string) => {
+    const el = drawerRef.current?.querySelector<HTMLElement>(`#set-${id}`);
+    if (el && drawerRef.current) drawerRef.current.scrollTo({ top: el.offsetTop - 12, behavior: 'smooth' });
+  };
 
   const updProfile = async (p: Profile, patch: Partial<Profile>, after?: () => void) => {
     apply(await save({ profiles: settings.profiles.map((x) => (x.id === p.id ? { ...x, ...patch } : x)) }));
@@ -224,14 +238,14 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
       <aside ref={drawerRef} className={`drawer${open ? ' open' : ''}`} aria-label="設定" aria-hidden={!open}>
         <button className="btn drawer-close" type="button" onClick={onClose}>閉じる</button>
         <h2>設定</h2>
-        <p className="help lead">ふだんは触らなくて大丈夫です。最初に「はじめにやること」を済ませれば使えます。</p>
+        <p className="help lead">変えた内容は、その場で保存されます。</p>
+        <nav className="set-nav" aria-label="設定の項目">
+          {SET_NAV.map(([id, label]) => <button key={id} type="button" onClick={() => jump(id)}>{label}</button>)}
+        </nav>
 
-        <section className="set-group">
-          <h3 className="set-title"><span className="step">はじめにやること</span></h3>
-
-          <h4 id="set-ws">① 仕事場</h4>
-          <p className="help">仕事場ごとに、使うClaudeと、左の欄・Muse Codeを分けます。右上の「仕事場」のボタンで切り替えます。名前は押すと変えられます。「会社」「個人」は画面の色で見分けられます（会社は濃いオレンジ、個人は紫苑色）。</p>
-          <p className="help">Claudeは2通りです。「Claude Code」は、このアプリのチャット欄で話し、claude.aiでつないだコネクタ（Notion・Slack・Googleカレンダーなど）も使えます（有料のプランが要ります）。「claude.ai の画面」は、claude.aiをそのまま開きます（無料のアカウントでも使えます）。</p>
+        <section className="set-sec" id="set-ws">
+          <h3>仕事場</h3>
+          <p className="help">会社と個人で、使うClaude・左の欄・Muse Codeを分けます。切り替えは右上の「会社｜個人」。名前は押すと変えられます。</p>
           <ul className="list-plain ws-list">
             {settings.profiles.map((p) => (
               <li key={p.id} className="ws-item" data-acct={kindOf(p.id)}>
@@ -240,7 +254,7 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
                     <input className="ws-name" type="text" aria-label="仕事場の名前" defaultValue={p.name} key={p.name} maxLength={40}
                       onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== p.name) updProfile(p, { name: v }); else e.target.value = p.name; }}
                       onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) (e.target as HTMLInputElement).blur(); }} />
-                    {p.id === settings.activeProfile && <span className="ws-now">いま使っている仕事場</span>}
+                    {p.id === settings.activeProfile && <span className="ws-now">使用中</span>}
                   </span>
                   <span className="kind-pick" role="group" aria-label={`${p.name}の種類`}>
                     {(['work', 'personal'] as AccountKind[]).map((k) => (
@@ -280,13 +294,20 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
             ))}
           </ul>
           <div className="field">
-            <input type="text" placeholder="足す仕事場の名前（例：個人）" autoComplete="off" value={f.profileName} onChange={set('profileName')}
+            <input type="text" placeholder="足す仕事場の名前（例：副業）" autoComplete="off" value={f.profileName} onChange={set('profileName')}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) addProfile(); }} />
             <button className="btn" type="button" onClick={addProfile}>仕事場を追加</button>
           </div>
+          <details className="more">
+            <summary>「Claude Code」と「claude.ai の画面」の違い</summary>
+            <p className="help">「Claude Code」は、しごと机のチャット欄で話します。claude.aiでつないだコネクタ（Notion・Slack・Googleカレンダーなど）を使って左の欄を読めて、Macのファイルも扱えます。有料のプランが要ります。</p>
+            <p className="help">「claude.ai の画面」は、claude.aiをそのまま開きます。無料のアカウントでも使えます。左の欄は、トークン（Chatwork・Notion）を入れたものだけ出せます。</p>
+          </details>
+        </section>
 
-          <h4 id="set-cal">② 予定（Googleカレンダー）</h4>
-          <p className="help">左の欄の「今日の予定」には、ここに足したカレンダーを全部まとめて出します（どの仕事場でも同じ）。会社のGoogleアカウントは、会社のClaudeのコネクタ経由で読みます。ほかのGoogleアカウントは、カレンダーごとの「iCal形式の非公開アドレス」を足します（読むだけで、Claudeの利用枠も使いません）。</p>
+        <section className="set-sec" id="set-cal">
+          <h3>予定（Googleカレンダー）</h3>
+          <p className="help">ここに足したカレンダーを、どの仕事場でも「今日の予定」にまとめて出します。</p>
           {codeProfiles.length > 0 && (
             <ul className="list-plain">
               {codeProfiles.map((p) => (
@@ -326,11 +347,21 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
             <button className="btn" type="button" onClick={addCalendar}>カレンダーを足す</button>
           </div>
           <Result r={res.cal} />
-          <p className="help">アドレスの場所：パソコンのブラウザでGoogleカレンダーを開き、右上の歯車 →「設定」→ 左の「マイカレンダーの設定」でカレンダーを選ぶ →「カレンダーの統合」の「iCal形式の非公開アドレス」。このアドレスを知っている人は予定を読めるので、ほかの人に見せないでください（漏れたときは同じ場所の「リセット」で変えられます）。会社のアカウントでは、管理者の設定で出ないことがあります。</p>
+          <details className="more">
+            <summary>ほかのGoogleアカウントのカレンダーを足すには</summary>
+            <p className="help">パソコンのブラウザでGoogleカレンダーを開き、右上の歯車 →「設定」→ 左の「マイカレンダーの設定」でカレンダーを選ぶ →「カレンダーの統合」の「iCal形式の非公開アドレス」をコピーして、上に貼ります。読むだけで、Claudeの利用枠も使いません。</p>
+            <p className="help">このアドレスを知っている人は予定を読めるので、ほかの人に見せないでください（漏れたときは同じ場所の「リセット」で変えられます）。会社のアカウントでは、管理者の設定で出ないことがあります。</p>
+          </details>
+        </section>
 
-          <h4 id="set-left">③ この仕事場の左の欄 <AcctChip text={(k, p) => `${k}${p && p.name !== k ? `：${p.name}` : ''}`} /></h4>
-          <p className="help">右上で選んでいる仕事場で、左の欄に出すものです。</p>
+        <section className="set-sec" id="set-left">
+          <h3>左の欄 <AcctChip text={(k, p) => `${k}${p && p.name !== k ? `：${p.name}` : ''}`} /></h3>
+          <p className="help">右上で選んでいる仕事場で出す欄です。出した欄は、見出しを押すとたためます。</p>
           <div className="ws-checks">
+            <label className="ws-check">
+              <input type="checkbox" checked={ws?.showCal !== false} onChange={(e) => { if (ws) updProfile(ws, { showCal: e.target.checked }, onLoadAll); }} />
+              今日の予定
+            </label>
             {LEFT_OPTS.map((o) => (
               <label key={o.k} className="ws-check">
                 <input type="checkbox" checked={leftOn(o.k)} disabled={o.codeOnly && !code} onChange={(e) => toggleLeft(o.k, e.target.checked)} />
@@ -360,7 +391,7 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
 
           {leftOn('notion') && (
             <>
-              <h4 className="h5">Notionの担当タスク</h4>
+              <h4 className="h5">Notion：自分が担当のタスク</h4>
               <div className="field">
                 <label className="lbl" htmlFor="notion-user">自分（担当者）のID</label>
                 <input type="text" id="notion-user" autoComplete="off" value={f.notionUser} onChange={set('notionUser')} onBlur={saveUserId}
@@ -387,15 +418,10 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
               <Result r={res.src} />
             </>
           )}
-        </section>
-
-        <section className="set-group">
-          <h3 className="set-title"><span className="step">必要なときだけ</span></h3>
-
           {leftOn('notion') && (
             <details className="more">
               <summary>Notionのタスクリストの列の名前</summary>
-              <p className="help">タスクリストの列の名前が違うときだけ直します（初期値：担当者・ステータス・完了・対応期日）。仕事場ごとに保存します。</p>
+              <p className="help">列の名前が違うときだけ直します（初期値：担当者・ステータス・完了・対応期日）。</p>
               <div className="field"><label className="lbl" htmlFor="np-assignee">担当者の列</label><input type="text" id="np-assignee" value={f.assignee} onChange={set('assignee')} /></div>
               <div className="field"><label className="lbl" htmlFor="np-status">ステータスの列</label><input type="text" id="np-status" value={f.status} onChange={set('status')} /></div>
               <div className="field"><label className="lbl" htmlFor="np-done">完了を表す値</label><input type="text" id="np-done" value={f.done} onChange={set('done')} /></div>
@@ -409,21 +435,17 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
             </details>
           )}
 
-          <ColorSettings colors={settings.colors || {}} save={save} apply={apply} />
+        </section>
 
-          <details className="more">
-            <summary>作業フォルダ（Claude・Muse Code）</summary>
-            <p className="help">ClaudeとMuse Codeが、ファイルを読んだり作ったりする場所です。</p>
+        <section className="set-sec" id="set-ai">
+          <h3>Claude Code・Muse Code</h3>
+          <p className="help">ClaudeとMuse Codeが、ファイルを読んだり作ったりする場所と、Muse Codeの起動のしかたです。</p>
             <div className="field">
               <label className="lbl" htmlFor="claude-dir">Claudeの作業フォルダ</label>
               <input type="text" id="claude-dir" autoComplete="off" value={f.claudeDir} onChange={set('claudeDir')}
                 onBlur={async () => { if (f.claudeDir !== settings.claudeDir) apply(await save({ claudeDir: f.claudeDir })); }} />
             </div>
             <div className="field"><label className="lbl" htmlFor="muse-dir">Muse Codeのフォルダ</label><input type="text" id="muse-dir" autoComplete="off" value={f.museDir} onChange={set('museDir')} /></div>
-            <label className="ws-check">
-              <input type="checkbox" checked={settings.museAuto !== false} onChange={async (e) => apply(await save({ museAuto: e.target.checked }))} />
-              開いたとき、Muse Codeの端末を自動で起動する（Muse Codeを「端末」で使っているとき。Muse Codeのタブがある仕事場だけ）
-            </label>
             <div className="field"><label className="lbl" htmlFor="muse-cmd">Muse Codeの起動コマンド</label><input type="text" id="muse-cmd" autoComplete="off" value={f.museCmd} onChange={set('museCmd')} /></div>
             <div className="field">
               <button className="btn" type="button" onClick={async () => {
@@ -432,15 +454,23 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
               }}>Muse Codeの設定を保存</button>
             </div>
             <Result r={res.muse} />
-          </details>
+            <label className="ws-check">
+              <input type="checkbox" checked={settings.museAuto !== false} onChange={async (e) => apply(await save({ museAuto: e.target.checked }))} />
+              開いたとき、Muse Codeの端末を自動で起動する（Muse Codeを「端末」で使っているとき）
+            </label>
         </section>
 
-        <section className="set-group">
-          <h3 className="set-title"><span className="step">しごと机</span></h3>
+        <section className="set-sec" id="set-look">
+          <h3>見た目</h3>
+          <ColorSettings colors={settings.colors || {}} theme={settings.theme || 'system'} save={save} apply={apply} />
+        </section>
+
+        <section className="set-sec" id="set-app">
+          <h3>しごと机について</h3>
           <p className="help">{about}</p>
           <div className="field"><button className="btn" type="button" onClick={() => onRelaunch(out('app'))}>開き直して最新にする</button></div>
           <Result r={res.app} />
-          <p className="help">デスクトップのアイコンは、ターミナルでしごと机のフォルダに移って <code>npm run app</code> を一度だけ実行すると作れます。コードを直したあとは作り直さず、開き直すだけで反映されます（開き直すときに、画面と裏方を組み立て直します）。</p>
+          <p className="help">デスクトップのアイコンは、ターミナルでしごと机のフォルダに移って <code>npm run app</code> を実行すると作れます（作り直すのは、メモの許可などアイコンに足すものがあるときだけ。ふだんは開き直すだけで最新になります）。</p>
         </section>
       </aside>
     </>

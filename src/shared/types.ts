@@ -9,6 +9,9 @@ export type AccountKind = 'work' | 'personal';
 //   calendar：この仕事場の Claude（claude.ai のコネクタ）経由で Googleカレンダーを読むか。読んだ予定はどの仕事場の予定にも出る
 //   model・effort：チャット欄で使うモデルと考える深さ（空ならアカウントの初期のモデル・モデルの既定）
 export type ClaudeMode = 'code' | 'web';
+// 左の欄の欄（予定・Chatwork・Slack・Notion）
+export type RailKey = 'cal' | 'cw' | 'slack' | 'notion';
+export type ThemeMode = 'system' | 'light' | 'dark';
 export type LeftKind = 'chatwork' | 'notion' | 'slack';
 export interface Profile {
   id: string;
@@ -22,6 +25,7 @@ export interface Profile {
   model: string;
   effort: string;   // チャット欄の考える深さ（空ならモデルの既定）
   chat: boolean;    // Claude Code の仕事場で「Claude Code」のタブ（しごと机のチャット欄）を出すか
+  showCal: boolean; // 左の欄に「今日の予定」を出すか
 }
 // 予定の取り込み先のうち、Googleカレンダーの「iCal形式の非公開アドレス」で読むもの（URL は鍵として暗号化して別に持つ）
 export interface IcalSource { id: string; name: string; kind: AccountKind }
@@ -53,9 +57,11 @@ export interface PublicSettings extends NotionSettings {
   calendars: IcalSource[];
   railWidth: number;  // 左の欄の幅（px）
   railOpen: boolean;  // 左の欄を開いているか
+  railFolded: RailKey[]; // 左の欄で、たたんでいる欄
+  theme: ThemeMode;      // 明るい表示・暗い表示（system は Mac の設定に合わせる）
 }
 export type SettingsPatch = Partial<Pick<PublicSettings,
-  'claudeDir' | 'museDir' | 'museCmd' | 'museModel' | 'museEffort' | 'museAuto' | 'shareCtx' | 'railWidth' | 'railOpen' | 'colors' | 'profiles' | 'activeProfile' | 'calendars' |
+  'claudeDir' | 'museDir' | 'museCmd' | 'museModel' | 'museEffort' | 'museAuto' | 'shareCtx' | 'railWidth' | 'railOpen' | 'railFolded' | 'theme' | 'colors' | 'profiles' | 'activeProfile' | 'calendars' |
   'notionUserId' | 'notionUserName' | 'notionSources' | 'notionProps'>>;
 
 // ---------- 共通の返事 ----------
@@ -221,6 +227,8 @@ export interface InvokeMap {
   'notion:findUser': { args: [email: string]; ret: Wrapped<{ id: string; name: string }> };
   'notion:describeSource': { args: [input: string]; ret: Wrapped<NotionSource> };
   'open:external': { args: [url: string]; ret: void };
+  // 左の欄の見出しのアイコン（そのサービスのサイトのアイコン。data: の URL、読めなければ空）
+  'icon:get': { args: [key: RailKey]; ret: string };
   // アプリで開く：gcal は Google Chrome で Googleカレンダー、slack・notion はそのアプリ（無ければブラウザ）
   'open:app': { args: [target: 'gcal' | 'slack' | 'notion', url?: string]; ret: Ok };
   'term:start': { args: [id: TermId, opts: TermStartOpts]; ret: Ok & { already?: boolean } };
@@ -362,4 +370,5 @@ export interface Desk {
   app: { info: Invoker<'app:info'>; relaunch: Invoker<'app:relaunch'>; onChanged: Listener<'app:changed'>; onProblem: Listener<'app:problem'>; onSettings: Listener<'menu:settings'> };
   openExternal: Invoker<'open:external'>;
   openApp: Invoker<'open:app'>;
+  icon: Invoker<'icon:get'>;
 }

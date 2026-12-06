@@ -98,6 +98,7 @@ const desk: Desk = {
   },
   openExternal: invoke('open:external'),
   openApp: invoke('open:app'),
+  icon: invoke('icon:get'),
 };
 
 contextBridge.exposeInMainWorld('desk', desk);

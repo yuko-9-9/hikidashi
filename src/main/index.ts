@@ -9,6 +9,7 @@ import * as claude from './claude';
 import * as calendar from './calendar';
 import * as webview from './webview';
 import * as notes from './notes';
+import * as icons from './icons';
 import * as terms from './terms';
 import * as muse from './muse';
 import * as history from './history';
@@ -178,6 +179,8 @@ function registerIpc(): void {
   handle('settings:save', (patch) => {
     const before = store.get().profiles.map((p) => p.id);
     const after = store.save(patch);
+    // 明るい表示・暗い表示：Electron に伝えると、画面も claude.ai の画面も合わせて変わる
+    if (patch && 'theme' in patch) nativeTheme.themeSource = after.theme;
     // 外した仕事場の claude.ai のログイン情報も消す
     for (const id of before) if (!after.profiles.some((p) => p.id === id)) webview.forget(id);
     return after;
@@ -231,6 +234,7 @@ function registerIpc(): void {
   handle('notion:describeSource', (input) => notionVia((t) => data.notionDescribeSource(t, input), () => claude.notionDescribeSource(input)));
 
   handle('open:external', (url) => { if (isHttps(url)) shell.openExternal(url); });
+  handle('icon:get', (key) => icons.get(key));
   handle('open:app', (target, url) => openApp(target, typeof url === 'string' ? url : ''));
 
   handle('term:start', (id, opts) => terms.start(id, opts));
@@ -306,7 +310,9 @@ app.whenReady().then(() => {
   }
   buildMenu();
   store.init(app.getPath('userData'), safeStorage);
+  nativeTheme.themeSource = store.get().theme;
   history.init(app.getPath('userData'));
+  icons.init(app.getPath('userData'));
   claude.init(send, store);
   terms.init(send, store);
   webview.init(send, () => win);

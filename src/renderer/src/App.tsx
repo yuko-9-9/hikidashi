@@ -1,7 +1,7 @@
 // しごと机の画面全体：上の帯（日付・件数・アカウント）、左の欄、右の Claude／Muse Code／ログイン。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
-import type { AccountKind, Profile, PublicSettings, SettingsPatch } from '../../shared/types';
+import type { AccountKind, Profile, PublicSettings, RailKey, SettingsPatch, ThemeMode } from '../../shared/types';
 import { AccountContext, AcctChip, makeAccount } from './lib/account';
 import { desk, DOW, hm, KIND_LABEL, nextFrame, ymd } from './lib/format';
 import { useLeftData } from './lib/useLeftData';
@@ -62,6 +62,63 @@ function contextFrom(left: LeftData, kind: AccountKind): string {
   return lines.length > 1 ? lines.join('\n') : '';
 }
 
+// 明るい表示・暗い表示の切り替え。押すたびに、今と逆の表示にする（Mac の設定に合わせるのは設定の「画面の色」から）
+function ThemeButton({ mode, onSet }: { mode: ThemeMode; onSet(m: ThemeMode): void }) {
+  const mq = typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  const [dark, setDark] = useState(() => !!mq?.matches);
+  useEffect(() => {
+    if (!mq) return undefined;
+    const on = () => setDark(mq.matches);
+    on();
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  const label = dark ? '明るい表示にする' : '暗い表示にする';
+  return (
+    <button className="btn icon-btn" type="button" aria-label={label} title={`${label}（いま：${mode === 'system' ? 'Macの設定に合わせる' : dark ? '暗い表示' : '明るい表示'}）`} onClick={() => onSet(dark ? 'light' : 'dark')}>
+      {dark
+        ? <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="10" cy="10" r="3.6" fill="none" stroke="currentColor" strokeWidth="1.7" /><path d="M10 2v2.2M10 15.8V18M2 10h2.2M15.8 10H18M4.3 4.3l1.6 1.6M14.1 14.1l1.6 1.6M4.3 15.7l1.6-1.6M14.1 5.9l1.6-1.6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg>
+        : <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M15.6 12.4A6.4 6.4 0 0 1 7.6 4.4a6.4 6.4 0 1 0 8 8Z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" /></svg>}
+    </button>
+  );
+}
+
+// タブの説明（マウスを乗せる・キーボードで選ぶと出る）
+const TAB_TIPS: Record<'claude' | 'web' | 'muse', { head: string; points: string[] }> = {
+  claude: {
+    head: 'しごと机のチャット欄（Claude Code）',
+    points: [
+      '左の欄の今日の予定・未読・タスクを渡して、「今日何からやる？」と聞ける',
+      'Mac のファイルを読んだり作ったりできる（その都度、許可を聞きます）',
+      'Code タブやターミナルで話した Claude Code の会話の続きができる',
+    ],
+  },
+  web: {
+    head: 'claude.ai をそのまま開きます',
+    points: [
+      'ブラウザやデスクトップアプリで話したチャットの続きと履歴が見られる',
+      'プロジェクトやアーティファクトなど、claude.ai の機能がそのまま使える',
+      'ログインは仕事場ごとに残り、ほかの仕事場やブラウザとは混ざらない',
+    ],
+  },
+  muse: {
+    head: 'Muse Code（Meta）',
+    points: [
+      '「会話」（LINE風）と「端末」を切り替えて使える',
+      'モデルと考える深さを、会話の下で選べる',
+      '個人の仕事場だけに出す（会社の情報は渡さない）',
+    ],
+  },
+};
+function TabTip({ id, tip }: { id: string; tip: { head: string; points: string[] } }) {
+  return (
+    <div className="tab-tip" id={id} role="tooltip">
+      <div className="tab-tip-head">{tip.head}</div>
+      <ul>{tip.points.map((p) => <li key={p}>{p}</li>)}</ul>
+    </div>
+  );
+}
+
 function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicSettings): void }) {
   const settingsRef = useRef<PublicSettings | null>(settings);
   settingsRef.current = settings;
@@ -103,6 +160,22 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
   const clampW = (n: number) => Math.min(600, Math.max(220, Math.round(n)));
   const saveRail = async (patch: SettingsPatch) => { const s2 = await save(patch); settingsRef.current = s2; apply(s2); };
   const toggleRail = (open = !railOpen) => { setRailOpen(open); saveRail({ railOpen: open }); };
+  // 左の欄の欄をたたむ・開く（覚えておく）
+  const [folded, setFolded] = useState<RailKey[]>(settings.railFolded || []);
+  const foldedRef = useRef(folded);
+  foldedRef.current = folded;
+  const toggleFold = (k: RailKey) => {
+    const cur = foldedRef.current;
+    const next = cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k];
+    foldedRef.current = next;
+    setFolded(next);
+    saveRail({ railFolded: next });
+  };
+  // タブの説明（マウスを乗せると出る）。claude.ai の画面は上に重なるので、説明を出しているあいだは引っ込める
+  const [tip, setTip] = useState<Tab | ''>('');
+  const tipTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const tipOn = (t: Tab) => { clearTimeout(tipTimer.current); tipTimer.current = setTimeout(() => setTip(t), 450); };
+  const tipOff = () => { clearTimeout(tipTimer.current); setTip(''); };
   const startResize = (e: React.MouseEvent) => {
     e.preventDefault();
     const x0 = e.clientX;
@@ -248,7 +321,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
             <span className="clock">{hm(now)}</span>
           </div>
           <div className="counts" aria-live="polite">
-            <span>予定 <b>{counts.cal}</b></span>
+            {ws?.showCal !== false && <span>予定 <b>{counts.cal}</b></span>}
             {showCw && <span>未読 <b>{counts.cw}</b></span>}
             {showSlack && <span>Slack <b>{counts.slack}</b></span>}
             {(showCw || showNotion) && <span>担当タスク <b>{counts.task}</b></span>}
@@ -278,6 +351,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
               </label>
             )}
             <span className="account-who">{who}</span>
+            <ThemeButton mode={settings.theme || 'system'} onSet={async (m) => applyAndKeep(await save({ theme: m }))} />
             <button className="btn" type="button" title="Macの「メモ」アプリのメモを見る・書く" onClick={() => setMemoOpen(true)}>メモ</button>
             <button className="btn" id="usage-btn" type="button" aria-expanded={usageOpen} aria-controls="usage-pop" onClick={() => setUsageOpen((o) => !o)}>使用状況</button>
             <button className="btn" type="button" onClick={() => openSettings()}>設定</button>
@@ -294,7 +368,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
         <UsagePopover open={usageOpen} onClose={() => setUsageOpen(false)} epoch={usageEpoch} />
 
         <div className="body" style={{ gridTemplateColumns: railOpen ? `${railW}px 1fr` : '1fr' }}>
-          {railOpen && <Rail left={left} now={now} onSettings={openSettings} onClose={() => toggleRail(false)} />}
+          {railOpen && <Rail left={left} now={now} onSettings={openSettings} onClose={() => toggleRail(false)} folded={folded} onFold={toggleFold} />}
           {railOpen && (
             <div className="rail-resizer" role="separator" aria-orientation="vertical" aria-label="左の欄の幅" aria-valuenow={railW} aria-valuemin={220} aria-valuemax={600}
               tabIndex={0} title="ドラッグで幅を変えます（ダブルクリックで元の幅）" style={{ left: railW - 3 }}
@@ -303,18 +377,29 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
           <main className="work">
             <div className="tabs" role="tablist">
               {!railOpen && <button className="btn small rail-open" type="button" title="左の欄（今日の情報）を開きます（⌘\）" onClick={() => toggleRail(true)}>今日の情報 ›</button>}
-              {chatOn && <button className="tab" role="tab" id="tab-claude" aria-selected={tab === 'claude'} aria-controls="p-claude" type="button"
-                title="しごと机のチャット欄（Claude Code）。左の欄の内容を渡したり、Mac のファイルを扱ったりできます" onClick={() => selectTab('claude')}>Claude Code</button>}
-              <button className="tab" role="tab" id={web ? 'tab-claude' : 'tab-web'} aria-selected={tab === 'web'} aria-controls="p-claude-web" type="button"
-                title="claude.ai の画面（ブラウザやデスクトップアプリで話したチャットの続き・履歴）" onClick={() => selectTab('web')}>claude.ai</button>
-              <button className="tab" role="tab" id="tab-muse" aria-selected={tab === 'muse'} aria-controls="p-muse" type="button" hidden={!museOn} onClick={() => selectTab('muse')}>Muse Code</button>
+              {chatOn && (
+                <span className="tab-wrap" onMouseEnter={() => tipOn('claude')} onMouseLeave={tipOff} onFocus={() => tipOn('claude')} onBlur={tipOff}>
+                  <button className="tab" role="tab" id="tab-claude" aria-selected={tab === 'claude'} aria-controls="p-claude" aria-describedby="tip-claude" type="button" onClick={() => { tipOff(); selectTab('claude'); }}>Claude Code</button>
+                  {tip === 'claude' && <TabTip id="tip-claude" tip={TAB_TIPS.claude} />}
+                </span>
+              )}
+              <span className="tab-wrap" onMouseEnter={() => tipOn('web')} onMouseLeave={tipOff} onFocus={() => tipOn('web')} onBlur={tipOff}>
+                <button className="tab" role="tab" id={web ? 'tab-claude' : 'tab-web'} aria-selected={tab === 'web'} aria-controls="p-claude-web" aria-describedby="tip-web" type="button" onClick={() => { tipOff(); selectTab('web'); }}>claude.ai</button>
+                {tip === 'web' && <TabTip id="tip-web" tip={TAB_TIPS.web} />}
+              </span>
+              {museOn && (
+                <span className="tab-wrap" onMouseEnter={() => tipOn('muse')} onMouseLeave={tipOff} onFocus={() => tipOn('muse')} onBlur={tipOff}>
+                  <button className="tab" role="tab" id="tab-muse" aria-selected={tab === 'muse'} aria-controls="p-muse" aria-describedby="tip-muse" type="button" onClick={() => { tipOff(); selectTab('muse'); }}>Muse Code</button>
+                  {tip === 'muse' && <TabTip id="tip-muse" tip={TAB_TIPS.muse} />}
+                </span>
+              )}
               <button className="tab" role="tab" id="tab-login" aria-selected={tab === 'login'} aria-controls="p-login" type="button" hidden={!loginShown} onClick={() => selectTab('login')}>ログイン</button>
             </div>
             <ClaudePanel ref={claudeRef} active={tab === 'claude' && chatOn} settings={settings} contextText={() => contextFrom(left, kind)}
               onShareCtx={async (on) => applyAndKeep(await save({ shareCtx: on }))}
               onOpenWeb={() => { if (ws) { desk().web.nav(ws.id, 'recents'); selectTab('web'); } }}
               onWs={async (patch) => applyAndKeep(await save({ profiles: settings.profiles.map((p) => (p.id === settings.activeProfile ? { ...p, ...patch } : p)) }))} />
-            {ws && <WebClaudePanel active={tab === 'web'} visible={!drawer && !usageOpen && !resizing && !memoOpen} profile={ws} onUseCode={() => useCode(ws)} />}
+            {ws && <WebClaudePanel active={tab === 'web'} visible={!drawer && !usageOpen && !resizing && !memoOpen && !tip} profile={ws} onUseCode={() => useCode(ws)} />}
             <MusePanel ref={museRef} active={tab === 'muse' && museOn} museOn={museOn} settings={settings} onShowMe={() => { if (museOn) selectTab('muse'); }}
               onPrefs={async (p) => {
                 applyAndKeep(await save(p));

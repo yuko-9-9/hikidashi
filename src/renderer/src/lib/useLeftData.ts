@@ -46,6 +46,7 @@ export function useLeftData(settingsRef: MutableRefObject<PublicSettings | null>
   }, [settingsRef]);
   // 選んでいる仕事場の左の欄に出すか（予定はいつも出す）
   const shown = useCallback((k: PaneKey) => {
+    if (k === 'cal') return activeOf(settingsRef.current)?.showCal !== false;
     const want = SHOWN[k];
     return !want || !!activeOf(settingsRef.current)?.left.includes(want);
   }, [settingsRef]);
@@ -75,8 +76,9 @@ export function useLeftData(settingsRef: MutableRefObject<PublicSettings | null>
   });
 
   const loadCalendar = useCallback(async (opts?: LoadOpts) => {
+    if (!shown('cal')) { last.current.cal = Date.now(); setCal(() => empty('')); return; }
     apply(setCal, await fetchPane('cal', setCal, () => desk().data.calendar(opts)));
-  }, [fetchPane]);
+  }, [fetchPane, shown]);
   const loadChatwork = useCallback(async (opts?: LoadOpts) => {
     if (!shown('cw')) { last.current.cw = Date.now(); setCw(() => empty('')); return; }
     apply(setCw, await fetchPane('cw', setCw, () => desk().data.chatwork(opts)));
@@ -115,10 +117,11 @@ export function useLeftData(settingsRef: MutableRefObject<PublicSettings | null>
     setCw(() => empty(viaClaude('cw') ? note : PLAIN_LOADING));      // Chatwork のトークンも仕事場ごと
     setNotion(() => empty(viaClaude('notion') ? note : PLAIN_LOADING)); // Notion の設定も仕事場ごと
     setSlack(() => empty(note));
+    loadCalendar(); // 予定を出すかは仕事場ごと
     loadChatwork();
     loadNotion();
     loadSlack();
-  }, [loadChatwork, loadNotion, loadSlack, viaClaude]);
+  }, [loadCalendar, loadChatwork, loadNotion, loadSlack, viaClaude]);
 
 
   // 自動の取り直しと、画面に戻ったときの読み直し（Claude経由の欄は30分以内なら覚えている結果を使う）

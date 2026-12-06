@@ -47,7 +47,12 @@
 - Slack の入力は2つだけ：今日（`on:<Macの日付>`）の、`keywords` が `<@自分のID>` の1つだけのもの（形を正規表現で確かめる）と、`channel_types: im,mpim` のもの。自分の ID はツールの説明にあるものを Claude が入れ、答えの `me` が探すときに使った ID と違えば使わない。自分が書いたものは出さない。リンクは `https://<ワークスペース>.slack.com/archives/…` だけ開く。
 - claude.ai の画面の中では claude.ai（`https://claude.ai`・`*.claude.ai`）だけを開き、ほかのリンクはブラウザで開く。「Google で続ける」「Apple で続ける」の小さな窓（`accounts.google.com`・`appleid.apple.com` を開く `window.open`）だけは開かせる。別の窓（`BrowserWindow`）にはせず、`setWindowOpenHandler` の `createWindow` で `WebContentsView` を作って claude.ai の画面の上に重ねる（macOS のフルスクリーンで子の窓を開くと画面が真っ暗になったため。`window.opener` はつながったまま。ページの `window.close()` で `close`・`destroyed` が届くので外す）。その中からは、さらに窓を開かせない・https 以外へ移らせない。やめるときは上の帯の「ログインの画面を閉じる」。Google が埋め込みの画面でのログインを断ったときのために、メールのログイン（別のブラウザでリンクを開くと出る確認コードを入れる）も案内する。通知・マイク・カメラなどの許可は出さない（クリップボードへの書き込みだけ）。設定や使用状況を開いているあいだは引っ込める（画面の上に重なるため）。外した仕事場の保存場所は消す。
 - タブ：Claude Code の仕事場は「Claude Code」（しごと机のチャット欄。仕事場の `chat` が false なら出さない）と「claude.ai」、claude.ai の画面の仕事場は「claude.ai」。`muse` の仕事場は「Muse Code」も。その仕事場に無いタブを開いていたら、最初のタブにする。
-- 左の欄は欄ごとにカード（`.sec`）にし、欄ごとの色（`data-sec`：予定＝青 `#3d63b8`・Chatwork＝青緑 `#1e8a74`・Slack＝ローズ `#b4426f`・Notion＝墨色 `#4e5866`。暗い表示の色も別に持つ）で、見出しの帯・絵・件数の札を塗り分ける。会社＝オレンジ・個人＝紫とは重ならない色にし、どのアカウントで読んだかは「会社のClaude経由」の札だけで見せる。
+- 左の欄は欄ごとにカード（`.sec`）にし、そのサービスの色（`data-sec`：予定＝Googleカレンダーの青 `#1a73e8`・Chatwork＝赤 `#e5413c`・Slack＝茄子紺 `#4a154b`・Notion＝墨 `#37352f`。暗い表示の色も別に持つ）で、見出しの帯・件数の札を塗り分ける。どのアカウントで読んだかは「会社のClaude経由」の札だけで見せる。
+- 見出しのアイコンは、そのサービスのサイトのアイコン（ファビコン）を `src/main/icons.ts` が読みに行って（Electron の `net.fetch`、Google のファビコンの取り出し口）userData/icons に30日覚えたもの。ロゴを自分で描かない。読めないときは代わりの絵。
+- 見出しを押すと欄をたためる（`railFolded`。たたんでも件数・「To」「@」の札は見出しに出る）。出す欄は仕事場ごと（`left` と `showCal`）。左の欄の上の「表示」で設定のその場所を開く。
+- 明るい表示・暗い表示は、右上の太陽・月のボタン（押すたびに今と逆）と、設定の「見た目」の「明るさ」（Macに合わせる・明るい・暗い。`settings.json` の `theme`）。Electron の `nativeTheme.themeSource` に渡すので、画面の `prefers-color-scheme` も claude.ai の画面も合わせて変わる。
+- 設定は「仕事場」「予定」「左の欄」「Claude Code・Muse Code」「見た目」「しごと机について」の6つに分け、上のボタンでその項目へ飛ぶ。詳しい説明は、たたんだ「〜には」「〜の違い」に入れる。
+- タブにマウスを乗せると説明が出る（`TAB_TIPS`）。claude.ai の画面は上に重なるので、説明を出しているあいだは引っ込める。
 - 左の欄の背景は、設定の「画面の色」の「左の欄の色味」（`colors.rail`、初期 `#6a87a8`）を背景に混ぜて薄く色を付ける（`colors.ts` の `railVars`）。左の欄の中の薄い文字（`--muted`）は、読みやすさが足りるまで濃くした `--rail-muted` にする。
 - 左の欄の見出しの「カレンダー ↗」は Google Chrome で Googleカレンダー（`open -a "Google Chrome"`、無ければふだんのブラウザ）、「Slack ↗」は Slack のアプリ（`slack://open`）、「Notion ↗」と Notion のタスクは Notion のアプリ（`notion://www.notion.so/<ページのID>`）で開く（`open:app`）。アプリが入っていなければブラウザ。Slack のメッセージを直接開く形は Slack に無いので、メッセージはリンク（ブラウザ → Slack のアプリ）で開く。
 - Muse Code を「端末」で使っているときは、開いたときに端末を自動で起動する（設定の `museAuto`、初期はオン。しごと机を開いているあいだに1回だけ。タブは切り替えない）。

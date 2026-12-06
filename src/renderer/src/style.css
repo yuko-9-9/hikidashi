@@ -286,15 +286,16 @@ header.top { box-shadow: inset 0 4px 0 var(--acct); }
 #send.btn.primary { background: var(--acct-strong); border-color: var(--acct-strong); color: var(--on-strong); }
 /* 左の欄：Claude 経由で読んだ欄は、そのアカウントの色の線と札を付ける */
 /* 欄ごとの色（会社／個人の色とは別。どのアカウントで読んだかは札で見せる） */
-.sec[data-sec="cal"] { --sec-c: #3d63b8; --sec-soft: #dbe2f0; --sec-ink: #3657a2; --sec-line: #c9d3e6; }
-.sec[data-sec="cw"] { --sec-c: #1e8a74; --sec-soft: #d7e8e6; --sec-ink: #176958; --sec-line: #c3dbd6; }
-.sec[data-sec="slack"] { --sec-c: #b4426f; --sec-soft: #ecdee6; --sec-ink: #97375d; --sec-line: #dfc8d4; }
-.sec[data-sec="notion"] { --sec-c: #4e5866; --sec-soft: #dee1e4; --sec-ink: #4e5866; --sec-line: #cdd2d8; }
+/* 欄ごとの色は、そのサービスの色に合わせる（Googleカレンダー＝青、Chatwork＝赤、Slack＝茄子紺、Notion＝墨） */
+.sec[data-sec="cal"] { --sec-c: #1a73e8; --sec-soft: #dbe7f7; --sec-ink: #155cba; --sec-line: #c5daf5; }
+.sec[data-sec="cw"] { --sec-c: #e5413c; --sec-soft: #f3e1e2; --sec-ink: #ae312e; --sec-line: #f1cfcf; }
+.sec[data-sec="slack"] { --sec-c: #4a154b; --sec-soft: #e0dce4; --sec-ink: #4a154b; --sec-line: #cfc5d3; }
+.sec[data-sec="notion"] { --sec-c: #37352f; --sec-soft: #dee0e1; --sec-ink: #37352f; --sec-line: #cbcccd; }
 @media (prefers-color-scheme: dark) {
-  .sec[data-sec="cal"] { --sec-c: #4569bb; --sec-soft: #222f47; --sec-ink: #8ba1d4; --sec-line: #2e3d5a; }
-  .sec[data-sec="cw"] { --sec-c: #1e8a74; --sec-soft: #1b3738; --sec-ink: #6fb4a6; --sec-line: #26484a; }
-  .sec[data-sec="slack"] { --sec-c: #b4426f; --sec-soft: #3c2737; --sec-ink: #d28ea9; --sec-line: #523446; }
-  .sec[data-sec="notion"] { --sec-c: #636c78; --sec-soft: #252c35; --sec-ink: #9ca1a9; --sec-line: #333b46; }
+  .sec[data-sec="cal"] { --sec-c: #1a73e8; --sec-soft: #1a3251; --sec-ink: #6ca5f0; --sec-line: #1a3c69; }
+  .sec[data-sec="cw"] { --sec-c: #e5413c; --sec-soft: #47272c; --sec-ink: #ee827e; --sec-line: #5f2b2e; }
+  .sec[data-sec="slack"] { --sec-c: #7d577d; --sec-soft: #302c3a; --sec-ink: #ae97af; --sec-line: #3c3344; }
+  .sec[data-sec="notion"] { --sec-c: #676561; --sec-soft: #2b2f34; --sec-ink: #a1a09d; --sec-line: #34383b; }
 }
 .stamp .acct-chip { margin-left: 4px; font-size: 10px; padding: 2px 6px; }
 .stamp .acct-chip::before { width: 6px; height: 6px; }
@@ -443,3 +444,50 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .memo-view-head { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 10px; }
 .memo-view-title { font-size: 16px; font-weight: 700; }
 .memo-text { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13.5px; line-height: 1.75; margin: 0; }
+
+/* ---------- 左の欄：たためる見出し・バッジ・アイコン・文字の大きさ ---------- */
+.sec-head { padding: 0; gap: 0; }
+.sec-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; border: 0; background: none; padding: 8px 6px 7px 8px; cursor: pointer; text-align: left; color: inherit; font: inherit; }
+.sec-toggle:focus-visible { outline: 2px solid var(--sec-c, var(--accent)); outline-offset: -2px; border-radius: 8px; }
+.sec-chev { flex: none; color: var(--sec-ink, var(--muted)); transition: transform .15s ease; }
+.sec.folded .sec-chev { transform: rotate(-90deg); }
+.sec.folded .sec-head { border-bottom-color: transparent; }
+.sec-head .sec-open { margin-right: 10px; }
+.sec-icon { width: 22px; height: 22px; border-radius: 6px; }
+.sec-icon.img { background: #fff; box-shadow: inset 0 0 0 1px var(--sec-line, var(--line)); }
+.sec-icon.img img { display: block; width: 16px; height: 16px; }
+.sec-title { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }
+.sec-head h2 { font-size: 13px; }
+.sec-count { font-size: 10.5px; padding: 0 6px; line-height: 17px; }
+.sec-count.strong { background: var(--sec-c, var(--accent)); color: #fff; }
+.rail { font-size: 12.5px; }
+.rail .note { font-size: 12px; }
+.rail .sub { font-size: 11px; margin: 9px 0 3px; }
+.rail .tl li { grid-template-columns: 44px 1fr; gap: 8px; padding: 5px 0; }
+.rail .tl .t { font-size: 12px; }
+.rail .tl .title { font-size: 12.5px; }
+.rail .tl .meta, .rail .list .meta { font-size: 11px; }
+.rail .list li { padding: 5px 0; gap: 8px; }
+.rail .list .item { font-size: 12.5px; }
+.rail .pill, .rail .due { font-size: 10.5px; }
+.rail .cal-src { font-size: 11px; }
+@media (prefers-reduced-motion: reduce) { .sec-chev { transition: none; } }
+
+/* ---------- タブの説明 ---------- */
+.tab-wrap { position: relative; display: inline-flex; }
+.tab-tip { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: 300px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(12, 16, 22, .18); padding: 10px 12px; font-size: 12px; line-height: 1.6; pointer-events: none; }
+.tab-tip-head { font-weight: 700; margin-bottom: 4px; }
+.tab-tip ul { margin: 0; padding-left: 1.1em; }
+.tab-tip li + li { margin-top: 2px; }
+
+/* ---------- 明るい表示・暗い表示の切り替え ---------- */
+.icon-btn { width: 34px; height: 32px; padding: 0; display: inline-grid; place-items: center; }
+
+/* ---------- 設定の項目 ---------- */
+.set-nav { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; position: sticky; top: -24px; padding: 8px 0; background: var(--surface); z-index: 2; }
+.set-nav button { border: 1px solid var(--line); background: var(--bg); color: var(--ink); font-size: 12px; padding: 3px 10px; border-radius: 999px; cursor: pointer; }
+.set-nav button:hover, .set-nav button:focus-visible { border-color: var(--accent); outline: none; }
+.set-sec { margin-top: 14px; padding: 14px 16px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.set-sec > h3 { margin: 0 0 4px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+.set-sec > .help:first-of-type { margin-top: 0; }
+.set-sec .ws-list .ws-item { background: var(--surface); }

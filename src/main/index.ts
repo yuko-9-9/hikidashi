@@ -228,6 +228,8 @@ function registerIpc(): void {
   handle('muse:question', (id, answers) => muse.answerQuestion(id, answers));
   handle('muse:open', (id) => muse.openConversation(String(id || '')));
   handle('muse:usage', (opts) => muse.usage({ refresh: !!(opts && opts.refresh) }));
+  handle('muse:models', () => muse.models());
+  handle('muse:applyModel', () => muse.applyModel());
 
   // claude.ai の画面（claude.ai を開く仕事場の Claude 欄）
   handle('web:show', (profileId, bounds) => {

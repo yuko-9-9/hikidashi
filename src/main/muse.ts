@@ -8,7 +8,7 @@ import { execFile } from 'node:child_process';
 import * as history from './history';
 import type { Settings } from './store';
 import type {
-  ApprovalView, ConvEntry, ConvLog, Emit, ExternalList, MuseItemView, Ok, OpenResult, QuestionAnswer, UsageResult, UsageRow,
+  ApprovalView, ConvEntry, ConvLog, Emit, ExternalList, MuseItemView, MuseModel, MuseModelList, Ok, OpenResult, QuestionAnswer, UsageResult, UsageRow,
 } from '../shared/types';
 
 // SDK のオブジェクト（MuseClient・会話・イベント）は版で形が変わるので、使うところで確かめる
@@ -46,6 +46,10 @@ const askedInputs = new Set<string>();
 let compactWait: ((outcome: string) => void) | null = null;
 // 送り直しのあいだ activeTurn に入れておく目印（idle を出さない・ほかから送らせない）
 interface Recovering { recovering: true }
+
+// モデル：最後に読んだ一覧（model/list）と、今の会話に合わせ済みのモデル（'<会話の id>|<モデル>'）
+let modelRows: Loose[] = [];
+let modelApplied = '';
 
 let usageFile = '';  // 最後に届いた使用状況を、しごと机を閉じても覚えておく（userData/muse-usage.json）
 
@@ -178,7 +182,9 @@ async function ensureSession(): Promise<Loose> {
     if (session) await dropSession();
     const c = client || await startHost();
     let s: Loose;
-    try { s = await c.startSession({ workspaceRoot: root }); } catch (e) {
+    // 選んだモデルがあれば、それで会話を始める（無ければ Muse Code の既定）
+    const want = settings().museModel || '';
+    try { s = await c.startSession({ workspaceRoot: root, ...(want ? { modelId: want } : {}) }); } catch (e) {
       throw problem('session', `Muse Code で会話を始められませんでした：${clip(msgOf(e), 200)}`);
     }
     const g = ++gen;
@@ -187,6 +193,7 @@ async function ensureSession(): Promise<Loose> {
     session = s;
     sessionRoot = root;
     sessionResumed = false;
+    if (want) modelApplied = `${s.sessionId}|${want}`;
     pump(s);
     return s;
   })().finally(() => { opening = null; });
@@ -388,7 +395,12 @@ export async function send({ text }: { text?: string } = {}): Promise<Ok> {
 // 1回分のやりとりを送る。前の考えた内容の期限切れで止まったら、1回だけ要約してから送り直す
 async function startTurn(s: Loose, body: string, retried: boolean): Promise<Ok> {
   let t: Loose;
-  try { t = await s.sendUserTurn({ input: [{ type: 'text', text: body }] }); } catch (e) {
+  // 選んだモデルに合わせてから送る（一覧から開き直した会話や、会話の途中で選び直したとき）
+  try { await ensureModel(s); } catch (e) {
+    return { ok: false, message: (e as MuseProblem).userMessage || `Muse Code のモデルを切り替えられませんでした：${clip(msgOf(e), 200)}` };
+  }
+  const effort = effortFor(settings().museModel || '', settings().museEffort || '');
+  try { t = await s.sendUserTurn({ input: [{ type: 'text', text: body }], ...(effort ? { reasoningEffort: effort } : {}) }); } catch (e) {
     return { ok: false, message: `Muse Code に送れませんでした：${clip(msgOf(e), 200)}` };
   }
   activeTurn = t;
@@ -487,6 +499,7 @@ function dropLocal(): void {
   session = null;
   sessionRoot = '';
   sessionResumed = false;
+  modelApplied = '';
   museLog = null;
   museImport = null;
   activeTurn = null;
@@ -651,6 +664,76 @@ export async function usage({ refresh = false }: { refresh?: boolean } = {}): Pr
   if (!note && Date.now() - Number(lastUsage.observedAtMs || 0) > 10 * 60000) note = '前に届いた情報です。「最新にする」で取り直せます。';
   return { ok: true, at: Date.now(), ...shapeUsage(lastUsage), ...(note ? { note } : {}) };
 }
+// ---------- モデルと考える深さ ----------
+function toModel(m: Loose): MuseModel {
+  const tiers = Array.isArray(m && m.variants) ? m.variants.map(String) : [];
+  const desc = new Map<string, string>();
+  for (const v of Array.isArray(m && m.reasoningEffortVariants) ? m.reasoningEffortVariants : []) if (v && v.tier) desc.set(String(v.tier), clip(v.description || '', 120));
+  return {
+    id: String((m && m.modelId) || ''),
+    label: clip((m && m.displayLabel) || (m && m.modelId) || '', 60),
+    description: clip((m && m.description) || '', 200),
+    isDefault: !!(m && m.isDefault),
+    isActive: !!(m && m.isActive),
+    efforts: tiers.map((t: string) => ({ tier: t, description: desc.get(t) || '' })),
+    defaultEffort: String((m && m.defaultReasoningEffort) || ''),
+  };
+}
+
+// Muse Code で選べるモデル。会話があれば、その会話の今のモデルに印が付く（モデルは呼ばないので利用枠は使わない）
+export async function models(): Promise<MuseModelList> {
+  try {
+    const c = client || await startHost();
+    const r = await c.listModels(session ? { sessionId: session.sessionId } : {});
+    modelRows = Array.isArray(r && r.models) ? r.models : [];
+    return { ok: true, models: modelRows.map(toModel).filter((m) => m.id) };
+  } catch (e) {
+    return { ok: false, models: [], message: (e as MuseProblem)?.userMessage || `Muse Code のモデルの一覧を読めませんでした：${clip(msgOf(e), 200)}` };
+  }
+}
+
+// そのモデルで選べる深さなら、その深さ。選べるかわからない・選べないときは付けない（モデルの既定）
+function effortFor(modelId: string, effort: string): string {
+  if (!effort) return '';
+  // モデルを選んでいないときは、会話の今のモデル（無ければ既定のモデル）で確かめる
+  const row = modelId ? modelRows.find((m) => m && m.modelId === modelId) : (modelRows.find((m) => m && m.isActive) || modelRows.find((m) => m && m.isDefault));
+  const tiers = row && Array.isArray(row.variants) ? row.variants.map(String) : null;
+  return tiers && tiers.includes(effort) ? effort : '';
+}
+
+// 今の会話を、選んだモデルに合わせる。モデルを選んでいない（既定）ときは、会話のモデルをそのままにする
+async function ensureModel(s: Loose, force = false): Promise<void> {
+  const want = settings().museModel || '';
+  // 考える深さを選んでいるときは、そのモデルで選べるかを確かめるために一覧を読んでおく
+  if (client && !want && !force && settings().museEffort && !modelRows.length) {
+    try { const r = await client.listModels({ sessionId: s.sessionId }); modelRows = Array.isArray(r && r.models) ? r.models : []; } catch { /* 読めなければ深さは付けない */ }
+  }
+  if (!client || (!want && !force)) return;
+  const key = `${s.sessionId}|${want}`;
+  if (!force && modelApplied === key) return;
+  const r = await client.listModels({ sessionId: s.sessionId });
+  modelRows = Array.isArray(r && r.models) ? r.models : [];
+  const target = want ? modelRows.find((m) => m.modelId === want) : modelRows.find((m) => m.isDefault);
+  if (!target) {
+    if (want) throw problem('model', `選んだモデル（${want}）が、今の Muse Code の一覧にありません。モデルを選び直してください。`);
+    return;
+  }
+  const active = modelRows.find((m) => m.isActive);
+  if (!active || active.modelId !== target.modelId) {
+    await s.setModel({ modelId: target.modelId, providerId: target.providerId, profileId: target.profileId ?? null, displayLabel: target.displayLabel });
+  }
+  modelApplied = key;
+}
+
+// 設定でモデルを選び直したとき：返事を待っていなければ、今の会話にもすぐ合わせる（既定に戻したときは既定のモデルに）
+export async function applyModel(): Promise<Ok> {
+  modelApplied = '';
+  if (!session || activeTurn) return { ok: true };
+  try { await ensureModel(session, true); return { ok: true }; } catch (e) {
+    return { ok: false, message: (e as MuseProblem).userMessage || `Muse Code のモデルを切り替えられませんでした：${clip(msgOf(e), 200)}` };
+  }
+}
+
 export async function shutdown(): Promise<void> {
   const c = client;
   client = null;
@@ -659,4 +742,4 @@ export async function shutdown(): Promise<void> {
 }
 
 // 試験用
-export const _test = { isExpired, shapeUsage, firstWord, viewItem, toolLabel, toolDetail, choiceLabel, approvalTitle, approvalDetail, approvalView, turnErrorMessage, startProblem, exitMessage, SDK_VERSION };
+export const _test = { toModel, effortFor: (rows: Loose[], id: string, effort: string) => { modelRows = rows; return effortFor(id, effort); }, isExpired, shapeUsage, firstWord, viewItem, toolLabel, toolDetail, choiceLabel, approvalTitle, approvalDetail, approvalView, turnErrorMessage, startProblem, exitMessage, SDK_VERSION };

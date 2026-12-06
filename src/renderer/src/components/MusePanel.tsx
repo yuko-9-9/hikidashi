@@ -2,7 +2,7 @@
 // 許可の確認は自動で答えず、Muse Code が出した選択肢をボタンにして選んでもらう。
 import { useEffect, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
-import type { ApprovalView, ConvEntry, ConvLog, MuseItemView, PublicSettings, QuestionAnswer, QuestionSet } from '../../../shared/types';
+import type { ApprovalView, ConvEntry, ConvLog, MuseItemView, MuseModel, PublicSettings, QuestionAnswer, QuestionSet, SettingsPatch } from '../../../shared/types';
 import { autosize, desk, DOW, hm } from '../lib/format';
 import { Markdown } from '../lib/Markdown';
 import { HistoryPanel } from './HistoryPanel';
@@ -210,11 +210,63 @@ function savedView(): View {
 
 export interface MuseHandle { focusView(): void; isBusy(): boolean }
 
-export function MusePanel({ ref, active, settings, onShowMe }: {
+// 考える深さの呼び名（Muse Code の深さの名前はそのまま出し、目安を添える）
+const EFFORT_LABEL: Record<string, string> = {
+  none: 'none（考えない）', minimal: 'minimal（最小）', low: 'low（軽め）', medium: 'medium（ふつう）', high: 'high（深め）',
+  xhigh: 'xhigh（かなり深く・利用枠を多く使う）', max: 'max（最大・利用枠を多く使う）', ultra: 'ultra（いちばん深く・利用枠を多く使う）',
+};
+
+// Muse Code のモデルと考える深さ。一覧は Muse Code を起動したときか、選ぶ欄を開いたときに読む（モデルは呼ばない）
+function MuseModelPick({ settings, onPrefs, disabled }: { settings: PublicSettings; onPrefs(p: SettingsPatch): Promise<string | null>; disabled: boolean }) {
+  const [models, setModels] = useState<MuseModel[] | null>(null);
+  const [note, setNote] = useState('');
+  const loading = useRef(false);
+  const load = async () => {
+    if (loading.current) return;
+    loading.current = true;
+    setNote('モデルの一覧を読んでいます…');
+    const r = await desk().muse.models().catch((e) => ({ ok: false, models: [], message: String(e) }));
+    loading.current = false;
+    if (r.ok) { setModels(r.models); setNote(''); } else setNote(r.message || 'モデルの一覧を読めませんでした。');
+  };
+  useEffect(() => desk().muse.onHost(() => { load(); }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const want = settings.museModel || '';
+  const def = models?.find((m) => m.isDefault);
+  const cur = models ? (want ? models.find((m) => m.id === want) : def || models.find((m) => m.isActive)) : undefined;
+  const efforts = cur ? cur.efforts : [];
+  const first = () => { if (!models) load(); };
+  return (
+    <>
+      <label className="model-pick">
+        <span>モデル</span>
+        <select aria-label="Muse Code のモデル" value={want} disabled={disabled} onFocus={first} onMouseDown={first} title={cur?.description || ''}
+          onChange={async (e) => setNote((await onPrefs({ museModel: e.target.value, museEffort: '' })) || '')}>
+          <option value="">{`既定${def ? `（${def.label}）` : ''}`}</option>
+          {(models || []).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+          {want && !(models || []).some((m) => m.id === want) && <option value={want}>{want}</option>}
+        </select>
+      </label>
+      <label className="model-pick">
+        <span>考える深さ</span>
+        <select aria-label="Muse Code の考える深さ" value={settings.museEffort || ''} disabled={disabled || (!!cur && !efforts.length)} onFocus={first} onMouseDown={first}
+          title={cur && !efforts.length ? 'このモデルは、考える深さを選べません。' : ''}
+          onChange={async (e) => setNote((await onPrefs({ museEffort: e.target.value })) || '')}>
+          <option value="">{`既定${cur?.defaultEffort ? `（${cur.defaultEffort}）` : ''}`}</option>
+          {efforts.map((x) => <option key={x.tier} value={x.tier}>{EFFORT_LABEL[x.tier] || x.tier}</option>)}
+          {settings.museEffort && !efforts.some((x) => x.tier === settings.museEffort) && <option value={settings.museEffort}>{EFFORT_LABEL[settings.museEffort] || settings.museEffort}</option>}
+        </select>
+      </label>
+      {note && <span className="model-note">{note}</span>}
+    </>
+  );
+}
+
+export function MusePanel({ ref, active, settings, onShowMe, onPrefs }: {
   ref?: Ref<MuseHandle>;
   active: boolean;
   settings: PublicSettings;
   onShowMe(): void;
+  onPrefs(p: SettingsPatch): Promise<string | null>;
 }) {
   const [st, dispatch] = useReducer(reducer, { rows: [], ids: {}, echoes: [], seq: 0 });
   const [busy, setBusy] = useState(false);
@@ -429,6 +481,7 @@ export function MusePanel({ ref, active, settings, onShowMe }: {
             onChange={(e) => { setText(e.target.value); autosize(e.target); }}
             onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } }} />
           <div className="row">
+            <MuseModelPick settings={settings} onPrefs={onPrefs} disabled={busy} />
             <span className="spacer" />
             <button className="btn" type="button" onClick={reset}>新しい会話</button>
             <button className="btn" type="button" hidden={!busy} onClick={() => desk().muse.stop()}>止める</button>

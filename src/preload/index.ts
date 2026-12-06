@@ -64,6 +64,8 @@ const desk: Desk = {
     answerQuestion: invoke('muse:question'),
     open: invoke('muse:open'),
     usage: invoke('muse:usage'),
+    models: invoke('muse:models'),
+    applyModel: invoke('muse:applyModel'),
     onHistory: on('muse:history'),
     onItem: on('muse:item'),
     onApproval: on('muse:approval'),

@@ -235,7 +235,13 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
               onShareCtx={async (on) => applyAndKeep(await save({ shareCtx: on }))}
               onModel={async (m) => applyAndKeep(await save({ profiles: settings.profiles.map((p) => (p.id === settings.activeProfile ? { ...p, model: m } : p)) }))} />
             {web && ws && <WebClaudePanel active={tab === 'claude'} visible={!drawer && !usageOpen} profile={ws} />}
-            <MusePanel ref={museRef} active={tab === 'muse' && museOn} settings={settings} onShowMe={() => { if (museOn) selectTab('muse'); }} />
+            <MusePanel ref={museRef} active={tab === 'muse' && museOn} settings={settings} onShowMe={() => { if (museOn) selectTab('muse'); }}
+              onPrefs={async (p) => {
+                applyAndKeep(await save(p));
+                // 今の会話にもすぐ合わせる（返事を待っているときは、次に送るときに合わせる）
+                const r = await desk().muse.applyModel();
+                return r.ok ? null : r.message || 'Muse Code のモデルを切り替えられませんでした。';
+              }} />
             <section className={`panel${tab === 'login' ? ' on' : ''}`} id="p-login" role="tabpanel" aria-labelledby="tab-login">
               <div className="term-bar">
                 <span className="where">{loginHint}</span>

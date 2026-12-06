@@ -41,6 +41,8 @@ export interface PublicSettings extends NotionSettings {
   colors: ColorPrefs;
   museDir: string;
   museCmd: string;
+  museModel: string;   // Muse Code のモデル（空なら Muse Code の既定）
+  museEffort: string;  // Muse Code の考える深さ（空ならモデルの既定）
   shareCtx: boolean;
   profiles: Profile[];
   activeProfile: string;
@@ -48,7 +50,7 @@ export interface PublicSettings extends NotionSettings {
   calendars: IcalSource[];
 }
 export type SettingsPatch = Partial<Pick<PublicSettings,
-  'claudeDir' | 'museDir' | 'museCmd' | 'shareCtx' | 'colors' | 'profiles' | 'activeProfile' | 'calendars' |
+  'claudeDir' | 'museDir' | 'museCmd' | 'museModel' | 'museEffort' | 'shareCtx' | 'colors' | 'profiles' | 'activeProfile' | 'calendars' |
   'notionUserId' | 'notionUserName' | 'notionSources' | 'notionProps'>>;
 
 // ---------- 共通の返事 ----------
@@ -172,6 +174,9 @@ export interface MuseItemView {
   detail?: string;
   reason?: string;
 }
+// Muse Code で選べるモデル（`model/list`）。efforts：そのモデルで選べる考える深さ（わからないときは空）
+export interface MuseModel { id: string; label: string; description: string; isDefault: boolean; isActive: boolean; efforts: { tier: string; description: string }[]; defaultEffort: string }
+export interface MuseModelList { ok: boolean; message?: string; models: MuseModel[] }
 export interface ApprovalChoiceView { id: string; label: string; raw: string; approve: boolean; preview: string }
 export interface ApprovalView {
   id: string;
@@ -225,6 +230,8 @@ export interface InvokeMap {
   'muse:question': { args: [id: string, answers: QuestionAnswer[]]; ret: Ok };
   'muse:open': { args: [id: string]; ret: OpenResult };
   'muse:usage': { args: [opts?: { refresh?: boolean }]; ret: UsageResult };
+  'muse:models': { args: []; ret: MuseModelList };
+  'muse:applyModel': { args: []; ret: Ok };
   'web:show': { args: [profileId: string, bounds: WebBounds]; ret: Ok };
   'web:hide': { args: []; ret: Ok };
   'web:nav': { args: [profileId: string, action: WebNav]; ret: Ok };
@@ -316,6 +323,8 @@ export interface Desk {
     answerQuestion: Invoker<'muse:question'>;
     open: Invoker<'muse:open'>;
     usage: Invoker<'muse:usage'>;
+    models: Invoker<'muse:models'>;
+    applyModel: Invoker<'muse:applyModel'>;
     onHistory: Listener<'muse:history'>;
     onItem: Listener<'muse:item'>;
     onApproval: Listener<'muse:approval'>;

@@ -91,5 +91,22 @@ const t = muse._test;
   assert.strictEqual(muse.answerApproval('nope', 'allow_once').ok, false, '知らない確認には答えない');
   assert.strictEqual((await muse.answerQuestion('nope', [])).ok, false);
 
-  console.log('ok: Muse Codeの会話表示の試験に通りました');
+  // ---------- モデルと考える深さ ----------
+{
+  const row = { modelId: 'muse-spark-1.3', displayLabel: 'Muse Spark', description: null, isDefault: true, isActive: false, providerId: 'meta', profileId: null,
+    variants: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'], defaultReasoningEffort: 'high', reasoningEffortVariants: [{ tier: 'ultra', description: 'multi-agent' }] };
+  const other = { modelId: 'muse-lite', displayLabel: 'Muse Lite', description: 'fast', isDefault: false, isActive: true, providerId: 'meta', profileId: null, variants: 'unknown' };
+  const v = t.toModel(row);
+  assert.deepStrictEqual([v.id, v.label, v.description, v.isDefault, v.defaultEffort], ['muse-spark-1.3', 'Muse Spark', '', true, 'high']);
+  assert.strictEqual(v.efforts.length, 7);
+  assert.deepStrictEqual(v.efforts[6], { tier: 'ultra', description: 'multi-agent' });
+  assert.deepStrictEqual(t.toModel(other).efforts, [], '深さがわからないモデルは選べる深さなし');
+  // 送るときの深さ：そのモデルで選べるものだけ付ける
+  assert.strictEqual(t.effortFor([row, other], 'muse-spark-1.3', 'xhigh'), 'xhigh');
+  assert.strictEqual(t.effortFor([row, other], 'muse-spark-1.3', 'none'), '', '選べない深さは付けない');
+  assert.strictEqual(t.effortFor([row, other], 'muse-lite', 'high'), '', '深さがわからないモデルには付けない');
+  assert.strictEqual(t.effortFor([row, other], '', 'low'), '', 'モデルが既定のときは、今のモデル（muse-lite）で確かめる');
+  assert.strictEqual(t.effortFor([], '', 'low'), '', '一覧が無ければ付けない');
+}
+console.log('ok: Muse Codeの会話表示の試験に通りました');
 })().catch((e) => { console.error(e); process.exit(1); });

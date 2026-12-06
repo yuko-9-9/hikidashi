@@ -99,6 +99,12 @@ try {
     store.save({ calendars: store.get().calendars.filter((c) => c.id !== added.id) });
     assert.strictEqual(store.calendarUrl(added.id), '', '外したらアドレスも消す');
 
+    // Muse Code のモデルと考える深さ：形の合うものだけ
+    store.save({ museModel: 'muse-spark-1.3', museEffort: 'xhigh' });
+    assert.deepStrictEqual([store.get().museModel, store.get().museEffort], ['muse-spark-1.3', 'xhigh']);
+    store.save({ museModel: 'x; rm -rf ~', museEffort: 'insane' });
+    assert.deepStrictEqual([store.get().museModel, store.get().museEffort], ['', '']);
+
     // 仕事場の中身：おかしな値は入れない。外した仕事場の鍵は消す
     store.save({ profiles: store.get().profiles.map((p) => (p.id === 'pme' ? { ...p, claude: 'bogus', left: ['notion', 'evil', 'slack'], model: 'claude-opus-5-5"; rm -rf' } as unknown as Profile : p)) });
     const me2 = store.profile('pme');

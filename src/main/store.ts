@@ -8,6 +8,8 @@ interface Stored {
   claudeDir: string;
   museDir: string;
   museCmd: string;
+  museModel: string;
+  museEffort: string;
   shareCtx: boolean;
   colors: ColorPrefs;
   byProfile: Record<string, Partial<NotionSettings>>;
@@ -30,6 +32,9 @@ const DEFAULTS: Stored = {
   claudeDir: '~/しごと机',
   museDir: '~',
   museCmd: 'muse',
+  // Muse Code のモデルと考える深さ（空なら Muse Code の既定）。Muse Code は個人の仕事場だけで使うので、仕事場ごとには分けない
+  museModel: '',
+  museEffort: '',
   shareCtx: true,
   // 画面の色（設定の「画面の色」で選んだもの）。無い項目は初期の色
   colors: {},
@@ -44,6 +49,7 @@ const DEFAULTS: Stored = {
 };
 export const SECRET_NAMES: SecretName[] = ['chatworkToken', 'notionToken'];
 const LEFT_KINDS: LeftKind[] = ['chatwork', 'notion', 'slack'];
+export const MUSE_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 
 // 仕事場の初期の中身。会社：Claude Code でログインし、コネクタで Chatwork・Notion・Slack・Googleカレンダーを読む。Muse Code は出さない。
 // 個人：claude.ai の画面を開き（無料のアカウントでも使える）、Muse Code を出す。Notion は個人の連携トークンで読む
@@ -173,6 +179,8 @@ export function save(patch: SettingsPatch | null | undefined): PublicSettings {
     if (k in patch) notionSlot()[k] = str(patch[k], 300);
   }
   if ('shareCtx' in patch) data.shareCtx = !!patch.shareCtx;
+  if ('museModel' in patch) { const v = str(patch.museModel, 100); data.museModel = /^[A-Za-z0-9._:/-]+$/.test(v) ? v : ''; }
+  if ('museEffort' in patch) { const v = str(patch.museEffort, 20); data.museEffort = MUSE_EFFORTS.includes(v) ? v : ''; }
   if ('colors' in patch) data.colors = cleanColors(patch.colors);
   if ('notionProps' in patch && patch.notionProps && typeof patch.notionProps === 'object') {
     const p = patch.notionProps;

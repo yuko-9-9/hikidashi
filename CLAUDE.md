@@ -73,6 +73,7 @@
 - `しごと机.app`（`npm run app`）は、このフォルダの `out/`（組み立てたもの）を読む。コードを直したら、画面の「開き直して最新にする」で、`electron-vite build` で組み立て直してから `app.relaunch()` する（組み立てに失敗したら開き直さない）。アイコンから開いたときも、`src/` か `package.json` が `out/main/index.js` より新しければ先に組み立てる。作り直しは不要。
 - `src/` と `package.json` を見張っていて、変わると画面の上にお知らせが出る。Cowork からファイルを書き換えたときも出る。部品が足りないとき（package.json にあって node_modules に無い。devDependencies も見る）は、開き直さずに `npm install` を案内する。
 - `npm start` は `electron-vite dev --watch`。画面はすぐ（HMR）、裏方は保存すると組み立て直して開き直す。このときは更新のお知らせを出さない。
+- 起動したとき・開き直したときはフルスクリーンで開く（`BrowserWindow` の `fullscreen: true`）。フルスクリーンでは子の窓（`BrowserWindow` の `parent`）を開かない（真っ暗になる）。
 - しごと机は1つだけ開く（`requestSingleInstanceLock`）。`.app` と `npm start` は同じ設定・記録（`~/Library/Application Support/しごと机`）を使う。
 - メニューは `src/main/index.ts` の `buildMenu`。編集メニュー（コピー・貼り付け）を消さない（消すと ⌘C・⌘V が効かなくなる）。
 

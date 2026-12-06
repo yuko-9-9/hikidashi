@@ -340,7 +340,7 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
           )}
           {cwOpen && (
             <>
-              <p className="help">Chatworkは、claude.aiのコネクタが無いので、APIトークンで直接読みます（Claudeを通さず、利用枠も使いません）。トークンは、Chatworkの右上の名前 →「サービス連携」→「APIトークン」で出せます。会社のプランでは、先に組織管理者へのAPIの利用申請が要ります。</p>
+              <p className="help">Chatworkは、claude.aiのコネクタが無いので、APIトークンで直接読みます（Claudeを通さず、利用枠も使いません）。トークンは、Chatworkの右上の名前 →「サービス連携」→「APIトークン」で見られます。ClaudeデスクトップアプリのChatworkの拡張機能を使っているなら、それと同じトークンでかまいません（拡張機能もAPIトークンで動いているので、新しく申請しなくて済みます）。</p>
               {tokenField(SECRETS[0])}
             </>
           )}

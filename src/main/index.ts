@@ -31,6 +31,8 @@ function createWindow(): void {
     minHeight: 620,
     title: 'しごと机',
     titleBarStyle: 'hiddenInset',
+    // 起動したとき・開き直したときはフルスクリーンで開く
+    fullscreen: true,
     trafficLightPosition: { x: 18, y: 24 },
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#12161B' : '#E6EAEE',
     webPreferences: {

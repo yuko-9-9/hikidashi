@@ -580,7 +580,7 @@ function pickServer(servers: Loose, want: Want): { server?: Loose; error?: ConnE
   if (cands.some((s) => s.status === 'failed' || s.status === 'pending')) return { error: new ConnError('network', `claude.ai の${L}コネクタにつながりませんでした。少し待って「左の欄を更新」を押してください。`, true) };
   if (cands.some((s) => s.status === 'disabled')) return { error: new ConnError('no_connector', `claude.ai の${L}コネクタが無効になっています。claude.ai の「設定 → コネクタ」で有効にしてください。`) };
   if (cands.length) return { error: new ConnError('no_connector', `claude.ai の${L}コネクタに、使うツール（${want.tools.join('・')}）が見つかりませんでした。`) };
-  if (want.key === 'chatwork') return { error: new ConnError('no_connector', 'claude.ai には Chatwork のコネクタがつながっていません（Claude デスクトップアプリの拡張機能の Chatwork は、ここからは使えません）。設定の「この仕事場の左の欄」で Chatwork の API トークンを入れると、Claude を通さずに直接読みます。') };
+  if (want.key === 'chatwork') return { error: new ConnError('no_connector', 'claude.ai には Chatwork のコネクタがつながっていません（Claude デスクトップアプリの拡張機能の Chatwork は、ここからは使えません）。設定の「この仕事場の左の欄」で Chatwork の API トークン（デスクトップアプリの Chatwork の拡張機能と同じもので可）を入れると、Claude を通さずに直接読みます。') };
   return { error: new ConnError('no_connector', `claude.ai に${L}のコネクタがつながっていません。claude.ai の「設定 → コネクタ」で${L}を追加${want.tokenHint ? `するか、ここの設定で${want.tokenHint}を入れて` : 'して'}ください。`) };
 }
 

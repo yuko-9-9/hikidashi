@@ -99,6 +99,13 @@ try {
     store.save({ calendars: store.get().calendars.filter((c) => c.id !== added.id) });
     assert.strictEqual(store.calendarUrl(added.id), '', '外したらアドレスも消す');
 
+    // 左の欄の幅は220〜600、開け閉めは覚える
+    store.save({ railWidth: 9999, railOpen: false });
+    assert.deepStrictEqual([store.get().railWidth, store.get().railOpen], [600, false]);
+    store.save({ railWidth: 'abc' as unknown as number, railOpen: true });
+    assert.deepStrictEqual([store.get().railWidth, store.get().railOpen], [340, true]);
+    assert.strictEqual(store.profile('default')?.chat, true, '「Claude Code」のタブは初めは出す');
+
     // Claude の考える深さ：決まった名前だけ
     store.save({ profiles: store.get().profiles.map((p) => ({ ...p, effort: p.id === 'default' ? 'xhigh' : 'ultra' })) });
     assert.deepStrictEqual(store.get().profiles.map((p) => p.effort), ['xhigh', ''], 'Claude に ultra は無い');

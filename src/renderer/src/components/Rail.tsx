@@ -199,7 +199,7 @@ function Slack({ data }: { data: SlackData }) {
   );
 }
 
-export function Rail({ left, now, onSettings }: { left: LeftData; now: Date; onSettings: (section?: string) => void }) {
+export function Rail({ left, now, onSettings, onClose }: { left: LeftData; now: Date; onSettings: (section?: string) => void; onClose(): void }) {
   const { cal, cw, notion } = left;
   const { profileOf } = useAccount();
   const ws = profileOf();
@@ -210,7 +210,8 @@ export function Rail({ left, now, onSettings }: { left: LeftData; now: Date; onS
       <div className="rail-head">
         <span className="rail-title">今日の情報</span>
         <button className="btn small" id="reload" type="button" onClick={() => left.loadAll({ force: true })}
-          title="左の欄を今すぐ取り直します。Claude経由の欄は1〜2分かかります（ふだんは自動で取り直しています）">左の欄を更新</button>
+          title="左の欄を今すぐ取り直します。Claude経由の欄は1〜2分かかります（ふだんは自動で取り直しています）">更新</button>
+        <button className="btn small" type="button" title="左の欄を閉じます（⌘\\）。開くときは右の上の「今日の情報 ›」" aria-label="左の欄を閉じる" onClick={onClose}>‹</button>
       </div>
       <Section title="今日の予定" pane={cal}>
         {cal.value ? <Calendar data={cal.value} now={now} /> : <Placeholder pane={cal} label="予定" onSettings={() => onSettings('cal')} />}

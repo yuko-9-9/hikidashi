@@ -21,6 +21,7 @@ export interface Profile {
   calendar: boolean;
   model: string;
   effort: string;   // チャット欄の考える深さ（空ならモデルの既定）
+  chat: boolean;    // Claude Code の仕事場で「Claude Code」のタブ（しごと机のチャット欄）を出すか
 }
 // 予定の取り込み先のうち、Googleカレンダーの「iCal形式の非公開アドレス」で読むもの（URL は鍵として暗号化して別に持つ）
 export interface IcalSource { id: string; name: string; kind: AccountKind }
@@ -49,9 +50,11 @@ export interface PublicSettings extends NotionSettings {
   activeProfile: string;
   secretsSet: Record<SecretName, boolean>; // 選んでいる仕事場の鍵が入っているか
   calendars: IcalSource[];
+  railWidth: number;  // 左の欄の幅（px）
+  railOpen: boolean;  // 左の欄を開いているか
 }
 export type SettingsPatch = Partial<Pick<PublicSettings,
-  'claudeDir' | 'museDir' | 'museCmd' | 'museModel' | 'museEffort' | 'shareCtx' | 'colors' | 'profiles' | 'activeProfile' | 'calendars' |
+  'claudeDir' | 'museDir' | 'museCmd' | 'museModel' | 'museEffort' | 'shareCtx' | 'railWidth' | 'railOpen' | 'colors' | 'profiles' | 'activeProfile' | 'calendars' |
   'notionUserId' | 'notionUserName' | 'notionSources' | 'notionProps'>>;
 
 // ---------- 共通の返事 ----------

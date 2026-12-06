@@ -266,6 +266,12 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
                     <AuthLine id={p.id} all={codeProfiles} auth={auth} />
                   </div>
                 )}
+                {p.claude === 'code' && (
+                  <label className="ws-check">
+                    <input type="checkbox" checked={p.chat !== false} onChange={(e) => updProfile(p, { chat: e.target.checked })} />
+                    「Claude Code」のタブ（しごと机のチャット欄）を出す（外しても、左の欄はClaude Codeのコネクタで読みます）
+                  </label>
+                )}
                 <label className="ws-check">
                   <input type="checkbox" checked={p.muse} disabled={p.kind === 'work'} onChange={(e) => updProfile(p, { muse: e.target.checked })} />
                   {p.kind === 'work' ? 'Muse Codeのタブは出しません（会社の情報をMuse Codeに渡さないため）' : 'Muse Codeのタブを出す'}

@@ -1,5 +1,6 @@
 // しごと机の画面全体：上の帯（日付・件数・アカウント）、左の欄、右の Claude／Muse Code／ログイン。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type React from 'react';
 import type { AccountKind, Profile, PublicSettings, SettingsPatch } from '../../shared/types';
 import { AccountContext, AcctChip, makeAccount } from './lib/account';
 import { desk, DOW, hm, KIND_LABEL, nextFrame, ymd } from './lib/format';
@@ -85,6 +86,51 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
   const ws = account.profileOf();
   const web = ws?.claude === 'web';
   const museOn = !!ws?.muse;
+  // その仕事場で出すタブ：Claude Code の仕事場は「Claude Code」（出す設定のとき）と「claude.ai」、claude.ai の画面の仕事場は「claude.ai」。個人は「Muse Code」も
+  const chatOn = !web && ws?.chat !== false;
+  const tabs: Tab[] = [...(chatOn ? ['claude' as Tab] : []), 'web', ...(museOn ? ['muse' as Tab] : [])];
+  const tabsKey = tabs.join(',');
+  useEffect(() => { if (tab !== 'login' && !tabs.includes(tab)) setTab(tabs[0]); }, [tabsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 左の欄：幅（ドラッグで変える）と、開け閉め（⌘\ でも）
+  const [railW, setRailW] = useState(settings.railWidth || 340);
+  const [railOpen, setRailOpen] = useState(settings.railOpen !== false);
+  const [resizing, setResizing] = useState(false);
+  const railWRef = useRef(railW);
+  railWRef.current = railW;
+  const clampW = (n: number) => Math.min(600, Math.max(220, Math.round(n)));
+  const saveRail = async (patch: SettingsPatch) => { const s2 = await save(patch); settingsRef.current = s2; apply(s2); };
+  const toggleRail = (open = !railOpen) => { setRailOpen(open); saveRail({ railOpen: open }); };
+  const startResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const x0 = e.clientX;
+    const w0 = railWRef.current;
+    setResizing(true);  // ドラッグ中は claude.ai の画面を引っ込める（重なっているとマウスの動きが届かないため）
+    const move = (ev: MouseEvent) => { const w = clampW(w0 + ev.clientX - x0); railWRef.current = w; setRailW(w); };
+    const up = () => {
+      document.removeEventListener('mousemove', move);
+      document.removeEventListener('mouseup', up);
+      document.body.classList.remove('resizing');
+      setResizing(false);
+      saveRail({ railWidth: railWRef.current });
+    };
+    document.body.classList.add('resizing');
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', up);
+  };
+  const keyResize = (e: React.KeyboardEvent) => {
+    const d = e.key === 'ArrowLeft' ? -20 : e.key === 'ArrowRight' ? 20 : 0;
+    if (!d) return;
+    e.preventDefault();
+    const w = clampW(railWRef.current + d);
+    setRailW(w);
+    saveRail({ railWidth: w });
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.metaKey && e.key === '\\') { e.preventDefault(); toggleRail(); } };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  });
   const showCw = !!ws?.left.includes('chatwork');
   const showNotion = !!ws?.left.includes('notion');
   const showSlack = !!ws?.left.includes('slack') && ws?.claude === 'code';
@@ -148,8 +194,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
     setUsageEpoch((e) => e + 1);
     const p = s.profiles.find((x) => x.id === s.activeProfile);
     left.switchAccount(p ? p.name : '');
-    // Muse Code を出さない仕事場や、claude.ai のタブが無い仕事場に替えたら、Claude のタブに戻す
-    if ((tab === 'muse' && !p?.muse) || (tab === 'web' && p?.claude === 'web')) selectTab('claude');
+    // その仕事場に無いタブを開いていたら、最初のタブにする（上の tabs の効果で）
   };
 
   // 会社か個人の仕事場を足して、そこに切り替える
@@ -176,7 +221,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
     loginRef.current?.clear();
     loginRef.current?.start({ kind: 'login', profileId: p.id });
   };
-  const closeLogin = async () => { await loginRef.current?.kill(); setLoginShown(false); selectTab('claude'); };
+  const closeLogin = async () => { await loginRef.current?.kill(); setLoginShown(false); selectTab(tabs[0]); };
 
   const applyAndKeep = (s: PublicSettings) => { settingsRef.current = s; apply(s); };
 
@@ -245,20 +290,28 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
         )}
         <UsagePopover open={usageOpen} onClose={() => setUsageOpen(false)} epoch={usageEpoch} />
 
-        <div className="body">
-          <Rail left={left} now={now} onSettings={openSettings} />
+        <div className="body" style={{ gridTemplateColumns: railOpen ? `${railW}px 1fr` : '1fr' }}>
+          {railOpen && <Rail left={left} now={now} onSettings={openSettings} onClose={() => toggleRail(false)} />}
+          {railOpen && (
+            <div className="rail-resizer" role="separator" aria-orientation="vertical" aria-label="左の欄の幅" aria-valuenow={railW} aria-valuemin={220} aria-valuemax={600}
+              tabIndex={0} title="ドラッグで幅を変えます（ダブルクリックで元の幅）" style={{ left: railW - 3 }}
+              onMouseDown={startResize} onKeyDown={keyResize} onDoubleClick={() => { setRailW(340); saveRail({ railWidth: 340 }); }} />
+          )}
           <main className="work">
             <div className="tabs" role="tablist">
-              <button className="tab" role="tab" id="tab-claude" aria-selected={tab === 'claude'} aria-controls="p-claude" type="button" onClick={() => selectTab('claude')}>Claude</button>
-              {!web && <button className="tab" role="tab" id="tab-web" aria-selected={tab === 'web'} aria-controls="p-claude-web" type="button" title="claude.ai の画面（ブラウザやデスクトップアプリで話したチャットの続き・履歴）" onClick={() => selectTab('web')}>claude.ai</button>}
+              {!railOpen && <button className="btn small rail-open" type="button" title="左の欄（今日の情報）を開きます（⌘\）" onClick={() => toggleRail(true)}>今日の情報 ›</button>}
+              {chatOn && <button className="tab" role="tab" id="tab-claude" aria-selected={tab === 'claude'} aria-controls="p-claude" type="button"
+                title="しごと机のチャット欄（Claude Code）。左の欄の内容を渡したり、Mac のファイルを扱ったりできます" onClick={() => selectTab('claude')}>Claude Code</button>}
+              <button className="tab" role="tab" id={web ? 'tab-claude' : 'tab-web'} aria-selected={tab === 'web'} aria-controls="p-claude-web" type="button"
+                title="claude.ai の画面（ブラウザやデスクトップアプリで話したチャットの続き・履歴）" onClick={() => selectTab('web')}>claude.ai</button>
               <button className="tab" role="tab" id="tab-muse" aria-selected={tab === 'muse'} aria-controls="p-muse" type="button" hidden={!museOn} onClick={() => selectTab('muse')}>Muse Code</button>
               <button className="tab" role="tab" id="tab-login" aria-selected={tab === 'login'} aria-controls="p-login" type="button" hidden={!loginShown} onClick={() => selectTab('login')}>ログイン</button>
             </div>
-            <ClaudePanel ref={claudeRef} active={tab === 'claude' && !web} settings={settings} contextText={() => contextFrom(left, kind)}
+            <ClaudePanel ref={claudeRef} active={tab === 'claude' && chatOn} settings={settings} contextText={() => contextFrom(left, kind)}
               onShareCtx={async (on) => applyAndKeep(await save({ shareCtx: on }))}
               onOpenWeb={() => { if (ws) { desk().web.nav(ws.id, 'recents'); selectTab('web'); } }}
               onWs={async (patch) => applyAndKeep(await save({ profiles: settings.profiles.map((p) => (p.id === settings.activeProfile ? { ...p, ...patch } : p)) }))} />
-            {ws && <WebClaudePanel active={web ? tab === 'claude' : tab === 'web'} visible={!drawer && !usageOpen} profile={ws} onUseCode={() => useCode(ws)} />}
+            {ws && <WebClaudePanel active={tab === 'web'} visible={!drawer && !usageOpen && !resizing} profile={ws} onUseCode={() => useCode(ws)} />}
             <MusePanel ref={museRef} active={tab === 'muse' && museOn} settings={settings} onShowMe={() => { if (museOn) selectTab('muse'); }}
               onPrefs={async (p) => {
                 applyAndKeep(await save(p));

@@ -4,7 +4,7 @@ import * as calendar from '../src/main/calendar';
 import type { CalEvent, DataResult, Profile } from '../src/shared/types';
 
 const ev = (title: string, start: string, extra: Partial<CalEvent> = {}): CalEvent => ({ title, allDay: false, start, end: null, location: '', join: '', ...extra });
-const ws = (id: string, kind: 'work' | 'personal', claude: 'code' | 'web', cal: boolean): Profile => ({ id, name: id === 'default' ? '会社' : '個人', configDir: '', kind, claude, muse: false, left: [], calendar: cal, model: '', effort: '' });
+const ws = (id: string, kind: 'work' | 'personal', claude: 'code' | 'web', cal: boolean): Profile => ({ id, name: id === 'default' ? '会社' : '個人', configDir: '', kind, claude, muse: false, left: [], calendar: cal, model: '', effort: '', chat: true });
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 async function main() {

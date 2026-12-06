@@ -16,6 +16,8 @@ interface Stored {
   profiles: Profile[];
   activeProfile: string;
   calendars: IcalSource[];
+  railWidth: number;
+  railOpen: boolean;
   // 暗号化した鍵。'<仕事場のid>/<名前>'（Chatwork・Notion のトークン）と 'cal/<id>'（予定の iCal のアドレス）
   secrets: Record<string, string>;
 }
@@ -45,6 +47,9 @@ const DEFAULTS: Stored = {
   profiles: [workspace({ id: 'default', name: '会社', configDir: '', kind: 'work' })],
   activeProfile: 'default',
   calendars: [],
+  // 左の欄の幅と、開いているか（どの仕事場でも同じ）
+  railWidth: 340,
+  railOpen: true,
   secrets: {},
 };
 export const SECRET_NAMES: SecretName[] = ['chatworkToken', 'notionToken'];
@@ -56,7 +61,7 @@ export const MUSE_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'
 // 個人：claude.ai の画面を開き（無料のアカウントでも使える）、Muse Code を出す。Notion は個人の連携トークンで読む
 function workspace(p: { id: string; name: string; configDir: string; kind: AccountKind }): Profile {
   const work = p.kind === 'work';
-  return { ...p, claude: work ? 'code' : 'web', muse: !work, left: work ? ['chatwork', 'notion', 'slack'] : ['notion'], calendar: work, model: '', effort: '' };
+  return { ...p, claude: work ? 'code' : 'web', muse: !work, left: work ? ['chatwork', 'notion', 'slack'] : ['notion'], calendar: work, model: '', effort: '', chat: true };
 }
 const NOTION_PROPS: NotionProps = { assignee: '担当者', status: 'ステータス', done: '完了', due: '対応期日' };
 const NOTION_KEYS = ['notionUserId', 'notionUserName', 'notionSources', 'notionProps'] as const;
@@ -80,6 +85,8 @@ export function init(dir: string, safeStorage: SafeStorageLike | null): void {
     if (!Array.isArray(data.profiles) || !data.profiles.length) data.profiles = structuredClone(DEFAULTS.profiles);
     if (!data.secrets || typeof data.secrets !== 'object' || Array.isArray(data.secrets)) data.secrets = {};
     data.calendars = cleanCalendars(data.calendars) || [];
+    data.railWidth = railWidthOf(data.railWidth);
+    data.railOpen = data.railOpen !== false;
     migrateSecrets();
     data.colors = cleanColors(data.colors);
   } catch {
@@ -104,6 +111,7 @@ function migrateSecrets(): void {
   if (moved) persist();
 }
 
+export const railWidthOf = (v: unknown): number => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(600, Math.max(220, n)) : 340; };
 const newId = (prefix: string) => `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 function persist() {
@@ -132,6 +140,7 @@ function cleanProfiles(list: unknown): Profile[] | null {
       calendar: typeof p.calendar === 'boolean' ? p.calendar : base.calendar,
       model: str(p.model, 80).replace(/[^a-zA-Z0-9._\[\]-]/g, ''),
       effort: CLAUDE_EFFORTS.includes(str(p.effort, 10)) ? str(p.effort, 10) : '',
+      chat: typeof p.chat === 'boolean' ? p.chat : true,
     });
   }
   if (!out.some((p) => p.id === 'default')) out.unshift(structuredClone(DEFAULTS.profiles[0]));
@@ -181,6 +190,8 @@ export function save(patch: SettingsPatch | null | undefined): PublicSettings {
     if (k in patch) notionSlot()[k] = str(patch[k], 300);
   }
   if ('shareCtx' in patch) data.shareCtx = !!patch.shareCtx;
+  if ('railWidth' in patch) data.railWidth = railWidthOf(patch.railWidth);
+  if ('railOpen' in patch) data.railOpen = patch.railOpen !== false;
   if ('museModel' in patch) { const v = str(patch.museModel, 100); data.museModel = /^[A-Za-z0-9._:/-]+$/.test(v) ? v : ''; }
   if ('museEffort' in patch) { const v = str(patch.museEffort, 20); data.museEffort = MUSE_EFFORTS.includes(v) ? v : ''; }
   if ('colors' in patch) data.colors = cleanColors(patch.colors);

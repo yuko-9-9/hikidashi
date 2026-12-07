@@ -34,6 +34,8 @@ const desk: Desk = {
     write: sendTo('term:write'),
     resize: sendTo('term:resize'),
     kill: invoke('term:kill'),
+    apps: invoke('term:apps'),
+    outside: invoke('term:outside'),
     onData: on('term:data'),
     onExit: on('term:exit'),
   },

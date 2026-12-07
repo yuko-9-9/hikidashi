@@ -26,6 +26,7 @@ export interface Profile {
   effort: string;   // チャット欄の考える深さ（空ならモデルの既定）
   chat: boolean;    // Claude Code の仕事場で「Claude Code」のタブ（しごと机のチャット欄）を出すか
   showCal: boolean; // 左の欄に「今日の予定」を出すか
+  term: boolean;    // 「ターミナル」のタブ（しごと机の中で使うシェル）を出すか
 }
 // 予定の取り込み先のうち、Googleカレンダーの「iCal形式の非公開アドレス」で読むもの（URL は鍵として暗号化して別に持つ）
 export interface IcalSource { id: string; name: string; kind: AccountKind }
@@ -59,9 +60,14 @@ export interface PublicSettings extends NotionSettings {
   railOpen: boolean;  // 左の欄を開いているか
   railFolded: RailKey[]; // 左の欄で、たたんでいる欄
   theme: ThemeMode;      // 明るい表示・暗い表示（system は Mac の設定に合わせる）
+  termDir: string;       // 「ターミナル」のタブと、外のターミナルで最初に開くフォルダ
+  termApp: TermApp;      // 外で開くターミナルのアプリ（auto は入っているものから選ぶ）
 }
+// 外で開くターミナルのアプリ。auto：Warp → Ghostty → iTerm2 → Mac のターミナルの順に、入っているもの
+export type TermApp = 'auto' | 'warp' | 'ghostty' | 'iterm' | 'terminal';
+export interface TermAppInfo { id: Exclude<TermApp, 'auto'>; name: string; installed: boolean }
 export type SettingsPatch = Partial<Pick<PublicSettings,
-  'claudeDir' | 'museDir' | 'museCmd' | 'museModel' | 'museEffort' | 'museAuto' | 'shareCtx' | 'railWidth' | 'railOpen' | 'railFolded' | 'theme' | 'colors' | 'profiles' | 'activeProfile' | 'calendars' |
+  'claudeDir' | 'museDir' | 'museCmd' | 'museModel' | 'museEffort' | 'museAuto' | 'shareCtx' | 'railWidth' | 'railOpen' | 'railFolded' | 'theme' | 'termDir' | 'termApp' | 'colors' | 'profiles' | 'activeProfile' | 'calendars' |
   'notionUserId' | 'notionUserName' | 'notionSources' | 'notionProps'>>;
 
 // ---------- 共通の返事 ----------
@@ -122,8 +128,9 @@ export interface MemoList { ok: boolean; message?: string; items: MemoItem[] }
 export interface MemoNote extends MemoItem { text: string }
 
 // ---------- 端末 ----------
-export type TermId = 'muse' | 'login';
-export interface TermStartOpts { kind: TermId; cols?: number; rows?: number; profileId?: string }
+// shell:<仕事場のid>：「ターミナル」のタブのシェル（仕事場ごとに別々）
+export type TermId = 'muse' | 'login' | `shell:${string}`;
+export interface TermStartOpts { kind: 'muse' | 'login' | 'shell'; cols?: number; rows?: number; profileId?: string }
 
 // ---------- Claude 欄 ----------
 // model：この1回だけ使うモデル（見直しを頼むとき）。review：直前の回答の見直しを頼む（text は画面に出す文）
@@ -254,6 +261,9 @@ export interface InvokeMap {
   'open:app': { args: [target: 'gcal' | 'slack' | 'notion', url?: string]; ret: Ok };
   'term:start': { args: [id: TermId, opts: TermStartOpts]; ret: Ok & { already?: boolean } };
   'term:kill': { args: [id: TermId]; ret: Ok };
+  // 外のターミナル：入っているアプリの一覧と、いま使うアプリ（chosen。無ければ空）・そのアプリでフォルダを開く
+  'term:apps': { args: []; ret: { apps: TermAppInfo[]; chosen: TermAppInfo | null } };
+  'term:outside': { args: [dir?: string]; ret: Ok };
   'claude:send': { args: [payload: ClaudeSendPayload]; ret: Ok };
   'claude:stop': { args: []; ret: Ok };
   'claude:new': { args: []; ret: Ok };
@@ -340,6 +350,8 @@ export interface Desk {
     write: (...args: SendMap['term:write']) => void;
     resize: (...args: SendMap['term:resize']) => void;
     kill: Invoker<'term:kill'>;
+    apps: Invoker<'term:apps'>;
+    outside: Invoker<'term:outside'>;
     onData: Listener<'term:data'>;
     onExit: Listener<'term:exit'>;
   };

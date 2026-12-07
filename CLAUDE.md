@@ -26,7 +26,8 @@
 | `src/main/notes.ts` | Mac の「メモ」（Apple のメモ）。`osascript -l JavaScript` の決まった台本で、一覧・中身（`plaintext`）を読み、新しいメモを作り、メモで開く。メモの中身や ID は台本に埋め込まず引数（argv）で渡す。ID は `x-coredata://` の形だけ。「最近削除した項目」のメモは出さない。初めて使うとき macOS が許可を聞く（`.app` の Info.plist に `NSAppleEventsUsageDescription` が要るので `tools/make-app.sh` で足している） |
 | `src/main/webview.ts` | claude.ai の画面（`web` の仕事場の Claude のタブと、`code` の仕事場の「claude.ai」のタブ）。`WebContentsView` を仕事場ごとの保存場所（`persist:web-<id>`）で開き、画面から渡された場所に重ねる |
 | `src/main/claude.ts` | Claude 欄と、claude.ai のコネクタ経由で左の欄を読む部分 |
-| `src/main/terms.ts` | Muse Code とログイン用の端末（node-pty） |
+| `src/main/terms.ts` | Muse Code とログイン用の端末と、「ターミナル」のタブのシェル（`shell:<仕事場のid>`。node-pty） |
+| `src/main/outside.ts` | 外のターミナル（Warp・Ghostty・iTerm2・Mac のターミナル）でフォルダを開く。Warp は `warp://action/new_window?path=`、ほかは `open -a` |
 | `src/main/appinfo.ts` | しごと机そのものの情報（今のコミット・足りない部品）、コードの変更の見張り（「開き直して最新にする」のお知らせ）、開き直す前の組み立て（`build`）、デスクトップのアイコンから開いたときの PATH |
 | `src/main/claude-sessions.ts` | Claude Code の会話の記録（Codeタブ・ターミナルで話したもの）を Agent SDK の `listSessions`・`getSessionMessages` で読む係。アカウントの `CLAUDE_CONFIG_DIR` を付けて、毎回べつのプロセス（`ELECTRON_RUN_AS_NODE`）で動かす（SDK が設定の場所を覚えてしまうため）。組み立てると `out/main/claude-sessions.js` になる（組み立て前の試験では tsx で動かす）。読むだけ |
 | `src/main/history.ts` | 会話の記録（Claude 欄と Muse Code）。userData/conversations に会話ごとの JSON と index.json。続きに使う session id も持つ |
@@ -56,6 +57,7 @@
 - 左の欄の背景は、設定の「画面の色」の「左の欄の色味」（`colors.rail`、初期 `#6a87a8`）を背景に混ぜて薄く色を付ける（`colors.ts` の `railVars`）。左の欄の中の薄い文字（`--muted`）は、読みやすさが足りるまで濃くした `--rail-muted` にする。
 - 左の欄の見出しの「カレンダー ↗」は Google Chrome で Googleカレンダー（`open -a "Google Chrome"`、無ければふだんのブラウザ）、「Slack ↗」は Slack のアプリ（`slack://open`）、「Notion ↗」と Notion のタスクは Notion のアプリ（`notion://www.notion.so/<ページのID>`）で開く（`open:app`）。アプリが入っていなければブラウザ。Slack のメッセージを直接開く形は Slack に無いので、メッセージはリンク（ブラウザ → Slack のアプリ）で開く。
 - 覗き見（`PeekModal.tsx`・`peek:get`）：左の欄の項目を押すと、アプリを開かずに中身を出す（読むだけ）。予定は説明（iCal の `DESCRIPTION`・コネクタの `description` の HTML を除いた文）まで。Chatwork はその仕事場の API トークンで `GET /rooms/{id}/messages?force=1`（既読にはしない）の新しい30件。Notion は、その項目を読んだ仕事場の連携トークンがあれば `GET /blocks/{id}/children`（いちばん上の段だけ）、無ければその仕事場の Claude で `notion-fetch`（同じページの ID のときだけ許可）。Slack はリンクからチャンネルとスレッドの親の時刻を取り出し、その仕事場の Claude で `slack_read_thread`。Claude 経由のもの（1分ほど）は押してから読む。読んだものは画面で10分覚える。書き込みはアプリで（下の「〜で開く」）。
+- 「ターミナル」のタブ（`ShellPanel.tsx`）：仕事場ごとのログインシェル（`shell:<仕事場のid>`）を、設定の `termDir`（初期は `~`）で開く。何も打ち込まない。タブを替えても残し、仕事場を外したら終わらせる。上の「〇〇で開く」は設定の `termApp`（`auto` は Warp → Ghostty → iTerm2 → Mac のターミナルの順に入っているもの）で同じフォルダを開く。アプリは決まった一覧からだけ選ぶ。タブは仕事場の `term`（初期はオン）で出す。
 - Muse Code を「端末」で使っているときは、開いたときに端末を自動で起動する（設定の `museAuto`、初期はオン。しごと机を開いているあいだに1回だけ。タブは切り替えない）。
 - 左の欄は、ドラッグで幅を変えられ（220〜600px、`settings.json` の `railWidth`）、「‹」・⌘\ で閉じる（`railOpen`）。ドラッグ中は claude.ai の画面を引っ込める（重なっているとマウスの動きが届かないため）。
 - Claude Code の仕事場にも「claude.ai」のタブを出す（claude.ai のチャットの履歴・続きを見るため）。会話の一覧のいちばん上の「claude.aiのチャット」は、そのタブで `https://claude.ai/recents` を開く（`web:nav` の `recents`）。claude.ai のチャットを自動で読んで一覧に混ぜることはしない（Anthropic の利用規約で、API キー以外の自動のアクセスは禁止）。

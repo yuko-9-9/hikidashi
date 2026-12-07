@@ -133,6 +133,14 @@ try {
     store.save({ profiles: store.get().profiles.filter((p) => p.id !== 'pme') });
     assert.strictEqual(store.activeProfile().id, 'default');
     assert.ok(!Object.keys(JSON.parse(fs.readFileSync(path.join(tmp2, 'settings.json'), 'utf8')).secrets).some((k) => k.startsWith('pme/')), '外した仕事場の鍵は消す');
+    // ターミナル：前の版の仕事場はタブを出す・外のアプリは決まったものだけ・フォルダが空なら ~
+    assert.strictEqual(store.activeProfile().term, true);
+    assert.strictEqual(store.save({ termApp: 'ghostty' }).termApp, 'ghostty');
+    assert.strictEqual(store.save({ termApp: 'rm -rf' as never }).termApp, 'auto');
+    assert.strictEqual(store.save({ termDir: '  ' }).termDir, '~');
+    assert.strictEqual(store.save({ termDir: '~/dev' }).termDir, '~/dev');
+    store.save({ profiles: store.get().profiles.map((p) => ({ ...p, term: false })) });
+    assert.strictEqual(store.activeProfile().term, false);
   } finally {
     fs.rmSync(tmp2, { recursive: true, force: true });
   }

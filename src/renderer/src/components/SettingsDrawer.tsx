@@ -1,6 +1,6 @@
 // 設定：はじめにやること（仕事場・予定・この仕事場の左の欄）と、必要なときだけ触るもの。
 import { useEffect, useRef, useState } from 'react';
-import type { AccountKind, ClaudeAuthStatus, ClaudeMode, ColorKey, ColorPrefs, LeftKind, Profile, PublicSettings, SecretName, SettingsPatch, ThemeMode } from '../../../shared/types';
+import type { AccountKind, ClaudeAuthStatus, ClaudeMode, ColorKey, ColorPrefs, LeftKind, Profile, PublicSettings, SecretName, SettingsPatch, TermApp, TermAppInfo, ThemeMode } from '../../../shared/types';
 import { AcctChip, useAccount } from '../lib/account';
 import { applyColors, COLOR_LABEL, DEFAULT_COLORS } from '../lib/colors';
 import { desk, KIND_LABEL } from '../lib/format';
@@ -8,7 +8,7 @@ import { newWorkspace, toCode, toWeb } from '../lib/workspace';
 
 type Res = { text: string; err?: boolean };
 // 設定の上の、項目へ飛ぶボタン
-const SET_NAV: [string, string][] = [['ws', '仕事場'], ['cal', '予定'], ['left', '左の欄'], ['ai', 'Claude Code・Muse Code'], ['look', '見た目'], ['app', 'しごと机']];
+const SET_NAV: [string, string][] = [['ws', '仕事場'], ['cal', '予定'], ['left', '左の欄'], ['ai', 'AI・ターミナル'], ['look', '見た目'], ['app', 'しごと机']];
 const SECRETS: { name: SecretName; left: LeftKind; label: string }[] = [
   { name: 'chatworkToken', left: 'chatwork', label: 'ChatworkのAPIトークン' },
   { name: 'notionToken', left: 'notion', label: 'Notionの連携トークン' },
@@ -94,12 +94,13 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
 }) {
   const { kindOf, profileOf } = useAccount();
   const ws = profileOf();
-  const [f, setF] = useState({ claudeDir: '', notionUser: '', email: '', src: '', assignee: '', status: '', done: '', due: '', museDir: '', museCmd: '', profileName: '', calName: '', calUrl: '' });
+  const [f, setF] = useState({ claudeDir: '', notionUser: '', email: '', src: '', assignee: '', status: '', done: '', due: '', museDir: '', museCmd: '', termDir: '', profileName: '', calName: '', calUrl: '' });
   const [calKind, setCalKind] = useState<AccountKind>('personal');
   const [secret, setSecret] = useState<Record<SecretName, string>>({ chatworkToken: '', notionToken: '' });
   const [res, setRes] = useState<Record<string, Res>>({});
   const [about, setAbout] = useState('');
   const [auth, setAuth] = useState<Record<string, ClaudeAuthStatus | null>>({});
+  const [termApps, setTermApps] = useState<TermAppInfo[]>([]);
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value }));
   const out = (k: string) => (r: Res) => setRes((x) => ({ ...x, [k]: r }));
 
@@ -110,8 +111,9 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
       ...x,
       claudeDir: settings.claudeDir, notionUser: settings.notionUserId,
       assignee: settings.notionProps.assignee, status: settings.notionProps.status, done: settings.notionProps.done, due: settings.notionProps.due,
-      museDir: settings.museDir, museCmd: settings.museCmd,
+      museDir: settings.museDir, museCmd: settings.museCmd, termDir: settings.termDir || '~',
     }));
+    desk().term.apps().then((r) => setTermApps(r.apps)).catch(() => setTermApps([]));
     setSecret({ chatworkToken: '', notionToken: '' });
     let alive = true;
     // Claude Code でログインする仕事場ごとに、どのアカウントでログインしているかを確かめる（会話は始めないので利用枠は使わない）
@@ -287,6 +289,10 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
                   </label>
                 )}
                 <label className="ws-check">
+                  <input type="checkbox" checked={p.term !== false} onChange={(e) => updProfile(p, { term: e.target.checked })} />
+                  「ターミナル」のタブ（しごと机の中で使うシェル）を出す
+                </label>
+                <label className="ws-check">
                   <input type="checkbox" checked={p.muse} disabled={p.kind === 'work'} onChange={(e) => updProfile(p, { muse: e.target.checked })} />
                   {p.kind === 'work' ? 'Muse Codeのタブは出しません（会社の情報をMuse Codeに渡さないため）' : 'Muse Codeのタブを出す'}
                 </label>
@@ -438,7 +444,7 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
         </section>
 
         <section className="set-sec" id="set-ai">
-          <h3>Claude Code・Muse Code</h3>
+          <h3>Claude Code・Muse Code・ターミナル</h3>
           <p className="help">ClaudeとMuse Codeが、ファイルを読んだり作ったりする場所と、Muse Codeの起動のしかたです。</p>
             <div className="field">
               <label className="lbl" htmlFor="claude-dir">Claudeの作業フォルダ</label>
@@ -458,6 +464,21 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
               <input type="checkbox" checked={settings.museAuto !== false} onChange={async (e) => apply(await save({ museAuto: e.target.checked }))} />
               開いたとき、Muse Codeの端末を自動で起動する（Muse Codeを「端末」で使っているとき）
             </label>
+            <h4 className="set-h4">ターミナル</h4>
+            <p className="help">「ターミナル」のタブ（しごと机の中のシェル）と、タブの上の「〇〇で開く」で使います。</p>
+            <div className="field">
+              <label className="lbl" htmlFor="term-dir">最初に開くフォルダ</label>
+              <input type="text" id="term-dir" autoComplete="off" value={f.termDir} onChange={set('termDir')}
+                onBlur={async () => { if (f.termDir !== settings.termDir) apply(await save({ termDir: f.termDir })); }} />
+            </div>
+            <div className="field">
+              <label className="lbl" htmlFor="term-app">外で開くターミナル</label>
+              <select id="term-app" value={settings.termApp || 'auto'} onChange={async (e) => apply(await save({ termApp: e.target.value as TermApp }))}>
+                <option value="auto">自動（入っているもの）</option>
+                {termApps.map((a) => <option key={a.id} value={a.id} disabled={!a.installed}>{a.installed ? a.name : `${a.name}（入っていません）`}</option>)}
+              </select>
+            </div>
+            <p className="help">「自動」は Warp → Ghostty → iTerm2 → Mac標準のターミナルの順に、入っているものを使います。フォルダを変えたら、ターミナルのタブの「開き直す」で、そのフォルダで開き直します。</p>
         </section>
 
         <section className="set-sec" id="set-look">

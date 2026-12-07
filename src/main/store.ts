@@ -1,7 +1,7 @@
 // 設定の読み書き。トークンやURLなどの鍵は Electron の safeStorage（macOS ではキーチェーン）で暗号化して保存する。
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AccountKind, RailKey, ThemeMode, ColorKey, ColorPrefs, IcalSource, LeftKind, NotionProps, NotionSettings, NotionSource, Profile, PublicSettings, SecretName, SettingsPatch } from '../shared/types';
+import type { AccountKind, RailKey, TermApp, ThemeMode, ColorKey, ColorPrefs, IcalSource, LeftKind, NotionProps, NotionSettings, NotionSource, Profile, PublicSettings, SecretName, SettingsPatch } from '../shared/types';
 
 // 保存する形（settings.json）
 interface Stored {
@@ -21,6 +21,8 @@ interface Stored {
   railOpen: boolean;
   railFolded: RailKey[];
   theme: ThemeMode;
+  termDir: string;
+  termApp: TermApp;
   // 暗号化した鍵。'<仕事場のid>/<名前>'（Chatwork・Notion のトークン）と 'cal/<id>'（予定の iCal のアドレス）
   secrets: Record<string, string>;
 }
@@ -57,6 +59,9 @@ const DEFAULTS: Stored = {
   railFolded: [],
   // 明るい表示・暗い表示（system は Mac の設定に合わせる）
   theme: 'system',
+  // 「ターミナル」のタブと外のターミナルで最初に開くフォルダ・外で開くアプリ
+  termDir: '~',
+  termApp: 'auto',
   secrets: {},
 };
 export const SECRET_NAMES: SecretName[] = ['chatworkToken', 'notionToken'];
@@ -68,7 +73,7 @@ export const MUSE_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'
 // 個人：claude.ai の画面を開き（無料のアカウントでも使える）、Muse Code を出す。Notion は個人の連携トークンで読む
 function workspace(p: { id: string; name: string; configDir: string; kind: AccountKind }): Profile {
   const work = p.kind === 'work';
-  return { ...p, claude: work ? 'code' : 'web', muse: !work, left: work ? ['chatwork', 'notion', 'slack'] : ['notion'], calendar: work, model: '', effort: '', chat: true, showCal: true };
+  return { ...p, claude: work ? 'code' : 'web', muse: !work, left: work ? ['chatwork', 'notion', 'slack'] : ['notion'], calendar: work, model: '', effort: '', chat: true, showCal: true, term: true };
 }
 const NOTION_PROPS: NotionProps = { assignee: '担当者', status: 'ステータス', done: '完了', due: '対応期日' };
 const NOTION_KEYS = ['notionUserId', 'notionUserName', 'notionSources', 'notionProps'] as const;
@@ -96,6 +101,8 @@ export function init(dir: string, safeStorage: SafeStorageLike | null): void {
     data.railOpen = data.railOpen !== false;
     data.railFolded = foldedOf(data.railFolded);
     data.theme = themeOf(data.theme);
+    data.termApp = termAppOf(data.termApp);
+    data.termDir = str(data.termDir, 300) || '~';
     migrateSecrets();
     data.colors = cleanColors(data.colors);
   } catch {
@@ -122,6 +129,8 @@ function migrateSecrets(): void {
 
 const RAIL_KEYS: RailKey[] = ['cal', 'cw', 'slack', 'notion'];
 const themeOf = (v: unknown): ThemeMode => (v === 'light' || v === 'dark' ? v : 'system');
+const TERM_APPS: TermApp[] = ['auto', 'warp', 'ghostty', 'iterm', 'terminal'];
+export const termAppOf = (v: unknown): TermApp => (TERM_APPS.includes(v as TermApp) ? v as TermApp : 'auto');
 const foldedOf = (v: unknown): RailKey[] => (Array.isArray(v) ? RAIL_KEYS.filter((k) => v.includes(k)) : []);
 export const railWidthOf = (v: unknown): number => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(600, Math.max(220, n)) : 340; };
 const newId = (prefix: string) => `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -154,6 +163,7 @@ function cleanProfiles(list: unknown): Profile[] | null {
       effort: CLAUDE_EFFORTS.includes(str(p.effort, 10)) ? str(p.effort, 10) : '',
       chat: typeof p.chat === 'boolean' ? p.chat : true,
       showCal: typeof p.showCal === 'boolean' ? p.showCal : true,
+      term: typeof p.term === 'boolean' ? p.term : true,
     });
   }
   if (!out.some((p) => p.id === 'default')) out.unshift(structuredClone(DEFAULTS.profiles[0]));
@@ -199,6 +209,8 @@ export function save(patch: SettingsPatch | null | undefined): PublicSettings {
   for (const k of ['claudeDir', 'museDir', 'museCmd'] as const) {
     if (k in patch) data[k] = str(patch[k], 300);
   }
+  if ('termDir' in patch) data.termDir = str(patch.termDir, 300) || '~';
+  if ('termApp' in patch) data.termApp = termAppOf(patch.termApp);
   for (const k of ['notionUserId', 'notionUserName'] as const) {
     if (k in patch) notionSlot()[k] = str(patch[k], 300);
   }

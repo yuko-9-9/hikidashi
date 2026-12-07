@@ -1,4 +1,4 @@
-// アプリの中の端末。Muse Code 用と、Claude アカウントのログイン用の2つを扱う。
+// アプリの中の端末。Muse Code 用と、Claude アカウントのログイン用と、「ターミナル」のタブのシェル（仕事場ごと）を扱う。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,7 +39,9 @@ const shq = (s: string) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
 export function start(id: TermId, { kind, cols = 100, rows = 30, profileId }: TermStartOpts): Ok & { already?: boolean } {
   if (!pty || !store) return { ok: false, message: '端末の部品（node-pty）を読み込めませんでした。README の「困ったとき」を見てください。' };
-  if (id !== 'muse' && id !== 'login') return { ok: false, message: '不明な端末です。' };
+  const shellOf = /^shell:([a-z0-9-]{1,40})$/i.exec(String(id));
+  if (id !== 'muse' && id !== 'login' && !shellOf) return { ok: false, message: '不明な端末です。' };
+  if ((kind === 'shell') !== !!shellOf) return { ok: false, message: '不明な端末の種類です。' };
   if (sessions.has(id)) return { ok: true, already: true };
 
   const settings = store.get();
@@ -66,6 +68,11 @@ export function start(id: TermId, { kind, cols = 100, rows = 30, profileId }: Te
     // 会話の画面（「このフォルダを信頼しますか」が出る）を開かず、ログインだけをする（Claude のプラン＝claude.ai のアカウントで）
     const bin = binPath();
     firstCommand = `${bin ? shq(bin) : 'claude'} auth login --claudeai`;
+  } else if (kind === 'shell') {
+    // 「ターミナル」のタブ：ふだんのターミナルと同じログインシェルを、設定のフォルダで開くだけ（何も打ち込まない）
+    if (!shellOf || !settings.profiles.some((p) => p.id === shellOf[1])) return { ok: false, message: 'その仕事場はありません。' };
+    cwd = expandHome(settings.termDir || '~');
+    if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) return { ok: false, message: `ターミナルで開くフォルダが見つかりません：${cwd}（設定の「AI・ターミナル」で変えられます）` };
   } else {
     return { ok: false, message: '不明な端末の種類です。' };
   }

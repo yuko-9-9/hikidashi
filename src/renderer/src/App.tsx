@@ -18,15 +18,16 @@ import { UsagePopover } from './components/UsagePopover';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { MemoModal } from './components/MemoModal';
 import { PeekModal } from './components/PeekModal';
+import { ShellPanel } from './components/ShellPanel';
 import type { Peek } from './components/PeekModal';
 import { XTerm } from './components/XTerm';
 import type { TermHandle } from './components/XTerm';
 
-type Tab = 'claude' | 'web' | 'muse' | 'login';
+type Tab = 'claude' | 'web' | 'muse' | 'shell' | 'login';
 // その仕事場で出すタブ：Claude Code の仕事場は「Claude Code」（出す設定のとき）と「claude.ai」、claude.ai の画面の仕事場は「claude.ai」。個人は「Muse Code」も
 function tabsOf(p: Profile): Tab[] {
   const chat = p.claude !== 'web' && p.chat !== false;
-  return [...(chat ? ['claude' as Tab] : []), 'web', ...(p.muse ? ['muse' as Tab] : [])];
+  return [...(chat ? ['claude' as Tab] : []), 'web', ...(p.muse ? ['muse' as Tab] : []), ...(p.term !== false ? ['shell' as Tab] : [])];
 }
 // 仕事場ごとのタブを、この Mac のこの画面に覚えておく（設定ファイルには書かない）
 const TABS_KEY = 'shigoto.tabs';
@@ -34,7 +35,7 @@ function readTabs(): Record<string, Tab> {
   try {
     const j = JSON.parse(localStorage.getItem(TABS_KEY) || '{}');
     const out: Record<string, Tab> = {};
-    if (j && typeof j === 'object') for (const [k, v] of Object.entries(j)) if (v === 'claude' || v === 'web' || v === 'muse') out[k] = v;
+    if (j && typeof j === 'object') for (const [k, v] of Object.entries(j)) if (v === 'claude' || v === 'web' || v === 'muse' || v === 'shell') out[k] = v;
     return out;
   } catch { return {}; }
 }
@@ -102,7 +103,7 @@ function ThemeSwitch({ mode, onSet }: { mode: ThemeMode; onSet(m: ThemeMode): vo
 }
 
 // タブの説明（マウスを乗せる・キーボードで選ぶと出る）
-const TAB_TIPS: Record<'claude' | 'web' | 'muse', { head: string; points: string[] }> = {
+const TAB_TIPS: Record<'claude' | 'web' | 'muse' | 'shell', { head: string; points: string[] }> = {
   claude: {
     head: 'しごと机のチャット欄（Claude Code）',
     points: [
@@ -125,6 +126,14 @@ const TAB_TIPS: Record<'claude' | 'web' | 'muse', { head: string; points: string
       '「会話」（LINE風）と「端末」を切り替えて使える',
       'モデルと考える深さを、会話の下で選べる',
       '個人の仕事場だけに出す（会社の情報は渡さない）',
+    ],
+  },
+  shell: {
+    head: 'ターミナル（しごと机の中のシェル）',
+    points: [
+      'ふだんのターミナルと同じシェルで、コマンドを打てる',
+      '仕事場ごとに別々で、タブを替えても続きのまま',
+      '上の「〇〇で開く」で、Warp などの外のターミナルでも同じフォルダを開ける',
     ],
   },
 };
@@ -431,6 +440,12 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
                   {tip === 'muse' && <TabTip id="tip-muse" tip={TAB_TIPS.muse} />}
                 </span>
               )}
+              {ws?.term !== false && (
+                <span className="tab-wrap" onMouseEnter={() => tipOn('shell')} onMouseLeave={tipOff} onFocus={() => tipOn('shell')} onBlur={tipOff}>
+                  <button className="tab" role="tab" id="tab-shell" aria-selected={tab === 'shell'} aria-controls="p-shell" aria-describedby="tip-shell" type="button" onClick={() => { tipOff(); selectTab('shell'); }}>ターミナル</button>
+                  {tip === 'shell' && <TabTip id="tip-shell" tip={TAB_TIPS.shell} />}
+                </span>
+              )}
               <button className="tab" role="tab" id="tab-login" aria-selected={tab === 'login'} aria-controls="p-login" type="button" hidden={!loginShown} onClick={() => selectTab('login')}>ログイン</button>
             </div>
             <ClaudePanel ref={claudeRef} active={tab === 'claude' && chatOn} settings={settings} contextText={() => contextFrom(left, kind)}
@@ -445,6 +460,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
                 const r = await desk().muse.applyModel();
                 return r.ok ? null : r.message || 'Muse Code のモデルを切り替えられませんでした。';
               }} />
+            <ShellPanel active={tab === 'shell' && ws?.term !== false} settings={settings} onSettings={() => openSettings('ai')} />
             <section className={`panel${tab === 'login' ? ' on' : ''}`} id="p-login" role="tabpanel" aria-labelledby="tab-login">
               <div className="term-bar">
                 <span className="where">{loginHint}</span>

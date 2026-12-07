@@ -11,6 +11,7 @@ import * as webview from './webview';
 import * as notes from './notes';
 import * as icons from './icons';
 import * as terms from './terms';
+import * as outside from './outside';
 import * as muse from './muse';
 import * as history from './history';
 import * as appinfo from './appinfo';
@@ -181,8 +182,8 @@ function registerIpc(): void {
     const after = store.save(patch);
     // 明るい表示・暗い表示：Electron に伝えると、画面も claude.ai の画面も合わせて変わる
     if (patch && 'theme' in patch) nativeTheme.themeSource = after.theme;
-    // 外した仕事場の claude.ai のログイン情報も消す
-    for (const id of before) if (!after.profiles.some((p) => p.id === id)) webview.forget(id);
+    // 外した仕事場の claude.ai のログイン情報も消し、その仕事場のターミナルのシェルも終わらせる
+    for (const id of before) if (!after.profiles.some((p) => p.id === id)) { webview.forget(id); terms.kill(`shell:${id}`); }
     return after;
   });
   handle('secret:set', (name, value) => wrap(() => store.setSecret(name, value)));
@@ -263,6 +264,13 @@ function registerIpc(): void {
   listen('term:write', (id, d) => terms.write(id, d));
   listen('term:resize', (id, c, r) => terms.resize(id, c, r));
   handle('term:kill', (id) => terms.kill(id));
+  handle('term:apps', () => { const apps = outside.list(); return { apps, chosen: outside.choose(store.get().termApp, apps) }; });
+  // 外のターミナルで開く（フォルダの指定が無ければ設定のフォルダ）。アプリは決まった一覧の中からだけ
+  handle('term:outside', (dir) => {
+    const s = store.get();
+    const target = claude.expandHome(typeof dir === 'string' && dir.trim() ? dir.trim() : s.termDir || '~');
+    return outside.open(s.termApp, target, (u) => shell.openExternal(u));
+  });
 
   handle('claude:send', (payload) => claude.send(payload));
   handle('claude:stop', () => claude.stop());

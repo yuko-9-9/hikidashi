@@ -73,7 +73,7 @@ export const MUSE_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'
 // 個人：claude.ai の画面を開き（無料のアカウントでも使える）、Muse Code を出す。Notion は個人の連携トークンで読む
 function workspace(p: { id: string; name: string; configDir: string; kind: AccountKind }): Profile {
   const work = p.kind === 'work';
-  return { ...p, claude: work ? 'code' : 'web', muse: !work, left: work ? ['chatwork', 'notion', 'slack'] : ['notion'], calendar: work, model: '', effort: '', chat: true, showCal: true, term: true, duet: true, duetUrl: '' };
+  return { ...p, claude: work ? 'code' : 'web', muse: !work, left: work ? ['chatwork', 'notion', 'slack'] : ['notion'], calendar: work, model: '', effort: '', chat: true, showCal: true, term: true, duet: true, duetUrl: '', tabOrder: [] };
 }
 const NOTION_PROPS: NotionProps = { assignee: '担当者', status: 'ステータス', done: '完了', due: '対応期日' };
 const NOTION_KEYS = ['notionUserId', 'notionUserName', 'notionSources', 'notionProps'] as const;
@@ -136,6 +136,9 @@ export function claudeAiUrl(v: unknown): string {
     return u.protocol === 'https:' && (u.hostname === 'claude.ai' || u.hostname.endsWith('.claude.ai')) && !u.username && !u.password ? u.toString() : '';
   } catch { return ''; }
 }
+// タブの並び：決まった名前だけ、重ならないように
+const TAB_NAMES = ['claude', 'web', 'duet', 'shell', 'muse'];
+export const tabOrderOf = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x) => TAB_NAMES.includes(x as string)) as string[])] : []);
 const themeOf = (v: unknown): ThemeMode => (v === 'light' || v === 'dark' ? v : 'system');
 const TERM_APPS: TermApp[] = ['auto', 'warp', 'ghostty', 'iterm', 'terminal'];
 export const termAppOf = (v: unknown): TermApp => (TERM_APPS.includes(v as TermApp) ? v as TermApp : 'auto');
@@ -174,6 +177,7 @@ function cleanProfiles(list: unknown): Profile[] | null {
       term: typeof p.term === 'boolean' ? p.term : true,
       duet: typeof p.duet === 'boolean' ? p.duet : true,
       duetUrl: claudeAiUrl(p.duetUrl),
+      tabOrder: tabOrderOf(p.tabOrder),
     });
   }
   if (!out.some((p) => p.id === 'default')) out.unshift(structuredClone(DEFAULTS.profiles[0]));

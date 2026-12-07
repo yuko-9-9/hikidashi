@@ -288,6 +288,10 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
                     「Claude Code」のタブ（しごと机のチャット欄）を出す（外しても、左の欄はClaude Codeのコネクタで読みます）
                   </label>
                 )}
+                <p className="help">
+                  タブの並びは、タブをドラッグする（または選んで ⌥← ⌥→）と、この仕事場だけ変わります。
+                  {p.tabOrder && p.tabOrder.length > 0 && <> <button className="btn small" type="button" onClick={() => updProfile(p, { tabOrder: [] })}>タブの並びを元に戻す</button></>}
+                </p>
                 <label className="ws-check">
                   <input type="checkbox" checked={p.duet !== false} onChange={(e) => updProfile(p, { duet: e.target.checked })} />
                   「Claude Duet」のタブを出す（Pro・Max・Ultra のプランで招待されたアカウントだけ使えます）

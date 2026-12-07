@@ -29,6 +29,7 @@ export interface Profile {
   term: boolean;    // 「ターミナル」のタブ（しごと机の中で使うシェル）を出すか
   duet: boolean;    // 「Claude Duet」のタブ（claude.ai の Claude Duet を、claude.ai のタブとは別に開く）を出すか
   duetUrl: string;  // 「Claude Duet」のタブで最初に開くページ（claude.ai の中だけ。空なら claude.ai のはじめのページ）
+  tabOrder: string[]; // タブの並び（claude・web・duet・shell・muse。空なら決まった並び。ドラッグで変える）
 }
 // 予定の取り込み先のうち、Googleカレンダーの「iCal形式の非公開アドレス」で読むもの（URL は鍵として暗号化して別に持つ）
 export interface IcalSource { id: string; name: string; kind: AccountKind }

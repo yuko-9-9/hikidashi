@@ -563,3 +563,9 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .shell-one[hidden] { display: none; }
 .shell-ended { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); font-size: 13px; }
 .set-h4 { font-size: 13.5px; margin: 18px 0 4px; }
+
+/* タブの並び替え（ドラッグ中のタブは薄く、落とす場所に縦の線） */
+.tab-wrap.dragging { opacity: .45; }
+.tab-wrap.drop-before::before, .tab-wrap.drop-after::after { content: ""; position: absolute; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--accent); }
+.tab-wrap.drop-before::before { left: -3px; }
+.tab-wrap.drop-after::after { right: -3px; }

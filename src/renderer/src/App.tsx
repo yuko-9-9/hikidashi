@@ -17,18 +17,17 @@ import type { MuseHandle } from './components/MusePanel';
 import { UsagePopover } from './components/UsagePopover';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { MemoModal } from './components/MemoModal';
+import { moveTab, orderOf, tabsOf } from './lib/workspace';
+import type { TabKey } from './lib/workspace';
 import { PeekModal } from './components/PeekModal';
 import { ShellPanel } from './components/ShellPanel';
 import type { Peek } from './components/PeekModal';
 import { XTerm } from './components/XTerm';
 import type { TermHandle } from './components/XTerm';
 
-type Tab = 'claude' | 'web' | 'muse' | 'duet' | 'shell' | 'login';
-// その仕事場で出すタブ：Claude Code の仕事場は「Claude Code」（出す設定のとき）と「claude.ai」、claude.ai の画面の仕事場は「claude.ai」。個人は「Muse Code」も
-function tabsOf(p: Profile): Tab[] {
-  const chat = p.claude !== 'web' && p.chat !== false;
-  return [...(chat ? ['claude' as Tab] : []), 'web', ...(p.muse ? ['muse' as Tab] : []), ...(p.duet !== false ? ['duet' as Tab] : []), ...(p.term !== false ? ['shell' as Tab] : [])];
-}
+type Tab = TabKey | 'login';
+const TAB_LABEL: Record<TabKey, string> = { claude: 'Claude Code', web: 'claude.ai', duet: 'Claude Duet', shell: 'ターミナル', muse: 'Muse Code' };
+const PANEL_OF: Record<TabKey, string> = { claude: 'p-claude', web: 'p-claude-web', duet: 'p-duet', shell: 'p-shell', muse: 'p-muse' };
 // 仕事場ごとのタブを、この Mac のこの画面に覚えておく（設定ファイルには書かない）
 const TABS_KEY = 'shigoto.tabs';
 function readTabs(): Record<string, Tab> {
@@ -167,6 +166,10 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
   // 仕事場ごとの、Claude Code のタブで開いていた会話（戻ったら同じ会話を開き直す）
   const convByWs = useRef<Record<string, string>>({});
   const [peek, setPeek] = useState<Peek | null>(null);
+  // タブの並び替え（ドラッグ中のタブと、落とす場所）。並びは仕事場ごとに保存し、選んでいるタブは変えない
+  const [dragTab, setDragTab] = useState<TabKey | null>(null);
+  const [drop, setDrop] = useState<{ t: TabKey; after: boolean } | null>(null);
+  const endDrag = () => { setDragTab(null); setDrop(null); };
   const [loginShown, setLoginShown] = useState(false);
   const [loginHint, setLoginHint] = useState('');
   const [drawer, setDrawer] = useState(false);
@@ -186,8 +189,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
   const ws = account.profileOf();
   const web = ws?.claude === 'web';
   const museOn = !!ws?.muse;
-  // その仕事場で出すタブ：Claude Code の仕事場は「Claude Code」（出す設定のとき）と「claude.ai」、claude.ai の画面の仕事場は「claude.ai」。個人は「Muse Code」も
-  const chatOn = !web && ws?.chat !== false;
+    const chatOn = !web && ws?.chat !== false;
   const tabs: Tab[] = ws ? tabsOf(ws) : ['web'];
   const tabsKey = tabs.join(',');
   useEffect(() => { if (tab !== 'login' && !tabs.includes(tab)) setTab(tabs[0]); }, [tabsKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -316,7 +318,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
     const p = s.profiles.find((x) => x.id === s.activeProfile);
     // 行き先の仕事場で前に開いていたタブに戻す（その仕事場に無いタブなら最初のタブ）
     if (p) {
-      const list = tabsOf(p);
+      const list: Tab[] = tabsOf(p);
       const back = tabByWs.current[p.id];
       setTab(back && list.includes(back) ? back : list[0]);
     }
@@ -355,6 +357,13 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
 
   const applyAndKeep = (s: PublicSettings) => { settingsRef.current = s; apply(s); };
   const closePeek = useCallback(() => setPeek(null), []);
+  const reorderTabs = async (t: TabKey, target: TabKey, after: boolean) => {
+    const cur = settingsRef.current;
+    const p = cur?.profiles.find((x) => x.id === cur.activeProfile);
+    if (!cur || !p) return;
+    const next = moveTab(orderOf(p), t, target, after);
+    applyAndKeep(await save({ profiles: cur.profiles.map((x) => (x.id === p.id ? { ...x, tabOrder: next } : x)) }));
+  };
 
   const cwVal = showCw ? left.cw.value : null;
   const notionVal = showNotion ? left.notion.value : null;
@@ -433,34 +442,39 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
           <main className="work">
             <div className="tabs" role="tablist">
               {!railOpen && <button className="btn small rail-open" type="button" title="左の欄（今日の情報）を開きます（⌘\）" onClick={() => toggleRail(true)}>今日の情報 ›</button>}
-              {chatOn && (
-                <span className="tab-wrap" onMouseEnter={() => tipOn('claude')} onMouseLeave={tipOff} onFocus={() => tipOn('claude')} onBlur={tipOff}>
-                  <button className="tab" role="tab" id="tab-claude" aria-selected={tab === 'claude'} aria-controls="p-claude" aria-describedby="tip-claude" type="button" onClick={() => { tipOff(); selectTab('claude'); }}>Claude Code</button>
-                  {tip === 'claude' && <TabTip id="tip-claude" tip={TAB_TIPS.claude} />}
-                </span>
-              )}
-              <span className="tab-wrap" onMouseEnter={() => tipOn('web')} onMouseLeave={tipOff} onFocus={() => tipOn('web')} onBlur={tipOff}>
-                <button className="tab" role="tab" id={web ? 'tab-claude' : 'tab-web'} aria-selected={tab === 'web'} aria-controls="p-claude-web" aria-describedby="tip-web" type="button" onClick={() => { tipOff(); selectTab('web'); }}>claude.ai</button>
-                {tip === 'web' && <TabTip id="tip-web" tip={TAB_TIPS.web} />}
-              </span>
-              {museOn && (
-                <span className="tab-wrap" onMouseEnter={() => tipOn('muse')} onMouseLeave={tipOff} onFocus={() => tipOn('muse')} onBlur={tipOff}>
-                  <button className="tab" role="tab" id="tab-muse" aria-selected={tab === 'muse'} aria-controls="p-muse" aria-describedby="tip-muse" type="button" onClick={() => { tipOff(); selectTab('muse'); }}>Muse Code</button>
-                  {tip === 'muse' && <TabTip id="tip-muse" tip={TAB_TIPS.muse} />}
-                </span>
-              )}
-              {ws?.duet !== false && (
-                <span className="tab-wrap" onMouseEnter={() => tipOn('duet')} onMouseLeave={tipOff} onFocus={() => tipOn('duet')} onBlur={tipOff}>
-                  <button className="tab" role="tab" id="tab-duet" aria-selected={tab === 'duet'} aria-controls="p-duet" aria-describedby="tip-duet" type="button" onClick={() => { tipOff(); selectTab('duet'); }}>Claude Duet</button>
-                  {tip === 'duet' && <TabTip id="tip-duet" tip={TAB_TIPS.duet} />}
-                </span>
-              )}
-              {ws?.term !== false && (
-                <span className="tab-wrap" onMouseEnter={() => tipOn('shell')} onMouseLeave={tipOff} onFocus={() => tipOn('shell')} onBlur={tipOff}>
-                  <button className="tab" role="tab" id="tab-shell" aria-selected={tab === 'shell'} aria-controls="p-shell" aria-describedby="tip-shell" type="button" onClick={() => { tipOff(); selectTab('shell'); }}>ターミナル</button>
-                  {tip === 'shell' && <TabTip id="tip-shell" tip={TAB_TIPS.shell} />}
-                </span>
-              )}
+              {tabs.filter((t): t is TabKey => t !== 'login').map((t) => {
+                const id = t === 'web' && web ? 'tab-claude' : `tab-${t}`;
+                const hint = drop && drop.t === t ? (drop.after ? ' drop-after' : ' drop-before') : '';
+                return (
+                  <span key={t} className={`tab-wrap${dragTab === t ? ' dragging' : ''}${hint}`}
+                    onMouseEnter={() => { if (!dragTab) tipOn(t); }} onMouseLeave={tipOff} onFocus={() => tipOn(t)} onBlur={tipOff}
+                    onDragOver={(e) => {
+                      if (!dragTab || dragTab === t) return;
+                      e.preventDefault();
+                      const r = e.currentTarget.getBoundingClientRect();
+                      const after = e.clientX > r.left + r.width / 2;
+                      if (!drop || drop.t !== t || drop.after !== after) setDrop({ t, after });
+                    }}
+                    onDrop={(e) => { e.preventDefault(); if (dragTab && drop) reorderTabs(dragTab, drop.t, drop.after); endDrag(); }}>
+                    <button className="tab" role="tab" id={id} aria-selected={tab === t} aria-controls={PANEL_OF[t]} aria-describedby={`tip-${t}`} type="button"
+                      draggable title="ドラッグで並びを変えられます（⌥← ⌥→ でも）"
+                      onDragStart={(e) => { tipOff(); setDragTab(t); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t); }}
+                      onDragEnd={endDrag}
+                      onKeyDown={(e) => {
+                        if (!e.altKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+                        e.preventDefault();
+                        const vis = tabs.filter((x): x is TabKey => x !== 'login');
+                        const i = vis.indexOf(t);
+                        const j = e.key === 'ArrowLeft' ? i - 1 : i + 1;
+                        if (j < 0 || j >= vis.length) return;
+                        reorderTabs(t, vis[j], e.key === 'ArrowRight');
+                        requestAnimationFrame(() => document.getElementById(id)?.focus());
+                      }}
+                      onClick={() => { tipOff(); selectTab(t); }}>{TAB_LABEL[t]}</button>
+                    {tip === t && !dragTab && <TabTip id={`tip-${t}`} tip={TAB_TIPS[t]} />}
+                  </span>
+                );
+              })}
               <button className="tab" role="tab" id="tab-login" aria-selected={tab === 'login'} aria-controls="p-login" type="button" hidden={!loginShown} onClick={() => selectTab('login')}>ログイン</button>
             </div>
             <ClaudePanel ref={claudeRef} active={tab === 'claude' && chatOn} settings={settings} contextText={() => contextFrom(left, kind)}

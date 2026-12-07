@@ -149,6 +149,11 @@ try {
     assert.strictEqual(store.activeProfile().duetUrl, 'https://claude.ai/duet?x=1');
     assert.strictEqual(store.claudeAiUrl('https://user:pw@claude.ai/'), '', 'ユーザー名つきは使わない');
     assert.strictEqual(store.claudeAiUrl('http://claude.ai/'), '');
+    // タブの並び：知らない名前と重なりは外す
+    assert.deepStrictEqual(store.tabOrderOf(['shell', 'muse', 'evil', 'shell', 3, 'web']), ['shell', 'muse', 'web']);
+    assert.deepStrictEqual(store.tabOrderOf('claude'), []);
+    store.save({ profiles: store.get().profiles.map((p) => ({ ...p, tabOrder: ['muse', 'claude'] })) });
+    assert.deepStrictEqual(store.activeProfile().tabOrder, ['muse', 'claude']);
   } finally {
     fs.rmSync(tmp2, { recursive: true, force: true });
   }

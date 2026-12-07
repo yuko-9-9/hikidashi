@@ -108,5 +108,45 @@ const t = muse._test;
   assert.strictEqual(t.effortFor([row, other], '', 'low'), '', 'モデルが既定のときは、今のモデル（muse-lite）で確かめる');
   assert.strictEqual(t.effortFor([], '', 'low'), '', '一覧が無ければ付けない');
 }
+// 割り込んだ発言は、そうとわかるように
+{
+  const v = muse._test.viewItem({ itemId: 'u1', kind: 'userMessage', text: '足して', steered: true, status: 'completed' });
+  assert.strictEqual(v?.steered, true);
+  assert.strictEqual(muse._test.viewItem({ itemId: 'u2', kind: 'userMessage', text: 'ふつう' })?.steered, undefined);
+}
+// 添付：画像は中身を、ファイルは場所を渡す。画面と記録には枚数と名前だけ
+{
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'muse-att-'));
+  const inRoot = path.join(dir, 'docs', 'a.md');
+  fs.mkdirSync(path.dirname(inRoot), { recursive: true });
+  fs.writeFileSync(inRoot, 'x');
+  const outside = path.join(os.tmpdir(), `muse-out-${Date.now()}.pdf`);
+  fs.writeFileSync(outside, 'x');
+  const png = Buffer.from('89504e470d0a1a0a', 'hex').toString('base64');
+  const p = muse.prepareInput('これ見て', [
+    { kind: 'image', name: 's.png', mediaType: 'image/png', base64: png, width: 10, height: 8 },
+    { kind: 'file', name: 'a.md', path: inRoot },
+    { kind: 'file', name: 'x.pdf', path: outside },
+  ], dir);
+  assert.ok(!('error' in p));
+  if (!('error' in p)) {
+    assert.strictEqual(p.display, `これ見て\n〔画像1枚〕\n〔ファイル〕a.md\n〔ファイル〕${path.basename(outside)}`);
+    assert.strictEqual(p.input[0].text, `これ見て\n\n添付したファイル：\n- @docs/a.md\n- ${outside}`, '開くフォルダの中は @相対パス、外は場所そのまま');
+    assert.deepStrictEqual(p.input[1], { type: 'image', base64Data: png, mediaType: 'image/png', width: 10, height: 8 });
+  }
+  const bad = muse.prepareInput('x', [{ kind: 'image', name: 'a.svg', mediaType: 'image/svg+xml', base64: png }], dir);
+  assert.ok('error' in bad, 'SVG などは送らない');
+  const gone = muse.prepareInput('x', [{ kind: 'file', name: 'nope', path: path.join(dir, 'nope.txt') }], dir);
+  assert.ok('error' in gone, '無いファイルは送らない');
+  const rel = muse.prepareInput('x', [{ kind: 'file', name: 'r', path: 'relative/path' }], dir);
+  assert.ok('error' in rel, '場所がわからないものは送らない');
+  const only = muse.prepareInput('', [{ kind: 'image', name: 's.png', mediaType: 'image/png', base64: png }], dir);
+  assert.ok(!('error' in only) && only.input.length === 1 && only.input[0].type === 'image', '画像だけでも送れる');
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(outside, { force: true });
+}
 console.log('ok: Muse Codeの会話表示の試験に通りました');
 })().catch((e) => { console.error(e); process.exit(1); });

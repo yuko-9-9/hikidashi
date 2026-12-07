@@ -6,9 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import * as history from './history';
+import { museDisplayText } from '../shared/muse-text';
 import type { Settings } from './store';
 import type {
-  ApprovalView, ConvEntry, ConvLog, Emit, ExternalList, MuseItemView, MuseModel, MuseModelList, Ok, OpenResult, QuestionAnswer, UsageResult, UsageRow,
+  ApprovalView, ConvEntry, ConvLog, Emit, ExternalList, MuseAttachment, MuseItemView, MuseModel, MuseModelList, MuseSendMode, Ok, OpenResult, QuestionAnswer, UsageResult, UsageRow,
 } from '../shared/types';
 
 // SDK のオブジェクト（MuseClient・会話・イベント）は版で形が変わるので、使うところで確かめる
@@ -34,6 +35,9 @@ let sessionRoot = '';
 let eventsAbort: AbortController | null = null;
 let opening: Promise<Loose> | null = null;     // 起動中の Promise（二重に起動しないため）
 let activeTurn: Loose = null;
+// 今の返事が終わったら送る予定のやりとり（送った順）と、その中身（取り消したとき入力欄に戻す）
+let queuedTurns: Loose[] = [];
+const queuedBodies = new Map<Loose, string>();
 let gen = 0;            // 会話を開き直すたびに増やす（古い会話の許可の確認に答えないため）
 let sessionResumed = false;
 let museLog: string | null = null;     // 今の会話の記録の id（history.ts）
@@ -223,7 +227,7 @@ function viewItem(it: Loose): MuseItemView | null {
   const base = { id: it.itemId, status: it.status || '', at: it.recordedAt || '' };
   switch (it.kind) {
     case 'userMessage':
-      return { ...base, role: 'user', text: it.displayText || it.text || '', retracted: !!it.retracted };
+      return { ...base, role: 'user', text: it.displayText || it.text || '', retracted: !!it.retracted, ...(it.steered ? { steered: true } : {}) };
     case 'agentMessage':
       return { ...base, role: 'muse', text: it.text || '', sub: it.messagePhase === 'commentary', cutOff: !!it.cutOff };
     case 'toolCall':
@@ -374,44 +378,112 @@ function offerQuestions(s: Loose): void {
   }
 }
 
-export async function send({ text }: { text?: string } = {}): Promise<Ok> {
+// mode：new（ふつう）・steer（考えている途中に足す）・queue（今の返事が終わったら送る）・replace（今の考えを止めて、これで考え直す）。
+// 何も動いていないときは、どれもふつうに送る
+// 添付：画像は決まった形式・大きさまで、ファイルは Mac の中にあるものだけ。数も絞る
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const MAX_IMAGES = 6;
+const MAX_FILES = 10;
+const MAX_IMAGE_B64 = 8 * 1024 * 1024; // base64 で 8MB（元の大きさで約6MB）まで
+interface Prepared { input: Loose[]; display: string; prompt: string; text: string }
+export function prepareInput(body: string, attachments: unknown, root: string): Prepared | { error: string } {
+  const list = Array.isArray(attachments) ? attachments as MuseAttachment[] : [];
+  const images = list.filter((a) => a && a.kind === 'image').slice(0, MAX_IMAGES) as Extract<MuseAttachment, { kind: 'image' }>[];
+  const files = list.filter((a) => a && a.kind === 'file').slice(0, MAX_FILES) as Extract<MuseAttachment, { kind: 'file' }>[];
+  for (const im of images) {
+    if (!IMAGE_TYPES.has(String(im.mediaType))) return { error: `この形式の画像は送れません：${clip(String(im.name || ''), 60)}（PNG・JPEG・GIF・WebP）` };
+    const b = String(im.base64 || '');
+    if (!b || b.length > MAX_IMAGE_B64 || !/^[A-Za-z0-9+/]+=*$/.test(b)) return { error: `画像が大きすぎるか、読めませんでした：${clip(String(im.name || ''), 60)}` };
+  }
+  const paths: string[] = [];
+  for (const f of files) {
+    const p = String(f.path || '');
+    if (!path.isAbsolute(p)) return { error: `ファイルの場所がわかりませんでした：${clip(String(f.name || ''), 60)}` };
+    try { fs.statSync(p); } catch { return { error: `ファイルが見つかりません：${clip(p, 120)}` }; }
+    paths.push(p);
+  }
+  // ファイルは場所を書いて渡す（Muse Code が自分で読む）。開くフォルダの中なら @相対パス の形
+  const mention = (p: string) => {
+    const rel = root ? path.relative(root, p) : '';
+    return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? `@${rel}` : p;
+  };
+  const prompt = [body, ...(paths.length ? ['', '添付したファイル：', ...paths.map((p) => `- ${mention(p)}`)] : [])].join('\n').trim();
+  const input: Loose[] = [];
+  if (prompt) input.push({ type: 'text', text: prompt });
+  for (const im of images) {
+    const w = Math.trunc(Number(im.width));
+    const h = Math.trunc(Number(im.height));
+    input.push({ type: 'image', base64Data: im.base64, mediaType: im.mediaType, ...(w > 0 && h > 0 ? { width: w, height: h } : {}) });
+  }
+  if (!input.length) return { error: '送る内容がありません。' };
+  return { input, prompt, text: body, display: museDisplayText(body, images.length, paths.map((p) => path.basename(p))) };
+}
+
+export async function send({ text, mode = 'new', attachments }: { text?: string; mode?: MuseSendMode; attachments?: MuseAttachment[] } = {}): Promise<Ok & { queued?: boolean }> {
   const body = String(text || '').trim();
-  if (!body) return { ok: false, message: '送る内容がありません。' };
-  if (activeTurn) return { ok: false, message: 'Muse Code の返事を待っているところです。' };
+  if (!body && !(Array.isArray(attachments) && attachments.length)) return { ok: false, message: '送る内容がありません。' };
+  const prep0 = prepareInput(body, attachments, sessionRoot || expandHome(settings().museDir || '~'));
+  if ('error' in prep0) return { ok: false, message: prep0.error };
+  const how: MuseSendMode = ['new', 'steer', 'queue', 'replace'].includes(mode) ? mode : 'new';
+  if (activeTurn && (activeTurn as Recovering).recovering) return { ok: false, message: '送り直しの準備をしているところです。少し待ってから送ってください。' };
+  if (activeTurn && how === 'new') return { ok: false, message: 'Muse Code の返事を待っているところです。' };
+  if (activeTurn && how === 'steer') {
+    // 割り込み：今考えている途中に、この発言を足す（Muse Code は止まらずに、足した内容も入れて考え続ける）
+    try { await activeTurn.steer({ input: prep0.input, composerInput: body }); return { ok: true }; } catch (e) {
+      return { ok: false, message: `割り込めませんでした（返事がちょうど終わったのかもしれません）：${clip(msgOf(e), 160)}` };
+    }
+  }
   let s: Loose;
   try { s = await ensureSession(); } catch (e) {
     return { ok: false, message: (e as MuseProblem).userMessage || `Muse Code で会話を始められませんでした：${clip(msgOf(e), 200)}` };
   }
   if (!museLog || !history.get(museLog)) {
-    const meta = history.create('muse', { text: museImport ? museImport.title : body, sessionId: s.sessionId, root: sessionRoot, fromExternal: museImport ? `ms:${s.sessionId}` : '' });
+    const meta = history.create('muse', { text: museImport ? museImport.title : prep0.display, sessionId: s.sessionId, root: sessionRoot, fromExternal: museImport ? `ms:${s.sessionId}` : '' });
     museLog = meta.id;
     // Muse Code 側で話した会話の続きなら、それまでのやりとりも記録に写す
     if (museImport) { for (const e of museImport.entries) history.upsert(museLog, e); museImport = null; }
     emit('muse:history', { id: meta.id, title: meta.title });
   }
-  return startTurn(s, body, false);
+  // 会話を始めたあとの開くフォルダで、ファイルの書き方（@相対パス）を決め直す
+  const prep = prepareInput(body, attachments, sessionRoot);
+  if ('error' in prep) return { ok: false, message: prep.error };
+  return startTurn(s, prep, false, activeTurn ? (how === 'queue' ? 'queue' : how === 'replace' ? 'replace' : undefined) : undefined);
 }
 
 // 1回分のやりとりを送る。前の考えた内容の期限切れで止まったら、1回だけ要約してから送り直す
-async function startTurn(s: Loose, body: string, retried: boolean): Promise<Ok> {
+async function startTurn(s: Loose, prep: Prepared, retried: boolean, ifBusy?: 'queue' | 'replace'): Promise<Ok & { queued?: boolean }> {
+  const body = prep.display;
   let t: Loose;
   // 選んだモデルに合わせてから送る（一覧から開き直した会話や、会話の途中で選び直したとき）
   try { await ensureModel(s); } catch (e) {
     return { ok: false, message: (e as MuseProblem).userMessage || `Muse Code のモデルを切り替えられませんでした：${clip(msgOf(e), 200)}` };
   }
   const effort = effortFor(settings().museModel || '', settings().museEffort || '');
-  try { t = await s.sendUserTurn({ input: [{ type: 'text', text: body }], ...(effort ? { reasoningEffort: effort } : {}) }); } catch (e) {
+  // displayText：画面と記録に出す形（画像は枚数・ファイルは名前だけ）。Muse Code には input（本文・ファイルの場所・画像）を渡す
+  try { t = await s.sendUserTurn({ input: prep.input, displayText: prep.display, composerInput: body, ...(ifBusy ? { ifBusy } : {}), ...(effort ? { reasoningEffort: effort } : {}) }); } catch (e) {
     return { ok: false, message: `Muse Code に送れませんでした：${clip(msgOf(e), 200)}` };
   }
-  activeTurn = t;
+  if (ifBusy === 'queue' && activeTurn) {
+    // 今の返事が終わったら送られる。終わるまでは順番待ち
+    queuedTurns.push(t);
+    queuedBodies.set(t, prep.text);
+    emit('muse:queue', { count: queuedTurns.length });
+  } else {
+    // replace のときは、前のやりとりは Muse Code が止める（前の終わりの知らせは、もう今のやりとりではないので出さない）
+    activeTurn = t;
+  }
   t.completed.then((o: Loose) => {
-    if (activeTurn !== t) return;
+    if (activeTurn !== t) {
+      // 順番待ちのまま取り消されたもの
+      if (o && o.kind === 'unqueued' && queuedTurns.includes(t)) { queuedTurns = queuedTurns.filter((x) => x !== t); queuedBodies.delete(t); emit('muse:queue', { count: queuedTurns.length }); }
+      return;
+    }
     if (o && o.kind === 'completed') {
       const p = o.params || {};
       if (p.terminal === 'failed' && !retried && s === session && isExpired(p.error, p.reason)) {
         const hold: Recovering = { recovering: true };
         activeTurn = hold;
-        recover(s, body, hold);
+        recover(s, prep, hold);
         return;
       }
       if (p.terminal === 'failed') emit('muse:done', { ok: false, message: turnErrorMessage(p.error, p.reason) });
@@ -424,17 +496,29 @@ async function startTurn(s: Loose, body: string, retried: boolean): Promise<Ok> 
     if (!retried && s === session && isExpired({ message: msgOf(e) })) {
       const hold: Recovering = { recovering: true };
       activeTurn = hold;
-      recover(s, body, hold);
+      recover(s, prep, hold);
       return;
     }
     emit('muse:done', { ok: false, message: isExpired({ message: msgOf(e) }) ? EXPIRED_MSG : `途中で止まりました：${clip(msgOf(e), 200)}` });
   })
-    .finally(() => { if (activeTurn === t) { activeTurn = null; emit('muse:idle', {}); } });
-  return { ok: true };
+    .finally(() => {
+      if (activeTurn !== t) return;
+      // 順番待ちがあれば、それが次のやりとり（Muse Code が続けて送る）
+      const next = queuedTurns.shift();
+      if (next && s === session) {
+        queuedBodies.delete(next);
+        activeTurn = next;
+        emit('muse:queue', { count: queuedTurns.length });
+        return;
+      }
+      activeTurn = null;
+      emit('muse:idle', {});
+    });
+  return { ok: true, ...(ifBusy === 'queue' && queuedTurns.includes(t) ? { queued: true } : {}) };
 }
 
 // 会話を要約（compaction）してから、同じ内容を送り直す
-async function recover(s: Loose, body: string, hold: Recovering): Promise<void> {
+async function recover(s: Loose, prep: Prepared, hold: Recovering): Promise<void> {
   const end = (message: string) => {
     if (activeTurn !== hold) return;
     activeTurn = null;
@@ -453,22 +537,43 @@ async function recover(s: Loose, body: string, hold: Recovering): Promise<void> 
   } catch { compactWait = null; outcome = 'failed'; }
   if (activeTurn !== hold || s !== session) return;
   if (outcome !== 'compacted') { end(EXPIRED_MSG); return; }
-  const r = await startTurn(s, body, true);
+  const r = await startTurn(s, prep, true);
   if (!r.ok && activeTurn === hold) end(r.message || '送り直せませんでした。');
 }
 
-export async function stop(): Promise<Ok> {
+// 順番待ちを全部取り消して、その中身を返す（入力欄に戻すため）
+export async function unqueue(): Promise<Ok & { restored?: string }> {
+  const list = queuedTurns;
+  queuedTurns = [];
+  const back: string[] = [];
+  for (const t of list) {
+    const body = queuedBodies.get(t) || '';
+    queuedBodies.delete(t);
+    try {
+      const r = await t.unqueue();
+      if (r && r.ack && r.ack.status === 'accepted' && body) back.push(body);
+    } catch { /* もう送られていた */ }
+  }
+  emit('muse:queue', { count: 0 });
+  return { ok: true, restored: back.join('\n\n') };
+}
+
+// 止める：今の考えを、優先の窓口（turn/interrupt）で止める。まだ返事が出ていなければ、送った発言も取り下げる（retract）。
+// 順番待ちも取り消す。止まった知らせが来ないときは、少し待ってから通常の窓口（turn/cancel）でも止める
+export async function stop(): Promise<Ok & { restored?: string }> {
+  const queued = queuedTurns.length ? await unqueue() : { ok: true, restored: '' };
   const t = activeTurn;
-  if (!t) return { ok: true };
+  if (!t) return { ok: true, restored: queued.restored };
   if ((t as Recovering).recovering) {
     activeTurn = null;
     if (compactWait) { const done = compactWait; compactWait = null; done('cancelled'); }
     emit('muse:done', { ok: false, cancelled: true, message: '止めました。' });
     emit('muse:idle', {});
-    return { ok: true };
+    return { ok: true, restored: queued.restored };
   }
-  try { await t.interrupt(); } catch { try { await t.cancel(); } catch { /* もう終わっている */ } }
-  return { ok: true };
+  try { await t.interrupt({ retract: true }); } catch { try { await t.cancel(); } catch { /* もう終わっている */ } }
+  setTimeout(() => { if (activeTurn === t) { try { t.cancel(); } catch { /* もう終わっている */ } } }, 8000);
+  return { ok: true, restored: queued.restored };
 }
 
 export function answerApproval(id: string, choiceId: string): Ok {
@@ -503,6 +608,8 @@ function dropLocal(): void {
   museLog = null;
   museImport = null;
   activeTurn = null;
+  queuedTurns = [];
+  queuedBodies.clear();
   if (compactWait) { const done = compactWait; compactWait = null; done('cancelled'); }
   gen += 1;
   approvals.clear();

@@ -294,6 +294,7 @@ function registerIpc(): void {
   // Muse Code の会話（SDK で muse serve を動かす）
   handle('muse:send', (payload) => muse.send(payload));
   handle('muse:stop', () => muse.stop());
+  handle('muse:unqueue', () => muse.unqueue());
   handle('muse:new', () => muse.newChat());
   handle('muse:approval', (id, choiceId) => muse.answerApproval(id, choiceId));
   handle('muse:question', (id, answers) => muse.answerQuestion(id, answers));

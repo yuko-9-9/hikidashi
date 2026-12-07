@@ -569,3 +569,33 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .tab-wrap.drop-before::before, .tab-wrap.drop-after::after { content: ""; position: absolute; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--accent); }
 .tab-wrap.drop-before::before { left: -3px; }
 .tab-wrap.drop-after::after { right: -3px; }
+
+/* ---------- Muse Code：割り込み・あとで送る・直して送り直す・新しい会話 ---------- */
+.compose-note { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--muted); margin: 0 0 6px; }
+.compose-note.edit { color: var(--ink); background: var(--surface-2); border-radius: 8px; padding: 6px 10px; }
+.compose-note span { flex: 1; min-width: 0; }
+.line.me { position: relative; }
+.me-edit { align-self: center; margin-right: 6px; border: 0; background: none; color: var(--muted); font-size: 12px; cursor: pointer; padding: 2px 6px; border-radius: 6px; opacity: 0; }
+.line.me:hover .me-edit, .me-edit:focus-visible { opacity: 1; }
+.me-edit:hover { background: var(--surface-2); color: var(--ink); }
+.me-tag { display: block; font-size: 11px; color: var(--muted); text-align: right; margin-bottom: 1px; }
+.line.me.edited .bubble { opacity: .5; }
+.line.me.queued .bubble { opacity: .7; border: 1px dashed var(--me-ink); }
+.newchat { width: min(640px, 92vw); background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.25); padding: 18px 20px 16px; display: grid; gap: 8px; }
+.newchat h3 { margin: 0; font-size: 16px; }
+.newchat .help { margin: 0; }
+.newchat textarea { width: 100%; resize: vertical; min-height: 110px; font: inherit; font-size: 14px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.newchat .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+/* 添付（画像の小さな絵・ファイルの名前）。入力欄にドラッグしているあいだは枠を出す */
+.composer.drag { outline: 2px dashed var(--accent); outline-offset: -6px; }
+.att-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
+.att { position: relative; display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); }
+.att.image img { width: 56px; height: 56px; object-fit: cover; border-radius: 7px; display: block; }
+.att.file { padding: 4px 26px 4px 8px; font-size: 12.5px; max-width: 260px; }
+.att-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att button { position: absolute; top: -7px; right: -7px; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 12px; line-height: 1; cursor: pointer; }
+.att.file button { top: 50%; right: 4px; transform: translateY(-50%); }
+.me-imgs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.me-imgs img { max-width: 180px; max-height: 140px; border-radius: 8px; display: block; }
+.me-files { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.me-files .att-file { font-size: 12px; padding: 2px 8px; border-radius: 6px; background: rgba(255,255,255,.18); max-width: 240px; }

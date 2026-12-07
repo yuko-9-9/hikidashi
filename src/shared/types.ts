@@ -198,6 +198,7 @@ export interface ConvEntry {
   reason?: string;
   sub?: boolean;
   retracted?: boolean;
+  steered?: boolean;   // 考えている途中に割り込んで足した発言
   cutOff?: boolean;
   tools?: string[];
 }
@@ -208,6 +209,11 @@ export interface RenameResult { ok: boolean; title?: string; message?: string }
 
 // ---------- Muse Code ----------
 export type MuseRole = 'user' | 'muse' | 'tool' | 'notice';
+export type MuseSendMode = 'new' | 'steer' | 'queue' | 'replace';
+// Muse Code への添付：画像（中身を base64 で）か、Mac のファイル（場所だけを渡し、Muse Code が自分で読む）
+export type MuseAttachment =
+  | { kind: 'image'; name: string; mediaType: string; base64: string; width?: number; height?: number }
+  | { kind: 'file'; name: string; path: string };
 export interface MuseItemView {
   id: string;
   role: MuseRole;
@@ -215,6 +221,7 @@ export interface MuseItemView {
   at: string;
   text?: string;
   retracted?: boolean;
+  steered?: boolean;   // 考えている途中に割り込んで足した発言
   sub?: boolean;
   cutOff?: boolean;
   label?: string;
@@ -279,8 +286,11 @@ export interface InvokeMap {
   'history:rename': { args: [id: string, title: string]; ret: RenameResult };
   'history:remove': { args: [id: string]; ret: Ok };
   'history:external': { args: [kind: ConvKind]; ret: ExternalList };
-  'muse:send': { args: [payload: { text: string }]; ret: Ok };
-  'muse:stop': { args: []; ret: Ok };
+  // mode：new（ふつうに送る）・steer（考えている途中に割り込んで足す）・queue（今の返事が終わったら送る）・replace（今の考えを止めて、これで考え直す）
+  'muse:send': { args: [payload: { text: string; mode?: MuseSendMode; attachments?: MuseAttachment[] }]; ret: Ok & { queued?: boolean } };
+  // 止める：今の考えを止め、あとで送る予定のものも取り消す。restored は入力欄に戻す文
+  'muse:stop': { args: []; ret: Ok & { restored?: string } };
+  'muse:unqueue': { args: []; ret: Ok & { restored?: string } };
   'muse:new': { args: []; ret: Ok };
   'muse:approval': { args: [id: string, choiceId: string]; ret: Ok };
   'muse:question': { args: [id: string, answers: QuestionAnswer[]]; ret: Ok };
@@ -328,6 +338,8 @@ export interface EventMap {
   'muse:question-closed': { id: string };
   'muse:done': { ok: boolean; cancelled?: boolean; message?: string };
   'muse:idle': Record<string, never>;
+  // あとで送る予定のメッセージの数（今の返事が終わると、順に送られる）
+  'muse:queue': { count: number };
   'muse:host': { version: string; sdk: string; mismatch: boolean };
   'muse:ended': { message: string };
   'muse:problem': { message: string };
@@ -382,6 +394,8 @@ export interface Desk {
   muse: {
     send: Invoker<'muse:send'>;
     stop: Invoker<'muse:stop'>;
+    unqueue: Invoker<'muse:unqueue'>;
+    onQueue: Listener<'muse:queue'>;
     newChat: Invoker<'muse:new'>;
     answer: Invoker<'muse:approval'>;
     answerQuestion: Invoker<'muse:question'>;
@@ -409,5 +423,7 @@ export interface Desk {
   openExternal: Invoker<'open:external'>;
   openApp: Invoker<'open:app'>;
   icon: Invoker<'icon:get'>;
+  // 画面に落としたファイルの、Mac の中の場所（添付のため）
+  pathOf(file: File): string;
   peek: Invoker<'peek:get'>;
 }

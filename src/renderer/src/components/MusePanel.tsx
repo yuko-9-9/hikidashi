@@ -2,7 +2,8 @@
 // 許可の確認は自動で答えず、Muse Code が出した選択肢をボタンにして選んでもらう。
 import { useEffect, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
-import type { ApprovalView, ConvEntry, ConvLog, MuseItemView, MuseModel, PublicSettings, QuestionAnswer, QuestionSet, SettingsPatch } from '../../../shared/types';
+import type { ApprovalView, ConvEntry, ConvLog, MuseAttachment, MuseItemView, MuseModel, MuseSendMode, PublicSettings, QuestionAnswer, QuestionSet, SettingsPatch } from '../../../shared/types';
+import { museDisplayText } from '../../../shared/muse-text';
 import { autosize, desk, DOW, hm } from '../lib/format';
 import { Markdown } from '../lib/Markdown';
 import { HistoryPanel } from './HistoryPanel';
@@ -12,7 +13,9 @@ import type { TermHandle } from './XTerm';
 
 type Row =
   | { k: 'date'; key: number; text: string }
-  | { k: 'me'; key: number; text: string; at: string; retracted: boolean }
+  // steer：考えている途中に割り込んで足した発言。queued：今の返事が終わったら送る予定。edited：直して送り直す前の発言
+  // body：自分で書いた本文（text は画像の枚数などを足した、記録と同じ形）。images：添付した画像（この画面だけ）、files：添付したファイルの名前
+  | { k: 'me'; key: number; text: string; at: string; retracted: boolean; steer?: boolean; queued?: boolean; edited?: boolean; body?: string; images?: string[]; files?: string[] }
   | { k: 'muse'; key: number; text: string; at: string; sub: boolean; live: boolean; cutOff: boolean }
   | { k: 'tool'; key: number; label: string; detail: string; status: string; reason: string }
   | { k: 'notice'; key: number; text: string }
@@ -20,11 +23,13 @@ type Row =
   | { k: 'approval'; key: number; a: ApprovalView; closed: string | null }
   | { k: 'question'; key: number; q: QuestionSet; closed: string | null }
   | { k: 'histnote'; key: number; text: string };
-interface State { rows: Row[]; ids: Record<string, number>; echoes: { text: string; key: number }[]; seq: number }
+interface State { rows: Row[]; ids: Record<string, number>; echoes: { text: string; key: number; body: string }[]; seq: number }
 type Action =
   | { t: 'reset' }
   | { t: 'replay'; log: ConvLog }
-  | { t: 'echo'; text: string }
+  | { t: 'echo'; text: string; body: string; steer?: boolean; queued?: boolean; images?: string[]; files?: string[] }
+  | { t: 'unqueued' }
+  | { t: 'edited'; key: number }
   | { t: 'echoFailed'; text: string }
   | { t: 'item'; v: MuseItemView | ConvEntry; replay: boolean }
   | { t: 'approval'; a: ApprovalView }
@@ -62,13 +67,15 @@ function item(s: State, v: MuseItemView | ConvEntry, replay: boolean): State {
   const key = id ? s.ids[id] : undefined;
   if (v.role === 'user') {
     if (key != null) return update(s, key, (r) => (r.k === 'me' ? { ...r, retracted: !!v.retracted } : r));
-    // 自分が送った発言が Muse Code から戻ってきたら、出してある吹き出しと結びつける
-    const i = s.echoes.findIndex((e) => e.text === v.text);
+    // 自分が送った発言が Muse Code から戻ってきたら、出してある吹き出しと結びつける（順番待ちだったものは、ここで送られた）
+    // 割り込みの発言は、ファイルの場所などを足した形で戻ってくるので、本文の書き出しでも結びつける
+    const i = s.echoes.findIndex((e) => e.text === v.text || (!!e.body && (v.text || '').startsWith(e.body)));
     if (i >= 0) {
       const echo = s.echoes[i];
-      return { ...s, echoes: s.echoes.filter((_, j) => j !== i), ids: id ? { ...s.ids, [id]: echo.key } : s.ids };
+      const n = { ...s, echoes: s.echoes.filter((_, j) => j !== i), ids: id ? { ...s.ids, [id]: echo.key } : s.ids };
+      return update(n, echo.key, (r) => (r.k === 'me' ? { ...r, queued: false, retracted: !!v.retracted } : r));
     }
-    return push(s, (k) => ({ k: 'me', key: k, text: v.text || '', at: v.at || '', retracted: !!v.retracted }), id); // ここ以外から送られた発言
+    return push(s, (k) => ({ k: 'me', key: k, text: v.text || '', at: v.at || '', retracted: !!v.retracted, steer: !!v.steered }), id); // ここ以外から送られた発言
   }
   if (v.role === 'muse') {
     const live = !replay && v.status === 'inProgress';
@@ -96,9 +103,15 @@ function reducer(s: State, a: Action): State {
       return n;
     }
     case 'echo': {
-      const n = push(s, (k) => ({ k: 'me', key: k, text: a.text, at: new Date().toISOString(), retracted: false }));
-      return { ...n, echoes: [...n.echoes, { text: a.text, key: n.seq }] };
+      const n = push(s, (k) => ({ k: 'me', key: k, text: a.text, body: a.body, at: new Date().toISOString(), retracted: false, steer: !!a.steer, queued: !!a.queued, images: a.images, files: a.files }));
+      return { ...n, echoes: [...n.echoes, { text: a.text, key: n.seq, body: a.body }] };
     }
+    // 順番待ちを取り消した：まだ送られていない吹き出しを消す
+    case 'unqueued': {
+      const gone = new Set(s.rows.filter((r) => r.k === 'me' && r.queued).map((r) => r.key));
+      return { ...s, rows: s.rows.filter((r) => !gone.has(r.key)), echoes: s.echoes.filter((e) => !gone.has(e.key)) };
+    }
+    case 'edited': return update(s, a.key, (r) => (r.k === 'me' ? { ...r, edited: true } : r));
     case 'echoFailed': return { ...s, echoes: s.echoes.filter((e) => e.text !== a.text) };
     case 'item': return item(s, a.v, a.replay);
     case 'approval': return push(s, (k) => ({ k: 'approval', key: k, a: a.a, closed: null }));
@@ -261,6 +274,76 @@ function MuseModelPick({ settings, onPrefs, disabled }: { settings: PublicSettin
   );
 }
 
+// 添付：画像は大きければ縮めて（長い辺2000px・JPEG）base64 に、ほかのファイルは Mac の中の場所だけ
+type Att = MuseAttachment & { url?: string };
+const MAX_EDGE = 2000;
+const blobToBase64 = (b: Blob) => new Promise<string>((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(String(r.result || '').replace(/^data:[^,]*,/, ''));
+  r.onerror = () => reject(r.error);
+  r.readAsDataURL(b);
+});
+async function toAtt(f: File): Promise<Att | null> {
+  if (/^image\/(png|jpeg|gif|webp)$/.test(f.type)) {
+    try {
+      const bmp = await createImageBitmap(f);
+      let w = bmp.width;
+      let h = bmp.height;
+      let blob: Blob = f;
+      let type = f.type;
+      if (f.size > 3 * 1024 * 1024 || Math.max(w, h) > MAX_EDGE) {
+        const k = Math.min(1, MAX_EDGE / Math.max(w, h));
+        w = Math.max(1, Math.round(w * k));
+        h = Math.max(1, Math.round(h * k));
+        const c = new OffscreenCanvas(w, h);
+        c.getContext('2d')?.drawImage(bmp, 0, 0, w, h);
+        blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
+        type = 'image/jpeg';
+      }
+      bmp.close();
+      const base64 = await blobToBase64(blob);
+      return { kind: 'image', name: f.name || '画像', mediaType: type, base64, width: w, height: h, url: `data:${type};base64,${base64}` };
+    } catch { return null; }
+  }
+  const p = desk().pathOf(f);
+  return p ? { kind: 'file', name: f.name || p.split('/').pop() || 'ファイル', path: p } : null;
+}
+
+// 新しい会話：最初に送る内容を書くと、新しい会話を始めてそのまま送る（claude.ai の「新しいチャット」のように）
+function NewChatModal({ open, busy, settings, onPrefs, onClose, onStart }: {
+  open: boolean; busy: boolean; settings: PublicSettings; onPrefs(p: SettingsPatch): Promise<string | null>; onClose(): void; onStart(text: string): void;
+}) {
+  const [t, setT] = useState('');
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    setT('');
+    setTimeout(() => ref.current?.focus(), 0);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+  if (!open) return null;
+  const go = () => { const q = t.trim(); if (q) onStart(q); };
+  return (
+    <div className="memo-bg" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="newchat" role="dialog" aria-modal="true" aria-labelledby="newchat-title">
+        <h3 id="newchat-title">新しい会話</h3>
+        <p className="help">{`最初に送る内容を書くと、新しい会話を始めて Muse Code に送ります。${busy ? 'いま考えている返事は止めます。' : ''}`}</p>
+        <textarea ref={ref} rows={5} value={t} placeholder="何をしますか？（⌘Enterで始める）"
+          onChange={(e) => setT(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); go(); } }} />
+        <div className="row">
+          <MuseModelPick settings={settings} onPrefs={onPrefs} disabled={false} />
+          <span className="spacer" />
+          <button className="btn" type="button" onClick={onClose}>やめる</button>
+          <button className="btn primary" type="button" disabled={!t.trim()} onClick={go}>始める</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function MusePanel({ ref, active, museOn, settings, onShowMe, onPrefs }: {
   ref?: Ref<MuseHandle>;
   active: boolean;
@@ -277,6 +360,15 @@ export function MusePanel({ ref, active, museOn, settings, onShowMe, onPrefs }: 
   const [histOpen, setHistOpen] = useState(false);
   const [view, setViewState] = useState<View>(savedView);
   const [term, setTerm] = useState({ text: '停止中', running: false });
+  // 返事のあとに送る予定の数・止めている途中か・直して送り直す元の発言・新しい会話の画面
+  const [queued, setQueued] = useState(0);
+  const [stopping, setStopping] = useState(false);
+  const [editKey, setEditKey] = useState<number | null>(null);
+  const [newOpen, setNewOpen] = useState(false);
+  const [hint, setHint] = useState('');
+  const [atts, setAtts] = useState<Att[]>([]);
+  const [dragOver, setDragOver] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
   const chatRef = useRef<HTMLDivElement>(null);
   const askRef = useRef<HTMLTextAreaElement>(null);
   const termRef = useRef<TermHandle>(null);
@@ -326,8 +418,11 @@ export function MusePanel({ ref, active, museOn, settings, onShowMe, onPrefs }: 
         if (ok) return;
         dispatch(cancelled ? { t: 'notice', text: message || '止めました。' } : { t: 'err', text: message || '途中で止まりました。' });
       }),
+      m.onQueue(({ count }) => setQueued(count)),
       m.onIdle(() => {
         setBusy(false);
+        setStopping(false);
+        setQueued(0);
         dispatch({ t: 'idle' });
         if (viewRef.current === 'chat') askRef.current?.focus();
       }),
@@ -346,27 +441,99 @@ export function MusePanel({ ref, active, museOn, settings, onShowMe, onPrefs }: 
     return () => { for (const off of offs) off(); };
   }, []);
 
-  const send = async () => {
-    const q = text.trim();
-    if (!q || busy || hist.readonly) return;
-    dispatch({ t: 'echo', text: q });
-    setText('');
-    requestAnimationFrame(() => autosize(askRef.current));
+  // 送る。mode を渡さなければ、返事を待っていないときはふつうに、考えている途中なら割り込む。
+  // 直して送り直すときは、考えている途中なら今の考えを止めてこれで考え直し（replace）、そうでなければふつうに送る
+  const addFiles = async (list: FileList | File[] | null) => {
+    const files = Array.from(list || []);
+    if (!files.length) return;
+    const got = (await Promise.all(files.map(toAtt))).filter((a): a is Att => !!a);
+    if (got.length < files.length) setHint('読めないファイルがあったので、外しました（画像は PNG・JPEG・GIF・WebP）。');
+    setAtts((cur) => [...cur, ...got].slice(0, 16));
+    askRef.current?.focus();
+  };
+  const send = async (how?: MuseSendMode, override?: string) => {
+    const q = (override ?? text).trim();
+    const sendAtts = override == null ? atts : [];
+    if ((!q && !sendAtts.length) || hist.readonly) return;
+    const wasBusy = busyRef.current;
+    let mode: MuseSendMode = how || (wasBusy ? 'steer' : 'new');
+    const fromEdit = override == null ? editKey : null;
+    if (fromEdit != null) mode = wasBusy ? 'replace' : 'new';
+    if (!wasBusy && (mode === 'steer' || mode === 'queue' || mode === 'replace')) mode = 'new';
+    const imgs = sendAtts.filter((a) => a.kind === 'image');
+    const fileNames = sendAtts.filter((a) => a.kind === 'file').map((a) => a.name);
+    dispatch({ t: 'echo', text: museDisplayText(q, imgs.length, fileNames), body: q, steer: mode === 'steer', queued: mode === 'queue', images: imgs.map((a) => a.url || ''), files: fileNames });
+    if (override == null) setAtts([]);
+    if (fromEdit != null) dispatch({ t: 'edited', key: fromEdit });
+    setEditKey(null);
+    setHint('');
+    if (override == null) { setText(''); requestAnimationFrame(() => autosize(askRef.current)); }
     setBusy(true);
-    const r = await desk().muse.send({ text: q });
+    const r = await desk().muse.send({ text: q, mode, attachments: sendAtts.map(({ url: _u, ...a }) => a as MuseAttachment) });
     if (!r.ok) {
-      dispatch({ t: 'echoFailed', text: q });
-      setBusy(false);
+      dispatch({ t: 'echoFailed', text: museDisplayText(q, imgs.length, fileNames) });
+      if (override == null && sendAtts.length) setAtts((cur) => (cur.length ? cur : sendAtts));
+      if (!wasBusy) setBusy(false);
       dispatch({ t: 'err', text: r.message || '送れませんでした。' });
+      if (override == null) setText((cur) => cur || q);
     }
   };
+
+  // 止める：考えを止め、返事のあとに送る予定だったものは入力欄に戻す
+  const stopNow = async () => {
+    setStopping(true);
+    const r = await desk().muse.stop();
+    if (r.restored) {
+      dispatch({ t: 'unqueued' });
+      setText((cur) => (cur ? `${cur}\n\n${r.restored}` : r.restored || ''));
+      setHint('送る予定だったものを、入力欄に戻しました。');
+    }
+    if (!busyRef.current) setStopping(false);
+  };
+  const takeBack = async () => {
+    const r = await desk().muse.unqueue();
+    dispatch({ t: 'unqueued' });
+    if (r.restored) { setText((cur) => (cur ? `${cur}\n\n${r.restored}` : r.restored || '')); setHint('送る予定だったものを、入力欄に戻しました。'); }
+    askRef.current?.focus();
+  };
+  const startEdit = (key: number, body: string) => {
+    setEditKey(key);
+    setText(body);
+    setHint('');
+    setTimeout(() => { const el = askRef.current; if (el) { el.focus(); autosize(el); el.setSelectionRange(el.value.length, el.value.length); } }, 0);
+  };
+
+  // 止めたとき、まだ返事が出ていなければ、送った発言は取り下げられる。入力欄が空なら、その中身を戻して直せるようにする
+  const restoredKeys = useRef(new Set<number>());
+  useEffect(() => {
+    for (const r of st.rows) {
+      if (r.k !== 'me' || !r.retracted || restoredKeys.current.has(r.key)) continue;
+      restoredKeys.current.add(r.key);
+      setText((cur) => {
+        if (cur.trim()) return cur;
+        setHint('止めたので、送った内容を入力欄に戻しました。直して送れます。');
+        return r.text;
+      });
+    }
+  }, [st.rows]);
 
   const reset = async () => {
     await desk().muse.newChat();
     dispatch({ t: 'reset' });
     setHist({ current: '', readonly: false, title: '' });
     setBusy(false);
+    setStopping(false);
+    setQueued(0);
+    setEditKey(null);
+    setHint('');
+    setAtts([]);
     askRef.current?.focus();
+  };
+  // 新しい会話の画面から：新しい会話を始めて、書いた内容をそのまま送る
+  const startNew = async (first: string) => {
+    setNewOpen(false);
+    await reset();
+    await send('new', first);
   };
 
   const pick = async (id: string): Promise<string | null> => {
@@ -405,6 +572,7 @@ export function MusePanel({ ref, active, museOn, settings, onShowMe, onPrefs }: 
 
   // 行を並べる。Muse Code 側の行が続くときは、2つ目から名前とアイコンを省く
   const rows: ReactNode[] = [];
+  const lastMe = [...st.rows].reverse().find((r) => r.k === 'me' && !r.queued)?.key;
   let prevThem = false;
   for (const r of st.rows) {
     const cont = prevThem && isThem(r);
@@ -413,9 +581,22 @@ export function MusePanel({ ref, active, museOn, settings, onShowMe, onPrefs }: 
       case 'date': rows.push(<div key={r.key} className="line-date">{r.text}</div>); break;
       case 'notice': rows.push(<div key={r.key} className="line-notice">{r.text}</div>); break;
       case 'histnote': rows.push(<div key={r.key} className="hist-note">{r.text}</div>); break;
-      case 'me':
-        rows.push(<div key={r.key} className={`line me${r.retracted ? ' retracted' : ''}`}><span className="line-time">{timeOf(r.at)}</span><div className="bubble">{r.text}</div></div>);
+      case 'me': {
+        const canEdit = r.key === lastMe && !r.queued && !r.edited && !hist.readonly;
+        const tag = r.edited ? '直す前' : r.queued ? '返事のあとに送ります' : r.steer ? '割り込み' : r.retracted ? '取り下げました' : '';
+        rows.push(
+          <div key={r.key} className={`line me${r.retracted ? ' retracted' : ''}${r.edited ? ' edited' : ''}${r.queued ? ' queued' : ''}`}>
+            {canEdit && <button className="me-edit" type="button" title="この発言を直して送り直します（添付は付け直してください）" onClick={() => startEdit(r.key, r.body != null ? r.body : r.text)}>直して送り直す</button>}
+            <span className="line-time">{tag ? <span className="me-tag">{tag}</span> : null}{timeOf(r.at)}</span>
+            <div className="bubble">
+              {r.images && r.images.some(Boolean) && <div className="me-imgs">{r.images.filter(Boolean).map((u, i) => <img key={i} src={u} alt={`添付した画像 ${i + 1}`} />)}</div>}
+              {r.files && r.files.length > 0 && <div className="me-files">{r.files.map((f) => <span key={f} className="att-file">{f}</span>)}</div>}
+              {r.body != null ? r.body : r.text}
+            </div>
+          </div>,
+        );
         break;
+      }
       case 'muse':
         rows.push(
           <Them key={r.key} cls={r.sub ? 'sub' : ''} cont={cont} live={r.live}>
@@ -471,6 +652,7 @@ export function MusePanel({ ref, active, museOn, settings, onShowMe, onPrefs }: 
           <button className="seg-btn" type="button" aria-pressed={view === 'chat'} onClick={() => setView('chat')}>会話</button>
           <button className="seg-btn" type="button" aria-pressed={view === 'term'} onClick={() => setView('term')}>端末</button>
         </div>
+        <button className="btn small primary chat-only" type="button" hidden={view !== 'chat'} title="最初に送る内容を書いて、新しい会話を始めます" onClick={() => setNewOpen(true)}>＋ 新しい会話</button>
         <button className="btn small chat-only" type="button" hidden={view !== 'chat'} aria-expanded={histOpen} aria-controls="muse-hist" onClick={() => setHistOpen((o) => !o)}>会話の一覧</button>
         {view === 'chat' && <ConvTitle domId="muse-title" convId={hist.current} title={hist.title} onRenamed={(title) => setHist((h) => ({ ...h, title }))} />}
         <button className="btn primary term-only" type="button" hidden={view !== 'term'} disabled={term.running} onClick={startTerm}>Muse Codeを起動</button>
@@ -490,22 +672,55 @@ export function MusePanel({ ref, active, museOn, settings, onShowMe, onPrefs }: 
           )}
           {rows}
         </div>
-        <div className={`composer${hist.readonly ? ' readonly' : ''}`}>
-          <textarea id="muse-ask" ref={askRef} rows={2} placeholder="Muse Codeに送る（Enterで改行、⌘Enterで送る）" value={text} disabled={hist.readonly}
+        <div className={`composer${hist.readonly ? ' readonly' : ''}${dragOver ? ' drag' : ''}`}
+          onDragOver={(e) => { if (hist.readonly || !e.dataTransfer.types.includes('Files')) return; e.preventDefault(); setDragOver(true); }}
+          onDragLeave={(e) => { if (e.currentTarget === e.target) setDragOver(false); }}
+          onDrop={(e) => { if (hist.readonly) return; e.preventDefault(); setDragOver(false); addFiles(e.dataTransfer.files); }}>
+          {editKey != null && (
+            <div className="compose-note edit">
+              <span>{busy ? '直して送り直します。送ると、今の考えを止めて、この内容で考え直します。' : '直して送り直します。送ると、この内容で送ります（前の発言は「直す前」と出ます）。'}</span>
+              <button className="btn small" type="button" onClick={() => { setEditKey(null); setText(''); }}>やめる</button>
+            </div>
+          )}
+          {queued > 0 && (
+            <div className="compose-note">
+              <span>{`返事のあとに送る予定：${queued}件`}</span>
+              <button className="btn small" type="button" onClick={takeBack}>取り消して入力欄に戻す</button>
+            </div>
+          )}
+          {hint && <div className="compose-note"><span>{hint}</span></div>}
+          {atts.length > 0 && (
+            <div className="att-row" aria-label="添付">
+              {atts.map((a, i) => (
+                <span key={i} className={`att ${a.kind}`} title={a.kind === 'file' ? a.path : a.name}>
+                  {a.kind === 'image' ? <img src={a.url} alt={a.name} /> : <span className="att-file">{a.name}</span>}
+                  <button type="button" aria-label={`${a.name} を外す`} onClick={() => setAtts((cur) => cur.filter((_, j) => j !== i))}>×</button>
+                </span>
+              ))}
+            </div>
+          )}
+          <textarea id="muse-ask" ref={askRef} rows={2} value={text} disabled={hist.readonly}
+            placeholder={busy ? '考えている途中でも書けます（⌘Enterで割り込む・「終わったら送る」で返事のあとに送る）' : 'Muse Codeに送る（Enterで改行、⌘Enterで送る）'}
             onChange={(e) => { setText(e.target.value); autosize(e.target); }}
-            onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } }} />
+            onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } }}
+            onPaste={(e) => { const fs = Array.from(e.clipboardData.files || []); if (fs.length) { e.preventDefault(); addFiles(fs); } }} />
           <div className="row">
+            <input ref={fileRef} type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
+            <button className="btn small" type="button" disabled={hist.readonly} title="画像やファイルを添付します（ここにドラッグ・⌘V で貼り付けても）" onClick={() => fileRef.current?.click()}>添付</button>
             <MuseModelPick settings={settings} onPrefs={onPrefs} disabled={busy} />
             <span className="spacer" />
-            <button className="btn" type="button" onClick={reset}>新しい会話</button>
-            <button className="btn" type="button" hidden={!busy} onClick={() => desk().muse.stop()}>止める</button>
-            <button className="btn primary" id="muse-send" type="button" disabled={busy || hist.readonly} onClick={send}>送る</button>
+            {busy && <button className="btn" type="button" disabled={stopping} title="考えるのを止めます。返事のあとに送る予定のものも取り消して、入力欄に戻します" onClick={stopNow}>{stopping ? '止めています…' : '止める'}</button>}
+            {busy && editKey == null && <button className="btn" type="button" disabled={(!text.trim() && !atts.length) || hist.readonly} title="今の返事が終わったら、続けて送ります" onClick={() => send('queue')}>終わったら送る</button>}
+            {busy
+              ? <button className="btn primary" id="muse-send" type="button" disabled={(!text.trim() && !atts.length) || hist.readonly} title={editKey != null ? '今の考えを止めて、この内容で考え直します' : '考えている途中に、このコメントを足します（止めずに、足した内容も入れて考え続けます）'} onClick={() => send()}>{editKey != null ? '止めて送り直す' : '割り込む'}</button>
+              : <button className="btn primary" id="muse-send" type="button" disabled={hist.readonly} onClick={() => send()}>{editKey != null ? '送り直す' : '送る'}</button>}
           </div>
         </div>
       </div>
       <div className="termwrap" hidden={view !== 'term'}>
         <XTerm id="muse" ref={termRef} onExit={() => setTerm({ text: '停止中', running: false })} />
       </div>
+      <NewChatModal open={newOpen} busy={busy} settings={settings} onPrefs={onPrefs} onClose={() => setNewOpen(false)} onStart={startNew} />
       <HistoryPanel kind="muse" open={histOpen} current={hist.current} onClose={() => setHistOpen(false)} onPick={pick}
         onRemoved={(id) => { if (id === hist.current) reset(); }}
         onRenamed={(id, title) => { if (id === hist.current) setHist((h) => ({ ...h, title })); }} />

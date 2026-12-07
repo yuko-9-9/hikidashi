@@ -1,6 +1,6 @@
 // 画面（renderer）から使える機能だけをここで公開する。画面側からは Node.js を直接触れない。
 // サンドボックスで動くので、electron 以外は読み込まない（型は組み立てのときに消える）。
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { Desk, EventMap, EventName, InvokeMap, SendMap } from '../shared/types';
 
 function invoke<K extends keyof InvokeMap>(channel: K) {
@@ -61,6 +61,8 @@ const desk: Desk = {
   muse: {
     send: invoke('muse:send'),
     stop: invoke('muse:stop'),
+    unqueue: invoke('muse:unqueue'),
+    onQueue: on('muse:queue'),
     newChat: invoke('muse:new'),
     answer: invoke('muse:approval'),
     answerQuestion: invoke('muse:question'),
@@ -101,6 +103,7 @@ const desk: Desk = {
   openExternal: invoke('open:external'),
   openApp: invoke('open:app'),
   icon: invoke('icon:get'),
+  pathOf: (file: File) => { try { return webUtils.getPathForFile(file) || ''; } catch { return ''; } },
   peek: invoke('peek:get'),
 };
 

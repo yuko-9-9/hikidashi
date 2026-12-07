@@ -73,7 +73,7 @@ export const MUSE_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'
 // 個人：claude.ai の画面を開き（無料のアカウントでも使える）、Muse Code を出す。Notion は個人の連携トークンで読む
 function workspace(p: { id: string; name: string; configDir: string; kind: AccountKind }): Profile {
   const work = p.kind === 'work';
-  return { ...p, claude: work ? 'code' : 'web', muse: !work, left: work ? ['chatwork', 'notion', 'slack'] : ['notion'], calendar: work, model: '', effort: '', chat: true, showCal: true, term: true };
+  return { ...p, claude: work ? 'code' : 'web', muse: !work, left: work ? ['chatwork', 'notion', 'slack'] : ['notion'], calendar: work, model: '', effort: '', chat: true, showCal: true, term: true, duet: true, duetUrl: '' };
 }
 const NOTION_PROPS: NotionProps = { assignee: '担当者', status: 'ステータス', done: '完了', due: '対応期日' };
 const NOTION_KEYS = ['notionUserId', 'notionUserName', 'notionSources', 'notionProps'] as const;
@@ -128,6 +128,14 @@ function migrateSecrets(): void {
 }
 
 const RAIL_KEYS: RailKey[] = ['cal', 'cw', 'slack', 'notion'];
+// claude.ai の中の https のページだけ（それ以外は空）
+export function claudeAiUrl(v: unknown): string {
+  const s = typeof v === 'string' ? v.trim().slice(0, 500) : '';
+  try {
+    const u = new URL(s);
+    return u.protocol === 'https:' && (u.hostname === 'claude.ai' || u.hostname.endsWith('.claude.ai')) && !u.username && !u.password ? u.toString() : '';
+  } catch { return ''; }
+}
 const themeOf = (v: unknown): ThemeMode => (v === 'light' || v === 'dark' ? v : 'system');
 const TERM_APPS: TermApp[] = ['auto', 'warp', 'ghostty', 'iterm', 'terminal'];
 export const termAppOf = (v: unknown): TermApp => (TERM_APPS.includes(v as TermApp) ? v as TermApp : 'auto');
@@ -164,6 +172,8 @@ function cleanProfiles(list: unknown): Profile[] | null {
       chat: typeof p.chat === 'boolean' ? p.chat : true,
       showCal: typeof p.showCal === 'boolean' ? p.showCal : true,
       term: typeof p.term === 'boolean' ? p.term : true,
+      duet: typeof p.duet === 'boolean' ? p.duet : true,
+      duetUrl: claudeAiUrl(p.duetUrl),
     });
   }
   if (!out.some((p) => p.id === 'default')) out.unshift(structuredClone(DEFAULTS.profiles[0]));

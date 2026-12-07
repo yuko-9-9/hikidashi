@@ -84,7 +84,7 @@ const desk: Desk = {
   // Mac の「メモ」（一覧・中身・新しいメモ・メモで開く）
   memo: { list: invoke('memo:list'), read: invoke('memo:read'), create: invoke('memo:create'), show: invoke('memo:show') },
   // claude.ai の画面（画面の中の場所を渡すと、そこに claude.ai を出す）
-  web: { show: invoke('web:show'), hide: invoke('web:hide'), nav: invoke('web:nav'), onState: on('web:state'), onNotice: on('web:notice') },
+  web: { show: invoke('web:show'), hide: invoke('web:hide'), nav: invoke('web:nav'), setHome: invoke('web:setHome'), onState: on('web:state'), onNotice: on('web:notice') },
   history: {
     list: invoke('history:list'),
     rename: invoke('history:rename'),

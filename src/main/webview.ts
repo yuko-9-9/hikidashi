@@ -1,5 +1,6 @@
 // claude.ai の画面を開く仕事場の Claude 欄。仕事場ごとに別の保存場所（partition）で claude.ai を開くので、
 // 会社と個人など、別のアカウントのログインが混ざらない。claude.ai 以外のページはこの中では開かず、ブラウザで開く。
+// 画面は key ごと：仕事場の id（claude.ai のタブ）と、<仕事場の id>~duet（Claude Duet のタブ）。保存場所は仕事場ごとなので、ログインは同じ。
 import { BrowserWindow, WebContentsView, session, shell } from 'electron';
 import type { Emit, Ok, WebBounds, WebNav } from '../shared/types';
 
@@ -16,7 +17,10 @@ let shown: string | null = null;
 export function init(send: Emit, win: () => BrowserWindow | null): void { emit = send; getWin = win; }
 
 const safeId = (id: string) => String(id || '').replace(/[^a-z0-9-]/gi, '').slice(0, 40);
-const partitionOf = (id: string) => `persist:web-${safeId(id)}`;
+// key の形：仕事場の id か、それに ~duet を付けたもの
+export const validKey = (key: string): boolean => /^[a-z0-9-]{1,40}(?:~duet)?$/i.test(String(key || ''));
+const profileOfKey = (key: string) => String(key || '').split('~')[0];
+const partitionOf = (key: string) => `persist:web-${safeId(profileOfKey(key))}`;
 export function isClaudeAi(u: string): boolean {
   try {
     const x = new URL(u);
@@ -143,11 +147,11 @@ const clean = (b: WebBounds) => ({
 });
 
 // id の仕事場の claude.ai を、画面の bounds の場所に出す（ほかの仕事場の分は隠す）
-export function show(id: string, bounds: WebBounds): Ok {
+export function show(id: string, bounds: WebBounds, first = HOME): Ok {
   const w = getWin();
-  if (!w || !safeId(id)) return { ok: false, message: '画面がありません。' };
+  if (!w || !validKey(id)) return { ok: false, message: '画面がありません。' };
   let v = views.get(id);
-  if (!v) v = create(id);
+  if (!v) v = create(id, first);
   if (!w.contentView.children.includes(v)) w.contentView.addChildView(v);
   for (const [other, ov] of views) if (other !== id) ov.setVisible(false);
   for (const [other, pv] of popups) if (other !== id) pv.setVisible(false);
@@ -167,15 +171,28 @@ export function show(id: string, bounds: WebBounds): Ok {
   return { ok: true };
 }
 
-export function hide(): Ok {
+// key を渡したときはその画面だけ、無ければ全部を引っ込める（タブが2つある仕事場で、隠したタブが出ている方まで隠さないように）
+export function hide(key?: string): Ok {
+  if (key) {
+    views.get(key)?.setVisible(false);
+    popups.get(key)?.setVisible(false);
+    if (shown === key) shown = null;
+    return { ok: true };
+  }
   for (const v of views.values()) v.setVisible(false);
   for (const v of popups.values()) v.setVisible(false);
   shown = null;
   return { ok: true };
 }
 
-export function nav(id: string, action: WebNav): Ok {
-  if (!safeId(id)) return { ok: false, message: 'その仕事場はありません。' };
+// いま開いているページ（「このページを最初に開く」のため）
+export function currentUrl(key: string): string {
+  const v = views.get(key);
+  return v && !v.webContents.isDestroyed() ? v.webContents.getURL() : '';
+}
+
+export function nav(id: string, action: WebNav, home = HOME): Ok {
+  if (!validKey(id)) return { ok: false, message: 'その仕事場はありません。' };
   // チャットの一覧（履歴）を開くときは、まだ開いていなければそこから開く
   if (!views.has(id) && action === 'recents') { create(id, RECENTS); return { ok: true }; }
   const v = views.get(id);
@@ -184,7 +201,7 @@ export function nav(id: string, action: WebNav): Ok {
   if (action === 'back' && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
   else if (action === 'forward' && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
   else if (action === 'reload') wc.reload();
-  else if (action === 'home') wc.loadURL(HOME);
+  else if (action === 'home') wc.loadURL(home);
   else if (action === 'recents') wc.loadURL(RECENTS);
   else if (action === 'closePopup') { closePopup(id); state(id, v); }
   return { ok: true };
@@ -192,13 +209,15 @@ export function nav(id: string, action: WebNav): Ok {
 
 // 外した仕事場：開いている画面を閉じ、その仕事場の claude.ai のログイン情報（保存場所）も消す
 export async function forget(id: string): Promise<void> {
-  closePopup(id);
-  const v = views.get(id);
-  if (v) {
-    views.delete(id);
-    if (shown === id) shown = null;
-    try { getWin()?.contentView.removeChildView(v); } catch { /* 閉じたあと */ }
-    try { v.webContents.close(); } catch { /* 閉じたあと */ }
+  for (const key of [id, `${id}~duet`]) {
+    closePopup(key);
+    const v = views.get(key);
+    if (v) {
+      views.delete(key);
+      if (shown === key) shown = null;
+      try { getWin()?.contentView.removeChildView(v); } catch { /* 閉じたあと */ }
+      try { v.webContents.close(); } catch { /* 閉じたあと */ }
+    }
   }
   try { await session.fromPartition(partitionOf(id)).clearStorageData(); } catch { /* 消せなくても動く */ }
 }

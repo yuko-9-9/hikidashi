@@ -141,6 +141,14 @@ try {
     assert.strictEqual(store.save({ termDir: '~/dev' }).termDir, '~/dev');
     store.save({ profiles: store.get().profiles.map((p) => ({ ...p, term: false })) });
     assert.strictEqual(store.activeProfile().term, false);
+    // Claude Duet のタブ：前の版の仕事場は出す。最初のページは claude.ai の中だけ
+    assert.strictEqual(store.activeProfile().duet, true);
+    store.save({ profiles: store.get().profiles.map((p) => ({ ...p, duetUrl: 'https://evil.example.com/claude.ai' })) });
+    assert.strictEqual(store.activeProfile().duetUrl, '');
+    store.save({ profiles: store.get().profiles.map((p) => ({ ...p, duetUrl: 'https://claude.ai/duet?x=1' })) });
+    assert.strictEqual(store.activeProfile().duetUrl, 'https://claude.ai/duet?x=1');
+    assert.strictEqual(store.claudeAiUrl('https://user:pw@claude.ai/'), '', 'ユーザー名つきは使わない');
+    assert.strictEqual(store.claudeAiUrl('http://claude.ai/'), '');
   } finally {
     fs.rmSync(tmp2, { recursive: true, force: true });
   }

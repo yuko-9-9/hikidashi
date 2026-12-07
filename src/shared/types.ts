@@ -27,6 +27,8 @@ export interface Profile {
   chat: boolean;    // Claude Code の仕事場で「Claude Code」のタブ（しごと机のチャット欄）を出すか
   showCal: boolean; // 左の欄に「今日の予定」を出すか
   term: boolean;    // 「ターミナル」のタブ（しごと机の中で使うシェル）を出すか
+  duet: boolean;    // 「Claude Duet」のタブ（claude.ai の Claude Duet を、claude.ai のタブとは別に開く）を出すか
+  duetUrl: string;  // 「Claude Duet」のタブで最初に開くページ（claude.ai の中だけ。空なら claude.ai のはじめのページ）
 }
 // 予定の取り込み先のうち、Googleカレンダーの「iCal形式の非公開アドレス」で読むもの（URL は鍵として暗号化して別に持つ）
 export interface IcalSource { id: string; name: string; kind: AccountKind }
@@ -285,9 +287,11 @@ export interface InvokeMap {
   'muse:usage': { args: [opts?: { refresh?: boolean }]; ret: UsageResult };
   'muse:models': { args: []; ret: MuseModelList };
   'muse:applyModel': { args: []; ret: Ok };
-  'web:show': { args: [profileId: string, bounds: WebBounds]; ret: Ok };
-  'web:hide': { args: []; ret: Ok };
-  'web:nav': { args: [profileId: string, action: WebNav]; ret: Ok };
+  // key：仕事場の id（claude.ai のタブ）か、<仕事場の id>~duet（Claude Duet のタブ。ログインは同じ仕事場の claude.ai と同じ）
+  'web:show': { args: [key: string, bounds: WebBounds]; ret: Ok };
+  'web:hide': { args: [key?: string]; ret: Ok };
+  'web:nav': { args: [key: string, action: WebNav]; ret: Ok };
+  'web:setHome': { args: [key: string]; ret: Ok };
   'memo:list': { args: []; ret: MemoList };
   'memo:read': { args: [id: string]; ret: Wrapped<MemoNote> };
   'memo:create': { args: [text: string]; ret: Wrapped<{ id: string }> };
@@ -398,7 +402,7 @@ export interface Desk {
     onNotice: Listener<'muse:notice'>;
   };
   memo: { list: Invoker<'memo:list'>; read: Invoker<'memo:read'>; create: Invoker<'memo:create'>; show: Invoker<'memo:show'> };
-  web: { show: Invoker<'web:show'>; hide: Invoker<'web:hide'>; nav: Invoker<'web:nav'>; onState: Listener<'web:state'>; onNotice: Listener<'web:notice'> };
+  web: { show: Invoker<'web:show'>; hide: Invoker<'web:hide'>; nav: Invoker<'web:nav'>; setHome: Invoker<'web:setHome'>; onState: Listener<'web:state'>; onNotice: Listener<'web:notice'> };
   history: { list: Invoker<'history:list'>; rename: Invoker<'history:rename'>; remove: Invoker<'history:remove'>; external: Invoker<'history:external'> };
   app: { info: Invoker<'app:info'>; relaunch: Invoker<'app:relaunch'>; onChanged: Listener<'app:changed'>; onProblem: Listener<'app:problem'>; onSettings: Listener<'menu:settings'> };
   openExternal: Invoker<'open:external'>;

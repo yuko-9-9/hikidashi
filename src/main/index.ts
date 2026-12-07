@@ -12,6 +12,9 @@ import * as notes from './notes';
 import * as icons from './icons';
 import * as terms from './terms';
 import * as outside from './outside';
+
+// 「Claude Duet」のタブで最初に開くページ（自分で選んでいないとき）。Claude Duet はパソコンでは claude.ai で開く
+const DUET_HOME = 'https://claude.ai/';
 import * as muse from './muse';
 import * as history from './history';
 import * as appinfo from './appinfo';
@@ -306,16 +309,31 @@ function registerIpc(): void {
   handle('memo:show', (id) => notes.show(String(id || '')));
 
   // claude.ai の画面（claude.ai を開く仕事場の Claude 欄）
-  handle('web:show', (profileId, bounds) => {
-    // claude.ai の画面：claude.ai の画面の仕事場は Claude のタブ、Claude Code の仕事場は「claude.ai」のタブ（チャットの履歴を見る）
-    const p = store.profile(String(profileId || ''));
-    if (!p) return { ok: false, message: 'その仕事場はありません。' };
-    return webview.show(p.id, bounds);
+  // key は仕事場の id（claude.ai のタブ）か <仕事場の id>~duet（Claude Duet のタブ。最初は仕事場の duetUrl か claude.ai のはじめのページ）
+  const webKey = (key: string) => {
+    const [pid, slot] = String(key || '').split('~');
+    const p = store.profile(pid);
+    if (!p || (slot && slot !== 'duet')) return null;
+    return { key: slot ? `${p.id}~duet` : p.id, home: slot ? p.duetUrl || DUET_HOME : undefined };
+  };
+  handle('web:show', (key, bounds) => {
+    const k = webKey(key);
+    return k ? webview.show(k.key, bounds, k.home) : { ok: false, message: 'その仕事場はありません。' };
   });
-  handle('web:hide', () => webview.hide());
-  handle('web:nav', (profileId, action) => {
-    const p = store.profile(String(profileId || ''));
-    return p ? webview.nav(p.id, action) : { ok: false, message: 'その仕事場はありません。' };
+  handle('web:hide', (key) => (typeof key === 'string' && key ? webview.hide(key) : webview.hide()));
+  handle('web:nav', (key, action) => {
+    const k = webKey(key);
+    return k ? webview.nav(k.key, action, k.home) : { ok: false, message: 'その仕事場はありません。' };
+  });
+  // 「Claude Duet」のタブ：いま開いているページを、そのタブで最初に開くページにする（claude.ai の中だけ）
+  handle('web:setHome', (key) => {
+    const k = webKey(key);
+    if (!k || !k.key.endsWith('~duet')) return { ok: false, message: 'その仕事場はありません。' };
+    const url = store.claudeAiUrl(webview.currentUrl(k.key));
+    if (!url) return { ok: false, message: 'claude.ai のページを開いているときだけ選べます。' };
+    const pid = k.key.split('~')[0];
+    store.save({ profiles: store.get().profiles.map((p) => (p.id === pid ? { ...p, duetUrl: url } : p)) });
+    return { ok: true };
   });
 
   // しごと机そのもの（今の版・開き直し）

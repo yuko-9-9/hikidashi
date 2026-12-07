@@ -7,7 +7,7 @@ export function newWorkspace(kind: AccountKind, name?: string): Profile {
   const work = kind === 'work';
   return {
     id, name: name || (work ? '会社' : '個人'), configDir: `~/.claude-shigoto-${id}`, kind,
-    claude: work ? 'code' : 'web', muse: !work, left: work ? ['chatwork', 'notion', 'slack'] : ['notion'], calendar: work, model: '', effort: '', chat: true, showCal: true, term: true,
+    claude: work ? 'code' : 'web', muse: !work, left: work ? ['chatwork', 'notion', 'slack'] : ['notion'], calendar: work, model: '', effort: '', chat: true, showCal: true, term: true, duet: true, duetUrl: '',
   };
 }
 

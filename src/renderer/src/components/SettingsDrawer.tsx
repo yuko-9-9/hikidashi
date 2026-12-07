@@ -289,6 +289,10 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
                   </label>
                 )}
                 <label className="ws-check">
+                  <input type="checkbox" checked={p.duet !== false} onChange={(e) => updProfile(p, { duet: e.target.checked })} />
+                  「Claude Duet」のタブを出す（Pro・Max・Ultra のプランで招待されたアカウントだけ使えます）
+                </label>
+                <label className="ws-check">
                   <input type="checkbox" checked={p.term !== false} onChange={(e) => updProfile(p, { term: e.target.checked })} />
                   「ターミナル」のタブ（しごと机の中で使うシェル）を出す
                 </label>

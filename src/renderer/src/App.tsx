@@ -23,11 +23,11 @@ import type { Peek } from './components/PeekModal';
 import { XTerm } from './components/XTerm';
 import type { TermHandle } from './components/XTerm';
 
-type Tab = 'claude' | 'web' | 'muse' | 'shell' | 'login';
+type Tab = 'claude' | 'web' | 'muse' | 'duet' | 'shell' | 'login';
 // その仕事場で出すタブ：Claude Code の仕事場は「Claude Code」（出す設定のとき）と「claude.ai」、claude.ai の画面の仕事場は「claude.ai」。個人は「Muse Code」も
 function tabsOf(p: Profile): Tab[] {
   const chat = p.claude !== 'web' && p.chat !== false;
-  return [...(chat ? ['claude' as Tab] : []), 'web', ...(p.muse ? ['muse' as Tab] : []), ...(p.term !== false ? ['shell' as Tab] : [])];
+  return [...(chat ? ['claude' as Tab] : []), 'web', ...(p.muse ? ['muse' as Tab] : []), ...(p.duet !== false ? ['duet' as Tab] : []), ...(p.term !== false ? ['shell' as Tab] : [])];
 }
 // 仕事場ごとのタブを、この Mac のこの画面に覚えておく（設定ファイルには書かない）
 const TABS_KEY = 'shigoto.tabs';
@@ -35,7 +35,7 @@ function readTabs(): Record<string, Tab> {
   try {
     const j = JSON.parse(localStorage.getItem(TABS_KEY) || '{}');
     const out: Record<string, Tab> = {};
-    if (j && typeof j === 'object') for (const [k, v] of Object.entries(j)) if (v === 'claude' || v === 'web' || v === 'muse' || v === 'shell') out[k] = v;
+    if (j && typeof j === 'object') for (const [k, v] of Object.entries(j)) if (v === 'claude' || v === 'web' || v === 'muse' || v === 'duet' || v === 'shell') out[k] = v;
     return out;
   } catch { return {}; }
 }
@@ -103,7 +103,7 @@ function ThemeSwitch({ mode, onSet }: { mode: ThemeMode; onSet(m: ThemeMode): vo
 }
 
 // タブの説明（マウスを乗せる・キーボードで選ぶと出る）
-const TAB_TIPS: Record<'claude' | 'web' | 'muse' | 'shell', { head: string; points: string[] }> = {
+const TAB_TIPS: Record<'claude' | 'web' | 'muse' | 'duet' | 'shell', { head: string; points: string[] }> = {
   claude: {
     head: 'しごと机のチャット欄（Claude Code）',
     points: [
@@ -126,6 +126,15 @@ const TAB_TIPS: Record<'claude' | 'web' | 'muse' | 'shell', { head: string; poin
       '「会話」（LINE風）と「端末」を切り替えて使える',
       'モデルと考える深さを、会話の下で選べる',
       '個人の仕事場だけに出す（会社の情報は渡さない）',
+    ],
+  },
+  duet: {
+    head: 'Claude Duet（claude.ai の中の、先回りして動く Claude）',
+    points: [
+      'claude.ai の Claude Duet を、「claude.ai」のタブとは別に開いておける',
+      'ログインは同じ仕事場の「claude.ai」のタブと同じ',
+      'Duet の画面で「このページを最初に開く」を押すと、次からそこが開く',
+      '使えるのは Pro・Max・Ultra のプランで招待された人（Team・Enterprise はまだ）',
     ],
   },
   shell: {
@@ -440,6 +449,12 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
                   {tip === 'muse' && <TabTip id="tip-muse" tip={TAB_TIPS.muse} />}
                 </span>
               )}
+              {ws?.duet !== false && (
+                <span className="tab-wrap" onMouseEnter={() => tipOn('duet')} onMouseLeave={tipOff} onFocus={() => tipOn('duet')} onBlur={tipOff}>
+                  <button className="tab" role="tab" id="tab-duet" aria-selected={tab === 'duet'} aria-controls="p-duet" aria-describedby="tip-duet" type="button" onClick={() => { tipOff(); selectTab('duet'); }}>Claude Duet</button>
+                  {tip === 'duet' && <TabTip id="tip-duet" tip={TAB_TIPS.duet} />}
+                </span>
+              )}
               {ws?.term !== false && (
                 <span className="tab-wrap" onMouseEnter={() => tipOn('shell')} onMouseLeave={tipOff} onFocus={() => tipOn('shell')} onBlur={tipOff}>
                   <button className="tab" role="tab" id="tab-shell" aria-selected={tab === 'shell'} aria-controls="p-shell" aria-describedby="tip-shell" type="button" onClick={() => { tipOff(); selectTab('shell'); }}>ターミナル</button>
@@ -453,6 +468,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
               onOpenWeb={() => { if (ws) { desk().web.nav(ws.id, 'recents'); selectTab('web'); } }}
               onWs={async (patch) => applyAndKeep(await save({ profiles: settings.profiles.map((p) => (p.id === settings.activeProfile ? { ...p, ...patch } : p)) }))} />
             {ws && <WebClaudePanel active={tab === 'web'} visible={!drawer && !usageOpen && !resizing && !memoOpen && !tip && !peek} profile={ws} onUseCode={() => useCode(ws)} />}
+            {ws && ws.duet !== false && <WebClaudePanel slot="duet" active={tab === 'duet'} visible={!drawer && !usageOpen && !resizing && !memoOpen && !tip && !peek} profile={ws} onUseCode={() => useCode(ws)} onSaved={() => { desk().settings.get().then(applyAndKeep).catch(() => {}); }} />}
             <MusePanel ref={museRef} active={tab === 'muse' && museOn} museOn={museOn} settings={settings} onShowMe={() => { if (museOn) selectTab('muse'); }}
               onPrefs={async (p) => {
                 applyAndKeep(await save(p));

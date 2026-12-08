@@ -120,6 +120,14 @@ const t = muse._test;
   assert.ok(muse.isModelDenied('model `muse-ember-1.0` does not exist or you lack access [request_id=1]'));
   assert.ok(!muse.isModelDenied('rate limited'));
 }
+// 会話を手放している途中の見分けと、手放し終わるまで待つ（来なければ打ち切る）
+{
+  assert.ok(muse.isLeaveBusy('a session/leave is in progress for this session'));
+  assert.ok(!muse.isLeaveBusy('session not found'));
+  const t0 = Date.now();
+  await muse.waitLeft('no-such-session', 50);
+  assert.ok(Date.now() - t0 < 40, '手放していない会話は待たない');
+}
 // 割り込んだ発言は、そうとわかるように
 {
   const v = muse._test.viewItem({ itemId: 'u1', kind: 'userMessage', text: '足して', steered: true, status: 'completed' });

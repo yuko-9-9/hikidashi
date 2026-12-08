@@ -169,7 +169,13 @@ async function startHost(): Promise<Loose> {
     c = await mod.MuseClient.spawn({ museBin: bin, args: ['serve'], cwd: os.homedir(), env, clientInfo: { name: CLIENT_NAME, version: appVersion } });
   } catch (e) { throw startProblem(e); }
   client = c;
-  try { c.onNotification((n: Loose) => { if (n && n.method === 'usage/changed' && n.params) keepUsage(n.params); }); } catch { /* 古い版 */ }
+  try {
+    c.onNotification((n: Loose) => {
+      if (n && n.method === 'usage/changed' && n.params) keepUsage(n.params);
+      // 会話を手放し終わった（session/leave は受け付けだけで、手放し終わるのはこの知らせのとき）
+      if (n && n.method === 'session/leaveCompleted' && n.params) leftDone(String(n.params.sessionId || ''));
+    });
+  } catch { /* 古い版 */ }
   const info = c.initializeResult && c.initializeResult.serverInfo;
   const ver = (info && info.version) || '';
   emit('muse:host', { version: ver, sdk: SDK_VERSION, mismatch: !!ver && minor(ver) !== minor(SDK_VERSION) });
@@ -663,12 +669,36 @@ function dropLocal(): void {
   approvals.clear();
   askedInputs.clear();
 }
+// 手放している途中の会話（session/leave を送って、手放し終わる知らせを待っているもの）。
+// 手放し終わる前に同じ会話を開き直すと「a session/leave is in progress」と断られるので、開く前に待つ
+const leaving = new Map<string, { done: Promise<void>; resolve: () => void }>();
+function leftDone(sid: string): void {
+  const w = leaving.get(sid);
+  if (w) { leaving.delete(sid); w.resolve(); }
+}
+function markLeaving(sid: string): void {
+  if (!sid || leaving.has(sid)) return;
+  let resolve: () => void = () => {};
+  const done = new Promise<void>((r) => { resolve = r; });
+  leaving.set(sid, { done, resolve });
+  setTimeout(() => leftDone(sid), 15000); // 知らせが来なくても、15秒で待つのをやめる
+}
+export async function waitLeft(sid: string, ms = 15000): Promise<void> {
+  const w = leaving.get(sid);
+  if (!w) return;
+  await Promise.race([w.done, new Promise<void>((r) => setTimeout(r, ms))]);
+}
+export const isLeaveBusy = (m: unknown): boolean => /session\/leave is in progress/i.test(String(m || ''));
 async function dropSession(): Promise<void> {
   const s = session;
   const t = activeTurn;
   dropLocal();
   if (t) { try { await t.interrupt(); } catch { /* もう終わっている */ } }
-  if (s) { try { await s.leave(); } catch { /* 対応していない版など */ } }
+  if (s) {
+    const sid = String(s.sessionId || '');
+    markLeaving(sid);
+    try { await s.leave(); } catch { leftDone(sid); /* 対応していない版など */ }
+  }
 }
 export async function newChat(): Promise<Ok> { await dropSession(); return { ok: true }; }
 
@@ -702,14 +732,23 @@ export async function externalSessions(): Promise<ExternalList> {
 async function resumeInto(sessionId: string, withItems: boolean): Promise<Loose> {
   await dropSession();
   const c = client || await startHost();
+  // 手放している途中なら、手放し終わるのを待ってから開く。それでも「手放している途中」と断られたら、少し待って開き直す
+  await waitLeft(sessionId);
   const g = ++gen;
-  const s = await c.resumeSession({
+  const open = () => c.resumeSession({
     sessionId,
     excludeItems: !withItems,
     ...(withItems ? { history: 'inline' } : {}),
     onApproval: approvalHandler(g),
     onApprovalError: () => { if (g === gen) emit('muse:problem', { message: '許可の返事を Muse Code に送れませんでした。' }); },
   });
+  let s: Loose = null;
+  for (let i = 0; ; i++) {
+    try { s = await open(); break; } catch (e) {
+      if (i >= 4 || !isLeaveBusy(msgOf(e)) || g !== gen) throw e;
+      await new Promise((r) => setTimeout(r, 600 * (i + 1)));
+    }
+  }
   if (g !== gen) throw problem('busy', '別の会話を開いている途中でした。もう一度選んでください。');
   session = s;
   sessionResumed = true;
@@ -752,6 +791,8 @@ export async function openConversation(id: string): Promise<OpenResult> {
   const log = history.get(id);
   if (!log || log.kind !== 'muse') return { ok: false, message: 'この会話は見つかりません。' };
   if (!log.sessionId) return { ok: true, log, readonly: true, note: 'この会話は続きから話せません（Muse Code の記録がありません）。' };
+  // いま開いている会話をもう一度選んだときは、手放さずにそのまま使う（手放してすぐ開き直すと断られる）
+  if (session && session.sessionId === log.sessionId) { museLog = log.id; return { ok: true, log, readonly: false }; }
   try {
     await resumeInto(log.sessionId, false); // 表示はこちらの記録を使う
     sessionRoot = log.root || '';

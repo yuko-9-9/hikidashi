@@ -307,12 +307,18 @@ const EXPIRED_RE = /encrypted_content[\s\S]*expired|expired[\s\S]*encrypted_cont
 const EXPIRED_MSG = 'Muse Code 側で、前の続きに使う情報の期限が切れていて送れませんでした（時間がたった会話で起きます）。「新しい会話」で始めてください（この会話は一覧に残っています）。';
 function isExpired(err: Loose, reason?: string): boolean { return EXPIRED_RE.test(`${(err && err.message) || ''} ${reason || ''}`); }
 
+export const isModelDenied = (m: unknown): boolean => /does not exist or you (?:lack|do not have) access|lack access to (?:the )?model|model_not_found/i.test(String(m || ''));
 function turnErrorMessage(err: Loose, reason?: string): string {
   if (!err) return reason ? `途中で止まりました（${clip(reason, 200)}）。` : '途中で止まりました。';
   if (err.kind === 'authRequired') return 'Muse Code にログインしていません。上の「端末」に切り替えて Muse Code を起動し、ログインしてから送り直してください。';
   if (err.kind === 'stepLimit') return '手順が長くなりすぎたので止まりました。続けるなら「続けて」と送ってください。';
   if (err.quota) return 'Muse Code の利用上限に達しました。時間をおいて送ってください。';
   if (isExpired(err, reason)) return EXPIRED_MSG;
+  if (isModelDenied(err.message)) {
+    modelApplied = ''; // 次に送るときに選び直す
+    const label = (modelRows.find((m) => m.modelId === settings().museModel) || {}).displayLabel || settings().museModel || '今のモデル';
+    return `選んだモデル（${clip(label, 40)}）で呼べませんでした。Muse Code の契約でこのモデルが使えないか、接続先の指定が合っていません。下の「モデル」を「既定」に戻すと送れます。（${clip(err.message, 160)}）`;
+  }
   return `途中で止まりました：${clip(err.message, 300)}`;
 }
 
@@ -787,12 +793,25 @@ function toModel(m: Loose): MuseModel {
   };
 }
 
+// モデルの一覧（catalog）の接続先。一覧の行に接続先（providerId・profileId）が書かれていないときは、一覧全体のものを使う。
+// profileId を空（null）で送ると「プロファイルなし」になり、契約のプロファイルを通らないので「そのモデルは無いか、使う権限がない」と断られる
+let catalog: { providerId: string; profileId: string | null } = { providerId: '', profileId: null };
+function keepCatalog(r: Loose): void {
+  modelRows = Array.isArray(r && r.models) ? r.models : [];
+  catalog = { providerId: String((r && r.providerId) || ''), profileId: (r && typeof r.profileId === 'string' && r.profileId) ? r.profileId : null };
+}
+export function selectionOf(row: Loose, cat: { providerId: string; profileId: string | null }): Loose {
+  const providerId = String((row && row.providerId) || cat.providerId || '');
+  const profileId = (row && typeof row.profileId === 'string' && row.profileId) ? row.profileId : cat.profileId;
+  return { modelId: String(row.modelId), ...(providerId ? { providerId } : {}), profileId: profileId || null, ...(row.displayLabel ? { displayLabel: String(row.displayLabel) } : {}) };
+}
+
 // Muse Code で選べるモデル。会話があれば、その会話の今のモデルに印が付く（モデルは呼ばないので利用枠は使わない）
 export async function models(): Promise<MuseModelList> {
   try {
     const c = client || await startHost();
     const r = await c.listModels(session ? { sessionId: session.sessionId } : {});
-    modelRows = Array.isArray(r && r.models) ? r.models : [];
+    keepCatalog(r);
     return { ok: true, models: modelRows.map(toModel).filter((m) => m.id) };
   } catch (e) {
     return { ok: false, models: [], message: (e as MuseProblem)?.userMessage || `Muse Code のモデルの一覧を読めませんでした：${clip(msgOf(e), 200)}` };
@@ -813,22 +832,19 @@ async function ensureModel(s: Loose, force = false): Promise<void> {
   const want = settings().museModel || '';
   // 考える深さを選んでいるときは、そのモデルで選べるかを確かめるために一覧を読んでおく
   if (client && !want && !force && settings().museEffort && !modelRows.length) {
-    try { const r = await client.listModels({ sessionId: s.sessionId }); modelRows = Array.isArray(r && r.models) ? r.models : []; } catch { /* 読めなければ深さは付けない */ }
+    try { keepCatalog(await client.listModels({ sessionId: s.sessionId })); } catch { /* 読めなければ深さは付けない */ }
   }
   if (!client || (!want && !force)) return;
   const key = `${s.sessionId}|${want}`;
   if (!force && modelApplied === key) return;
-  const r = await client.listModels({ sessionId: s.sessionId });
-  modelRows = Array.isArray(r && r.models) ? r.models : [];
+  keepCatalog(await client.listModels({ sessionId: s.sessionId }));
   const target = want ? modelRows.find((m) => m.modelId === want) : modelRows.find((m) => m.isDefault);
   if (!target) {
     if (want) throw problem('model', `選んだモデル（${want}）が、今の Muse Code の一覧にありません。モデルを選び直してください。`);
     return;
   }
-  const active = modelRows.find((m) => m.isActive);
-  if (!active || active.modelId !== target.modelId) {
-    await s.setModel({ modelId: target.modelId, providerId: target.providerId, profileId: target.profileId ?? null, displayLabel: target.displayLabel });
-  }
+  // 同じモデルでも、前に接続先なしで選んでいたことがあるので、毎回選び直す（呼ぶだけで利用枠は使わない）
+  await s.setModel(selectionOf(target, catalog));
   modelApplied = key;
 }
 

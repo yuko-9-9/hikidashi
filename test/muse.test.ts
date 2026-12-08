@@ -108,6 +108,18 @@ const t = muse._test;
   assert.strictEqual(t.effortFor([row, other], '', 'low'), '', 'モデルが既定のときは、今のモデル（muse-lite）で確かめる');
   assert.strictEqual(t.effortFor([], '', 'low'), '', '一覧が無ければ付けない');
 }
+// モデルを選ぶとき：行に接続先が無ければ、一覧全体の接続先を使う（プロファイルを落とすと「使う権限がない」と断られる）
+{
+  const cat = { providerId: 'meta', profileId: 'subscription' };
+  assert.deepStrictEqual(muse.selectionOf({ modelId: 'muse-ember-1.0', providerId: '', profileId: null, displayLabel: 'Muse Ember' }, cat),
+    { modelId: 'muse-ember-1.0', providerId: 'meta', profileId: 'subscription', displayLabel: 'Muse Ember' });
+  assert.deepStrictEqual(muse.selectionOf({ modelId: 'x', providerId: 'other', profileId: 'p2', displayLabel: '' }, cat),
+    { modelId: 'x', providerId: 'other', profileId: 'p2' }, '行に書いてあればそれを使う');
+  assert.deepStrictEqual(muse.selectionOf({ modelId: 'x', providerId: 'meta', profileId: null }, { providerId: 'meta', profileId: null }),
+    { modelId: 'x', providerId: 'meta', profileId: null });
+  assert.ok(muse.isModelDenied('model `muse-ember-1.0` does not exist or you lack access [request_id=1]'));
+  assert.ok(!muse.isModelDenied('rate limited'));
+}
 // 割り込んだ発言は、そうとわかるように
 {
   const v = muse._test.viewItem({ itemId: 'u1', kind: 'userMessage', text: '足して', steered: true, status: 'completed' });

@@ -229,7 +229,8 @@ export interface MuseItemView {
   reason?: string;
 }
 // Muse Code で選べるモデル（`model/list`）。efforts：そのモデルで選べる考える深さ（わからないときは空）
-export interface MuseModel { id: string; label: string; description: string; isDefault: boolean; isActive: boolean; efforts: { tier: string; description: string }[]; defaultEffort: string }
+// denied：このしごと机で呼んでみて断られたモデル（開き直すまで覚えておく）
+export interface MuseModel { id: string; label: string; description: string; isDefault: boolean; isActive: boolean; efforts: { tier: string; description: string }[]; defaultEffort: string; denied?: boolean }
 export interface MuseModelList { ok: boolean; message?: string; models: MuseModel[] }
 export interface ApprovalChoiceView { id: string; label: string; raw: string; approve: boolean; preview: string }
 export interface ApprovalView {
@@ -344,6 +345,8 @@ export interface EventMap {
   'muse:ended': { message: string };
   'muse:problem': { message: string };
   'muse:notice': { message: string };
+  // 選んだモデルが断られたので、既定のモデルに戻した（画面は設定を読み直す）
+  'muse:modelReset': { model: string };
   'app:changed': CodeChange;
   'app:problem': Ok;
   'menu:settings': Record<string, never>;
@@ -415,6 +418,7 @@ export interface Desk {
     onEnded: Listener<'muse:ended'>;
     onProblem: Listener<'muse:problem'>;
     onNotice: Listener<'muse:notice'>;
+    onModelReset: Listener<'muse:modelReset'>;
   };
   memo: { list: Invoker<'memo:list'>; read: Invoker<'memo:read'>; create: Invoker<'memo:create'>; show: Invoker<'memo:show'> };
   web: { show: Invoker<'web:show'>; hide: Invoker<'web:hide'>; nav: Invoker<'web:nav'>; setHome: Invoker<'web:setHome'>; onState: Listener<'web:state'>; onNotice: Listener<'web:notice'> };

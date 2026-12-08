@@ -82,6 +82,7 @@ const desk: Desk = {
     onEnded: on('muse:ended'),
     onProblem: on('muse:problem'),
     onNotice: on('muse:notice'),
+    onModelReset: on('muse:modelReset'),
   },
   // Mac の「メモ」（一覧・中身・新しいメモ・メモで開く）
   memo: { list: invoke('memo:list'), read: invoke('memo:read'), create: invoke('memo:create'), show: invoke('memo:show') },

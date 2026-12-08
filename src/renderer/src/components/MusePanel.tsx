@@ -243,6 +243,8 @@ function MuseModelPick({ settings, onPrefs, disabled }: { settings: PublicSettin
     if (r.ok) { setModels(r.models); setNote(''); } else setNote(r.message || 'モデルの一覧を読めませんでした。');
   };
   useEffect(() => desk().muse.onHost(() => { load(); }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // モデルが断られて既定に戻ったら、一覧を読み直す（断られたモデルに印が付く）
+  useEffect(() => desk().muse.onModelReset(() => { load(); }), []); // eslint-disable-line react-hooks/exhaustive-deps
   const want = settings.museModel || '';
   const def = models?.find((m) => m.isDefault);
   const cur = models ? (want ? models.find((m) => m.id === want) : def || models.find((m) => m.isActive)) : undefined;
@@ -255,7 +257,7 @@ function MuseModelPick({ settings, onPrefs, disabled }: { settings: PublicSettin
         <select aria-label="Muse Code のモデル" value={want} disabled={disabled} onFocus={first} onMouseDown={first} title={cur?.description || ''}
           onChange={async (e) => setNote((await onPrefs({ museModel: e.target.value, museEffort: '' })) || '')}>
           <option value="">{`既定${def ? `（${def.label}）` : ''}`}</option>
-          {(models || []).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+          {(models || []).map((m) => <option key={m.id} value={m.id} disabled={m.denied}>{m.denied ? `${m.label}（呼べませんでした）` : m.label}</option>)}
           {want && !(models || []).some((m) => m.id === want) && <option value={want}>{want}</option>}
         </select>
       </label>
@@ -419,6 +421,8 @@ export function MusePanel({ ref, active, museOn, settings, onShowMe, onPrefs }: 
         dispatch(cancelled ? { t: 'notice', text: message || '止めました。' } : { t: 'err', text: message || '途中で止まりました。' });
       }),
       m.onQueue(({ count }) => setQueued(count)),
+      // 選んだモデルが断られて既定に戻ったら、画面の設定もそろえる
+      m.onModelReset(() => { onPrefs({ museModel: '' }); }),
       m.onIdle(() => {
         setBusy(false);
         setStopping(false);

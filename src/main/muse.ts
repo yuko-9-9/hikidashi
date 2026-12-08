@@ -16,7 +16,7 @@ import type {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Loose = any;
 type MuseSdk = typeof import('@muse-code/sdk');
-interface MuseStore { get(): Settings }
+interface MuseStore { get(): Settings; save?(patch: { museModel?: string }): unknown }
 interface MuseProblem extends Error { code?: string; userMessage?: string }
 
 // package.json の @muse-code/sdk と揃える。SDK は Muse Code 本体と同じ版どうしで使う前提
@@ -56,10 +56,16 @@ let modelRows: Loose[] = [];
 let modelApplied = '';
 
 let usageFile = '';  // 最後に届いた使用状況を、しごと机を閉じても覚えておく（userData/muse-usage.json）
+// モデルの一覧と、断られたモデルの控え（しごと机のフォルダの out/diag。git には入らない。原因を調べるため。鍵などは書かない）
+let diagFile = '';
+const deniedModels = new Set<string>();
+let lastSelection: Loose = null;
+let lastDenied: Loose = null;
 
-export function init(send: Emit, settingsStore: MuseStore, helpers: { expandHome?: (p: string) => string; appVersion?: string; dataDir?: string } = {}): void {
+export function init(send: Emit, settingsStore: MuseStore, helpers: { expandHome?: (p: string) => string; appVersion?: string; dataDir?: string; diagDir?: string } = {}): void {
   emit = send;
   store = settingsStore;
+  if (helpers.diagDir) diagFile = path.join(helpers.diagDir, 'muse-models.json');
   if (helpers.expandHome) expandHome = helpers.expandHome;
   if (helpers.appVersion) appVersion = helpers.appVersion;
   if (helpers.dataDir) {
@@ -486,6 +492,13 @@ async function startTurn(s: Loose, prep: Prepared, retried: boolean, ifBusy?: 'q
     }
     if (o && o.kind === 'completed') {
       const p = o.params || {};
+      // 選んだモデルが断られたら、1回だけ既定のモデルに戻して送り直す
+      if (p.terminal === 'failed' && !retried && s === session && settings().museModel && isModelDenied(`${(p.error && p.error.message) || ''} ${p.reason || ''}`)) {
+        const hold: Recovering = { recovering: true };
+        activeTurn = hold;
+        fallbackModel(s, prep, hold, `${(p.error && p.error.message) || ''} ${p.reason || ''}`);
+        return;
+      }
       if (p.terminal === 'failed' && !retried && s === session && isExpired(p.error, p.reason)) {
         const hold: Recovering = { recovering: true };
         activeTurn = hold;
@@ -498,6 +511,12 @@ async function startTurn(s: Loose, prep: Prepared, retried: boolean, ifBusy?: 'q
     } else if (o && o.kind === 'unqueued') emit('muse:done', { ok: false, cancelled: true, message: '送るのを取り消しました。' });
   }, (e: unknown) => {
     if (activeTurn !== t) return;
+    if (!retried && s === session && settings().museModel && isModelDenied(msgOf(e))) {
+      const hold: Recovering = { recovering: true };
+      activeTurn = hold;
+      fallbackModel(s, prep, hold, msgOf(e));
+      return;
+    }
     // 期限切れが、終わりの知らせではなくエラーとして届いたときも、同じく1回だけ要約して送り直す
     if (!retried && s === session && isExpired({ message: msgOf(e) })) {
       const hold: Recovering = { recovering: true };
@@ -543,6 +562,29 @@ async function recover(s: Loose, prep: Prepared, hold: Recovering): Promise<void
   } catch { compactWait = null; outcome = 'failed'; }
   if (activeTurn !== hold || s !== session) return;
   if (outcome !== 'compacted') { end(EXPIRED_MSG); return; }
+  const r = await startTurn(s, prep, true);
+  if (!r.ok && activeTurn === hold) end(r.message || '送り直せませんでした。');
+}
+
+// 選んだモデルが「無いか、使う権限がない」と断られたとき：そのモデルを覚えて、設定を既定のモデルに戻し、同じ内容を送り直す
+async function fallbackModel(s: Loose, prep: Prepared, hold: Recovering, why: string): Promise<void> {
+  const end = (message: string) => {
+    if (activeTurn !== hold) return;
+    activeTurn = null;
+    emit('muse:done', { ok: false, message });
+    emit('muse:idle', {});
+  };
+  const want = settings().museModel || '';
+  const label = (modelRows.find((m) => m.modelId === want) || {}).displayLabel || want;
+  deniedModels.add(want);
+  lastDenied = { at: new Date().toISOString(), modelId: want, selection: lastSelection, error: clip(why, 300) };
+  writeDiag();
+  try { store?.save?.({ museModel: '' }); } catch { /* 戻せなくても送り直しは試す */ }
+  modelApplied = '';
+  emit('muse:modelReset', { model: want });
+  emit('muse:notice', { message: `選んだモデル（${clip(label, 40)}）は、この Muse Code では呼べませんでした。既定のモデルに戻して送り直します…` });
+  try { await ensureModel(s, true); } catch (e) { end((e as MuseProblem).userMessage || `既定のモデルに戻せませんでした：${clip(msgOf(e), 200)}`); return; }
+  if (activeTurn !== hold || s !== session) return;
   const r = await startTurn(s, prep, true);
   if (!r.ok && activeTurn === hold) end(r.message || '送り直せませんでした。');
 }
@@ -790,6 +832,7 @@ function toModel(m: Loose): MuseModel {
     isActive: !!(m && m.isActive),
     efforts: tiers.map((t: string) => ({ tier: t, description: desc.get(t) || '' })),
     defaultEffort: String((m && m.defaultReasoningEffort) || ''),
+    ...(deniedModels.has(String((m && m.modelId) || '')) ? { denied: true } : {}),
   };
 }
 
@@ -799,6 +842,15 @@ let catalog: { providerId: string; profileId: string | null } = { providerId: ''
 function keepCatalog(r: Loose): void {
   modelRows = Array.isArray(r && r.models) ? r.models : [];
   catalog = { providerId: String((r && r.providerId) || ''), profileId: (r && typeof r.profileId === 'string' && r.profileId) ? r.profileId : null };
+  catalogSource = String((r && r.source) || '');
+  writeDiag();
+}
+let catalogSource = '';
+function writeDiag(): void {
+  if (!diagFile) return;
+  const rows = modelRows.map((m) => ({ modelId: m.modelId, displayLabel: m.displayLabel, providerId: m.providerId, profileId: m.profileId, isDefault: !!m.isDefault, isActive: !!m.isActive }));
+  const out = { at: new Date().toISOString(), sdk: SDK_VERSION, source: catalogSource, providerId: catalog.providerId, profileId: catalog.profileId, rows, lastSelection, denied: [...deniedModels], lastDenied };
+  try { fs.mkdirSync(path.dirname(diagFile), { recursive: true }); fs.writeFileSync(diagFile, JSON.stringify(out, null, 2)); } catch { /* 書けなくても続ける */ }
 }
 export function selectionOf(row: Loose, cat: { providerId: string; profileId: string | null }): Loose {
   const providerId = String((row && row.providerId) || cat.providerId || '');
@@ -844,8 +896,10 @@ async function ensureModel(s: Loose, force = false): Promise<void> {
     return;
   }
   // 同じモデルでも、前に接続先なしで選んでいたことがあるので、毎回選び直す（呼ぶだけで利用枠は使わない）
-  await s.setModel(selectionOf(target, catalog));
+  lastSelection = selectionOf(target, catalog);
+  await s.setModel(lastSelection);
   modelApplied = key;
+  writeDiag();
 }
 
 // 設定でモデルを選び直したとき：返事を待っていなければ、今の会話にもすぐ合わせる（既定に戻したときは既定のモデルに）

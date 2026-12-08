@@ -365,7 +365,7 @@ app.whenReady().then(() => {
   claude.init(send, store);
   terms.init(send, store);
   webview.init(send, () => win);
-  muse.init(send, store, { expandHome: claude.expandHome, appVersion: app.getVersion(), dataDir: app.getPath('userData') });
+  muse.init(send, store, { expandHome: claude.expandHome, appVersion: app.getVersion(), dataDir: app.getPath('userData'), diagDir: path.join(appinfo.ROOT, 'out', 'diag') });
   registerIpc();
   createWindow();
   // デスクトップのアイコンから開いたとき、最新のコードを組み立てられなかったら、そのことを画面に出す

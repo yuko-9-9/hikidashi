@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import * as history from './history';
-import { museDisplayText } from '../shared/muse-text';
+import { answerLines, answerText, museDisplayText } from '../shared/muse-text';
 import type { Settings } from './store';
 import type {
   ApprovalView, ConvEntry, ConvLog, Emit, ExternalList, MuseAttachment, MuseItemView, MuseModel, MuseModelList, MuseSendMode, Ok, OpenResult, QuestionAnswer, UsageResult, UsageRow,
@@ -46,6 +46,8 @@ let museImport: { title: string; entries: ConvEntry[] } | null = null;  // Muse 
 const museInfo = new Map<string, string>(); // sessionId -> title（一覧に出した Muse Code 側の会話）
 const approvals = new Map<string, { resolve: (v: { choiceId: string }) => void; gen: number }>();
 const askedInputs = new Set<string>();
+// 出した質問の中身（答えたとき、何を選んだかを会話の記録に残すため）
+const askedSets = new Map<string, { id: string; header: string; question: string }[]>();
 // 要約（compaction）が終わるのを待っているとき、その結果を渡す
 let compactWait: ((outcome: string) => void) | null = null;
 // 送り直しのあいだ activeTurn に入れておく目印（idle を出さない・ほかから送らせない）
@@ -383,6 +385,7 @@ function offerQuestions(s: Loose): void {
   for (const q of s.fold.pendingUserInputs()) {
     if (askedInputs.has(q.userInputId)) continue;
     askedInputs.add(q.userInputId);
+    askedSets.set(String(q.userInputId), (q.questions || []).map((x: Loose) => ({ id: String(x.id), header: String(x.header || ''), question: String(x.question || '') })));
     emit('muse:question', {
       id: q.userInputId,
       questions: (q.questions || []).map((x: Loose) => ({
@@ -648,7 +651,14 @@ export async function answerQuestion(id: string, answers: QuestionAnswer[]): Pro
     if (a && a.note) out.note = String(a.note);
     return out;
   });
-  try { await session.answerUserInput(String(id), clean); return { ok: true }; } catch (e) {
+  try {
+    await session.answerUserInput(String(id), clean);
+    // 何を選んだか・何と書いたかを、会話の記録に残す（開き直したときも見えるように）
+    const lines = answerLines(askedSets.get(String(id)) || [], clean);
+    if (museLog && lines.length) history.upsert(museLog, { id: `answer:${id}`, role: 'user', text: answerText(lines), at: new Date().toISOString() });
+    askedSets.delete(String(id));
+    return { ok: true };
+  } catch (e) {
     return { ok: false, message: `答えを送れませんでした：${clip(msgOf(e), 200)}` };
   }
 }
@@ -668,6 +678,7 @@ function dropLocal(): void {
   gen += 1;
   approvals.clear();
   askedInputs.clear();
+  askedSets.clear();
 }
 // 手放している途中の会話（session/leave を送って、手放し終わる知らせを待っているもの）。
 // 手放し終わる前に同じ会話を開き直すと「a session/leave is in progress」と断られるので、開く前に待つ

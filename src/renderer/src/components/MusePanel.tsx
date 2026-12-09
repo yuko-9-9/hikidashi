@@ -1,9 +1,10 @@
 // Muse Code 欄：会話（LINE風に、左が Muse Code・右が自分）と、端末を切り替えて使う。
 // 許可の確認は自動で答えず、Muse Code が出した選択肢をボタンにして選んでもらう。
-import { useEffect, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
 import type { ApprovalView, ConvEntry, ConvLog, MuseAttachment, MuseItemView, MuseModel, MuseSendMode, PublicSettings, QuestionAnswer, QuestionSet, SettingsPatch } from '../../../shared/types';
-import { museDisplayText } from '../../../shared/muse-text';
+import { answerLines, museDisplayText } from '../../../shared/muse-text';
+import type { AnswerLine } from '../../../shared/muse-text';
 import { autosize, desk, DOW, hm } from '../lib/format';
 import { Markdown } from '../lib/Markdown';
 import { HistoryPanel } from './HistoryPanel';
@@ -21,7 +22,8 @@ type Row =
   | { k: 'notice'; key: number; text: string }
   | { k: 'err'; key: number; text: string }
   | { k: 'approval'; key: number; a: ApprovalView; closed: string | null }
-  | { k: 'question'; key: number; q: QuestionSet; closed: string | null }
+  // answered：答えた中身（何を選んだか・何と書いたか）
+  | { k: 'question'; key: number; q: QuestionSet; closed: string | null; answered?: AnswerLine[] }
   | { k: 'histnote'; key: number; text: string };
 interface State { rows: Row[]; ids: Record<string, number>; echoes: { text: string; key: number; body: string }[]; seq: number }
 type Action =
@@ -35,7 +37,7 @@ type Action =
   | { t: 'approval'; a: ApprovalView }
   | { t: 'approvalClosed'; id: string; text: string; onlyOpen?: boolean }
   | { t: 'question'; q: QuestionSet }
-  | { t: 'questionClosed'; id: string; text: string; onlyOpen?: boolean }
+  | { t: 'questionClosed'; id: string; text: string; onlyOpen?: boolean; answered?: AnswerLine[] }
   | { t: 'notice'; text: string }
   | { t: 'err'; text: string }
   | { t: 'histnote'; text: string }
@@ -119,7 +121,7 @@ function reducer(s: State, a: Action): State {
       return { ...s, rows: s.rows.map((r) => (r.k === 'approval' && r.a.id === a.id && (!a.onlyOpen || r.closed == null) ? { ...r, closed: a.text } : r)) };
     case 'question': return push(s, (k) => ({ k: 'question', key: k, q: a.q, closed: null }));
     case 'questionClosed':
-      return { ...s, rows: s.rows.map((r) => (r.k === 'question' && r.q.id === a.id && (!a.onlyOpen || r.closed == null) ? { ...r, closed: a.text } : r)) };
+      return { ...s, rows: s.rows.map((r) => (r.k === 'question' && r.q.id === a.id && (!a.onlyOpen || r.closed == null) ? { ...r, closed: a.text, ...(a.answered ? { answered: a.answered } : {}) } : r)) };
     case 'notice': return push(s, (k) => ({ k: 'notice', key: k, text: a.text }));
     case 'err': return push(s, (k) => ({ k: 'err', key: k, text: a.text }));
     case 'histnote': return { ...s, seq: s.seq + 1, rows: [...s.rows, { k: 'histnote', key: s.seq + 1, text: a.text }] };
@@ -167,12 +169,27 @@ function ApprovalCard({ a, closed, onClosed }: { a: ApprovalView; closed: string
   );
 }
 
-function QuestionCard({ q, closed, onAnswered }: { q: QuestionSet; closed: string | null; onAnswered(): void }) {
+function QuestionCard({ q, closed, answered, onAnswered }: { q: QuestionSet; closed: string | null; answered?: AnswerLine[]; onAnswered(lines: AnswerLine[]): void }) {
   const [picks, setPicks] = useState<Record<string, string[]>>({});
   const [frees, setFrees] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
   const [err, setErr] = useState('');
-  if (closed != null) return <div className="ask-card done" data-qid={q.id}><div className="status">{closed}</div></div>;
+  if (closed != null) {
+    return (
+      <div className="ask-card done" data-qid={q.id}>
+        <div className="status">{closed}</div>
+        {answered && answered.map((l, i) => (
+          <div key={i} className="q-done">
+            {l.question && <div className="q-q">{l.question}</div>}
+            <div className="q-a">
+              {l.picked.map((p) => <span key={p} className="q-pick">{p}</span>)}
+              {l.free && <span className="q-free">{l.free}</span>}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
   const toggle = (qid: string, label: string, multiple: boolean) => setPicks((p) => {
     const cur = p[qid] || [];
     if (!multiple) return { ...p, [qid]: [label] };
@@ -191,7 +208,7 @@ function QuestionCard({ q, closed, onAnswered }: { q: QuestionSet; closed: strin
     });
     setSending(true);
     const res = await desk().muse.answerQuestion(q.id, answers);
-    if (res.ok) onAnswered();
+    if (res.ok) onAnswered(answerLines(q.questions, answers));
     else { setSending(false); setErr(res.message || '答えを送れませんでした。'); }
   };
   return (
@@ -311,6 +328,33 @@ async function toAtt(f: File): Promise<Att | null> {
   return p ? { kind: 'file', name: f.name || p.split('/').pop() || 'ファイル', path: p } : null;
 }
 
+// 添付した画像を大きく見る画面。← → で前後の画像、Esc か外側を押すと閉じる
+function Lightbox({ zoom, onClose, onMove }: { zoom: { list: string[]; i: number } | null; onClose(): void; onMove(d: number): void }) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!zoom) return undefined;
+    closeRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      else if (e.key === 'ArrowLeft') onMove(-1);
+      else if (e.key === 'ArrowRight') onMove(1);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [zoom, onClose, onMove]);
+  if (!zoom || !zoom.list[zoom.i]) return null;
+  const many = zoom.list.length > 1;
+  return (
+    <div className="lightbox" role="dialog" aria-modal="true" aria-label="添付した画像" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <img src={zoom.list[zoom.i]} alt={`添付した画像 ${zoom.i + 1}`} />
+      {many && <button className="lb-nav prev" type="button" aria-label="前の画像" onClick={() => onMove(-1)}>‹</button>}
+      {many && <button className="lb-nav next" type="button" aria-label="次の画像" onClick={() => onMove(1)}>›</button>}
+      {many && <div className="lb-count">{`${zoom.i + 1} / ${zoom.list.length}`}</div>}
+      <button className="lb-close" type="button" ref={closeRef} aria-label="閉じる" onClick={onClose}>×</button>
+    </div>
+  );
+}
+
 // 新しい会話：最初に送る内容を書くと、新しい会話を始めてそのまま送る（claude.ai の「新しいチャット」のように）
 function NewChatModal({ open, busy, settings, onPrefs, onClose, onStart }: {
   open: boolean; busy: boolean; settings: PublicSettings; onPrefs(p: SettingsPatch): Promise<string | null>; onClose(): void; onStart(text: string): void;
@@ -369,6 +413,9 @@ export function MusePanel({ ref, active, museOn, settings, onShowMe, onPrefs }: 
   const [newOpen, setNewOpen] = useState(false);
   const [hint, setHint] = useState('');
   const [atts, setAtts] = useState<Att[]>([]);
+  const [zoom, setZoom] = useState<{ list: string[]; i: number } | null>(null);
+  const closeZoom = useCallback(() => setZoom(null), []);
+  const moveZoom = useCallback((d: number) => setZoom((z) => (z ? { ...z, i: (z.i + d + z.list.length) % z.list.length } : z)), []);
   const [dragOver, setDragOver] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const chatRef = useRef<HTMLDivElement>(null);
@@ -586,14 +633,20 @@ export function MusePanel({ ref, active, museOn, settings, onShowMe, onPrefs }: 
       case 'notice': rows.push(<div key={r.key} className="line-notice">{r.text}</div>); break;
       case 'histnote': rows.push(<div key={r.key} className="hist-note">{r.text}</div>); break;
       case 'me': {
-        const canEdit = r.key === lastMe && !r.queued && !r.edited && !hist.readonly;
+        const canEdit = r.key === lastMe && !r.queued && !r.edited && !hist.readonly && !r.text.startsWith('〔質問への答え〕');
         const tag = r.edited ? '直す前' : r.queued ? '返事のあとに送ります' : r.steer ? '割り込み' : r.retracted ? '取り下げました' : '';
         rows.push(
           <div key={r.key} className={`line me${r.retracted ? ' retracted' : ''}${r.edited ? ' edited' : ''}${r.queued ? ' queued' : ''}`}>
             {canEdit && <button className="me-edit" type="button" title="この発言を直して送り直します（添付は付け直してください）" onClick={() => startEdit(r.key, r.body != null ? r.body : r.text)}>直して送り直す</button>}
             <span className="line-time">{tag ? <span className="me-tag">{tag}</span> : null}{timeOf(r.at)}</span>
             <div className="bubble">
-              {r.images && r.images.some(Boolean) && <div className="me-imgs">{r.images.filter(Boolean).map((u, i) => <img key={i} src={u} alt={`添付した画像 ${i + 1}`} />)}</div>}
+              {r.images && r.images.some(Boolean) && (
+                <div className="me-imgs">
+                  {r.images.filter(Boolean).map((u, i, all) => (
+                    <button key={i} type="button" className="img-btn" title="大きく見る" onClick={() => setZoom({ list: all, i })}><img src={u} alt={`添付した画像 ${i + 1}`} /></button>
+                  ))}
+                </div>
+              )}
               {r.files && r.files.length > 0 && <div className="me-files">{r.files.map((f) => <span key={f} className="att-file">{f}</span>)}</div>}
               {r.body != null ? r.body : r.text}
             </div>
@@ -633,7 +686,7 @@ export function MusePanel({ ref, active, museOn, settings, onShowMe, onPrefs }: 
       case 'question':
         rows.push(
           <Them key={r.key} cls="ask" cont={cont}>
-            <QuestionCard q={r.q} closed={r.closed} onAnswered={() => dispatch({ t: 'questionClosed', id: r.q.id, text: '答えました。' })} />
+            <QuestionCard q={r.q} closed={r.closed} answered={r.answered} onAnswered={(lines) => dispatch({ t: 'questionClosed', id: r.q.id, text: '答えました', answered: lines })} />
           </Them>,
         );
         break;
@@ -697,7 +750,9 @@ export function MusePanel({ ref, active, museOn, settings, onShowMe, onPrefs }: 
             <div className="att-row" aria-label="添付">
               {atts.map((a, i) => (
                 <span key={i} className={`att ${a.kind}`} title={a.kind === 'file' ? a.path : a.name}>
-                  {a.kind === 'image' ? <img src={a.url} alt={a.name} /> : <span className="att-file">{a.name}</span>}
+                  {a.kind === 'image'
+                    ? <button type="button" className="img-btn" title="大きく見る" onClick={() => { const imgs = atts.filter((x) => x.kind === 'image').map((x) => x.url || ''); setZoom({ list: imgs, i: imgs.indexOf(a.url || '') }); }}><img src={a.url} alt={a.name} /></button>
+                    : <span className="att-file">{a.name}</span>}
                   <button type="button" aria-label={`${a.name} を外す`} onClick={() => setAtts((cur) => cur.filter((_, j) => j !== i))}>×</button>
                 </span>
               ))}
@@ -724,6 +779,7 @@ export function MusePanel({ ref, active, museOn, settings, onShowMe, onPrefs }: 
       <div className="termwrap" hidden={view !== 'term'}>
         <XTerm id="muse" ref={termRef} onExit={() => setTerm({ text: '停止中', running: false })} />
       </div>
+      <Lightbox zoom={zoom} onClose={closeZoom} onMove={moveZoom} />
       <NewChatModal open={newOpen} busy={busy} settings={settings} onPrefs={onPrefs} onClose={() => setNewOpen(false)} onStart={startNew} />
       <HistoryPanel kind="muse" open={histOpen} current={hist.current} onClose={() => setHistOpen(false)} onPick={pick}
         onRemoved={(id) => { if (id === hist.current) reset(); }}

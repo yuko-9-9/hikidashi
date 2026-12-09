@@ -128,6 +128,18 @@ const t = muse._test;
   await muse.waitLeft('no-such-session', 50);
   assert.ok(Date.now() - t0 < 40, '手放していない会話は待たない');
 }
+// 質問への答え：何を選んだか・何と書いたかを、読める形に
+{
+  const { answerLines, answerText } = await import('../src/shared/muse-text');
+  const qs = [{ id: 'a', header: '取り方', question: 'どう起こしますか？' }, { id: 'b', header: '', question: '補足は？' }, { id: 'c', question: '答えていない' }];
+  const lines = answerLines(qs, [{ questionId: 'a', selectedLabel: '最初の75分だけ', note: '残りはあとで' }, { questionId: 'b', freeText: 'Pro は使わない' }, { questionId: 'c' }]);
+  assert.deepStrictEqual(lines, [
+    { question: 'どう起こしますか？', picked: ['最初の75分だけ'], free: '残りはあとで' },
+    { question: '補足は？', picked: [], free: 'Pro は使わない' },
+  ], '答えていない質問は出さない');
+  assert.strictEqual(answerText(lines), '〔質問への答え〕\n・どう起こしますか？\n　→ 最初の75分だけ 「残りはあとで」\n・補足は？\n　→ 「Pro は使わない」');
+  assert.deepStrictEqual(answerLines(qs, [{ questionId: 'a', selectedLabels: ['x', 'y'] }])[0].picked, ['x', 'y']);
+}
 // 割り込んだ発言は、そうとわかるように
 {
   const v = muse._test.viewItem({ itemId: 'u1', kind: 'userMessage', text: '足して', steered: true, status: 'completed' });

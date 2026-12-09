@@ -468,10 +468,6 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
               }}>Muse Codeの設定を保存</button>
             </div>
             <Result r={res.muse} />
-            <label className="ws-check">
-              <input type="checkbox" checked={settings.museAuto !== false} onChange={async (e) => apply(await save({ museAuto: e.target.checked }))} />
-              開いたとき、Muse Codeの端末を自動で起動する（Muse Codeを「端末」で使っているとき）
-            </label>
             <h4 className="set-h4">ターミナル</h4>
             <p className="help">「ターミナル」のタブ（しごと机の中のシェル）と、タブの上の「〇〇で開く」で使います。</p>
             <div className="field">

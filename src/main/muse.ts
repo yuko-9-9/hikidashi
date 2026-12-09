@@ -1,5 +1,6 @@
 // Muse Code を「会話」の形で使う。Muse Code の SDK（@muse-code/sdk）で `muse serve` を起動し、
-// 発言・ツールの実行・許可の確認・質問を画面に送る。端末で使う Muse Code（terms.js）とは別に動く。
+// 発言・ツールの実行・許可の確認・質問を画面に送る。会話はタブ（slot）ごとに分かれていて、いくつも同時に進められる。
+// muse serve は1つを全部のタブで共有する。ログインだけは、Muse Code を端末（terms.ts）で開いてしてもらう。
 // ファイルの変更やコマンドの実行などの許可は、こちらで勝手に出さず、毎回画面で聞く。
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,7 +10,7 @@ import * as history from './history';
 import { answerLines, answerText, museDisplayText } from '../shared/muse-text';
 import type { Settings } from './store';
 import type {
-  ApprovalView, ConvEntry, ConvLog, Emit, ExternalList, MuseAttachment, MuseItemView, MuseModel, MuseModelList, MuseSendMode, Ok, OpenResult, QuestionAnswer, UsageResult, UsageRow,
+  ApprovalView, ConvEntry, ConvLog, Emit, EventMap, ExternalList, MuseSlotEvent, MuseAttachment, MuseItemView, MuseModel, MuseModelList, MuseSendMode, Ok, OpenResult, QuestionAnswer, UsageResult, UsageRow,
 } from '../shared/types';
 
 // SDK のオブジェクト（MuseClient・会話・イベント）は版で形が変わるので、使うところで確かめる
@@ -29,33 +30,71 @@ let expandHome = (p: string): string => p;
 let appVersion = '0.0.0';
 
 let sdkLoad: Promise<MuseSdk> | null = null;
-let client: Loose = null;      // muse serve につないだ MuseClient
-let session: Loose = null;     // 今の会話
-let sessionRoot = '';
-let eventsAbort: AbortController | null = null;
-let opening: Promise<Loose> | null = null;     // 起動中の Promise（二重に起動しないため）
-let activeTurn: Loose = null;
-// 今の返事が終わったら送る予定のやりとり（送った順）と、その中身（取り消したとき入力欄に戻す）
-let queuedTurns: Loose[] = [];
-const queuedBodies = new Map<Loose, string>();
-let gen = 0;            // 会話を開き直すたびに増やす（古い会話の許可の確認に答えないため）
-let sessionResumed = false;
-let museLog: string | null = null;     // 今の会話の記録の id（history.ts）
+let client: Loose = null;      // muse serve につないだ MuseClient（会話のタブで1つを共有する）
+let hostStart: Promise<Loose> | null = null;   // 起動中の Promise（2つのタブから同時に送っても、muse serve は1つだけ起動する）
 let lastUsage: Loose = null;   // 最後に届いた使用状況
-let museImport: { title: string; entries: ConvEntry[] } | null = null;  // Muse Code 側の会話を開いたとき、続きを送ったら記録に写す中身
 const museInfo = new Map<string, string>(); // sessionId -> title（一覧に出した Muse Code 側の会話）
-const approvals = new Map<string, { resolve: (v: { choiceId: string }) => void; gen: number }>();
-const askedInputs = new Set<string>();
-// 出した質問の中身（答えたとき、何を選んだかを会話の記録に残すため）
-const askedSets = new Map<string, { id: string; header: string; question: string }[]>();
-// 要約（compaction）が終わるのを待っているとき、その結果を渡す
-let compactWait: ((outcome: string) => void) | null = null;
 // 送り直しのあいだ activeTurn に入れておく目印（idle を出さない・ほかから送らせない）
 interface Recovering { recovering: true }
 
-// モデル：最後に読んだ一覧（model/list）と、今の会話に合わせ済みのモデル（'<会話の id>|<モデル>'）
+// 会話のタブ1つ分。タブごとに Muse Code の会話（session）を1つ持ち、返事・順番待ち・許可の確認・質問もタブごとに分ける
+interface Slot {
+  id: string;
+  closed: boolean;
+  session: Loose;          // このタブの会話
+  root: string;            // 会話を開いたフォルダ
+  resumed: boolean;        // 一覧から開き直した会話か
+  eventsAbort: AbortController | null;
+  opening: Promise<Loose> | null;   // 会話を始めている途中の Promise（二重に始めないため）
+  activeTurn: Loose;
+  // 今の返事が終わったら送る予定のやりとり（送った順）と、その中身（取り消したとき入力欄に戻す）
+  queuedTurns: Loose[];
+  queuedBodies: Map<Loose, string>;
+  gen: number;             // 会話を開き直すたびに増やす（古い会話の許可の確認に答えないため）
+  log: string | null;      // このタブの会話の記録の id（history.ts）
+  imported: { title: string; entries: ConvEntry[] } | null;  // Muse Code 側の会話を開いたとき、続きを送ったら記録に写す中身
+  approvals: Map<string, { resolve: (v: { choiceId: string }) => void; gen: number }>;
+  askedInputs: Set<string>;
+  // 出した質問の中身（答えたとき、何を選んだかを会話の記録に残すため）
+  askedSets: Map<string, { id: string; header: string; question: string }[]>;
+  // 要約（compaction）が終わるのを待っているとき、その結果を渡す
+  compactWait: ((outcome: string) => void) | null;
+  // 今の会話に合わせ済みのモデル（'<会話の id>|<モデル>'）。'!' は「次に送るとき、必ず選び直す」
+  modelApplied: string;
+}
+const SLOT_RE = /^[A-Za-z0-9_-]{1,40}$/;
+const MAX_SLOTS = 8;
+const slots = new Map<string, Slot>();
+function newSlot(id: string): Slot {
+  return {
+    id, closed: false, session: null, root: '', resumed: false, eventsAbort: null, opening: null, activeTurn: null,
+    queuedTurns: [], queuedBodies: new Map(), gen: 0, log: null, imported: null,
+    approvals: new Map(), askedInputs: new Set(), askedSets: new Map(), compactWait: null, modelApplied: '',
+  };
+}
+// タブの id からそのタブの入れ物を出す（初めての id なら作る）。数が多すぎるときは、使っていないものを片づけてから
+function slotOf(id: unknown): Slot | null {
+  const k = String(id || '');
+  if (!SLOT_RE.test(k)) return null;
+  let sl = slots.get(k);
+  if (sl) return sl;
+  if (slots.size >= MAX_SLOTS) {
+    for (const o of [...slots.values()]) if (!o.session && !o.activeTurn && !o.opening) slots.delete(o.id);
+    if (slots.size >= MAX_SLOTS) return null;
+  }
+  sl = newSlot(k);
+  slots.set(k, sl);
+  return sl;
+}
+const NO_SLOT: Ok = { ok: false, message: '会話のタブが多すぎます。使っていないタブを閉じてください。' };
+// タブあての知らせ（画面は slot で、どのタブの知らせかを見分ける）
+function emitS<K extends MuseSlotEvent>(sl: Slot, ch: K, p: Omit<EventMap[K], 'slot'>): void {
+  emit(ch, { ...p, slot: sl.id } as EventMap[K]);
+}
+const sessionsOpen = () => [...slots.values()].filter((o) => o.session);
+
+// モデル：最後に読んだ一覧（model/list）
 let modelRows: Loose[] = [];
-let modelApplied = '';
 
 let usageFile = '';  // 最後に届いた使用状況を、しごと机を閉じても覚えておく（userData/muse-usage.json）
 // モデルの一覧と、断られたモデルの控え（しごと机のフォルダの out/diag。git には入らない。原因を調べるため。鍵などは書かない）
@@ -135,9 +174,9 @@ function startProblem(e: Loose): MuseProblem {
   if (f && f.kind === 'hostExited') {
     const x = f.exit || {};
     const tail = stderrLine((e && e.stderrTail) || x.stderrTail);
-    if (x.kind === 'sdkSurfaceUnavailable') return problem('noSdkSurface', 'この Muse Code では、会話の表示（SDK）が使えない設定になっています。上の「端末」に切り替えて使ってください。');
+    if (x.kind === 'sdkSurfaceUnavailable') return problem('noSdkSurface', 'この Muse Code では、会話の表示（SDK）が使えない設定になっています。「ターミナル」のタブで muse と入力して使ってください。');
     if (x.kind === 'leaseUnavailable') return problem('busy', 'ほかの Muse Code が使っているため、起動できませんでした。少し待ってから送ってください。');
-    if (x.kind === 'configError' || x.kind === 'usageError') return problem('config', `Muse Code の設定のため起動できませんでした${tail ? `（${tail}）` : ''}。「端末」で Muse Code を起動すると、詳しい理由が出ます。`);
+    if (x.kind === 'configError' || x.kind === 'usageError') return problem('config', `Muse Code の設定のため起動できませんでした${tail ? `（${tail}）` : ''}。「ターミナル」のタブで muse と入力して起動すると、詳しい理由が出ます。`);
     return problem('exited', `Muse Code がすぐに終了しました${tail ? `（${tail}）` : ''}。`);
   }
   if (e && e.name === 'SchemaCompatibilityError') return problem('schema', `Muse Code と、このアプリの部品（${SDK_VERSION}）の版が合わず、つなげませんでした。`);
@@ -184,38 +223,53 @@ async function startHost(): Promise<Loose> {
   c.exit.then((x: Loose) => {
     if (client !== c) return;
     client = null;
-    dropLocal();
+    for (const sl of slots.values()) dropLocal(sl);
     emit('muse:ended', { message: exitMessage(x) });
   }, () => {});
   return c;
 }
+// つないでいる muse serve（無ければ起動する。起動している途中なら、それを待つ）
+function host(): Promise<Loose> {
+  if (client) return Promise.resolve(client);
+  if (!hostStart) hostStart = startHost().finally(() => { hostStart = null; });
+  return hostStart;
+}
 
-async function ensureSession(): Promise<Loose> {
+// 閉じたタブに、あとから届いた会話を付けないため（開いている途中にタブが閉じられたとき）
+function closedProblem(sl: Slot, s: Loose): MuseProblem {
+  const sid = String((s && s.sessionId) || '');
+  markLeaving(sid);
+  try { Promise.resolve(s.leave()).catch(() => leftDone(sid)); } catch { leftDone(sid); }
+  return problem('closed', 'この会話のタブは閉じられました。');
+}
+
+async function ensureSession(sl: Slot): Promise<Loose> {
   const root = path.resolve(expandHome(settings().museDir || '~'));
   if (!fs.existsSync(root)) throw problem('noDir', `Muse Code で開くフォルダが見つかりません：${root}`);
   // 一覧から開き直した会話は、その会話のフォルダのまま続ける
-  if (session && (sessionResumed || sessionRoot === root)) return session;
-  if (opening) return opening;
-  opening = (async () => {
-    if (session) await dropSession();
-    const c = client || await startHost();
+  if (sl.session && (sl.resumed || sl.root === root)) return sl.session;
+  if (sl.opening) return sl.opening;
+  sl.opening = (async () => {
+    if (sl.session) await dropSession(sl);
+    const c = await host();
     let s: Loose;
     // 選んだモデルがあれば、それで会話を始める（無ければ Muse Code の既定）
     const want = settings().museModel || '';
     try { s = await c.startSession({ workspaceRoot: root, ...(want ? { modelId: want } : {}) }); } catch (e) {
       throw problem('session', `Muse Code で会話を始められませんでした：${clip(msgOf(e), 200)}`);
     }
-    const g = ++gen;
-    s.onApproval(approvalHandler(g));
-    s.onApprovalError(() => { if (g === gen) emit('muse:problem', { message: '許可の返事を Muse Code に送れませんでした。' }); });
-    session = s;
-    sessionRoot = root;
-    sessionResumed = false;
-    if (want) modelApplied = `${s.sessionId}|${want}`;
-    pump(s);
+    if (sl.closed) throw closedProblem(sl, s);
+    const g = ++sl.gen;
+    s.onApproval(approvalHandler(sl, g));
+    s.onApprovalError(() => { if (g === sl.gen) emitS(sl, 'muse:problem', { message: '許可の返事を Muse Code に送れませんでした。' }); });
+    sl.session = s;
+    sl.root = root;
+    sl.resumed = false;
+    if (want) sl.modelApplied = `${s.sessionId}|${want}`;
+    pump(sl, s);
     return s;
-  })().finally(() => { opening = null; });
-  return opening;
+  })().finally(() => { sl.opening = null; });
+  return sl.opening;
 }
 
 // ---------- 画面に送る形 ----------
@@ -308,11 +362,11 @@ function approvalView(req: Loose): ApprovalView {
     })),
   };
 }
-function approvalHandler(g: number) {
+function approvalHandler(sl: Slot, g: number) {
   // 許可は画面で選んでもらうまで待つ（自動では出さない）
   return (req: Loose) => new Promise<{ choiceId: string }>((resolve) => {
-    approvals.set(req.approvalId, { resolve, gen: g });
-    emit('muse:approval', approvalView(req));
+    sl.approvals.set(req.approvalId, { resolve, gen: g });
+    emitS(sl, 'muse:approval', approvalView(req));
   });
 }
 
@@ -321,15 +375,16 @@ const EXPIRED_RE = /encrypted_content[\s\S]*expired|expired[\s\S]*encrypted_cont
 const EXPIRED_MSG = 'Muse Code 側で、前の続きに使う情報の期限が切れていて送れませんでした（時間がたった会話で起きます）。「新しい会話」で始めてください（この会話は一覧に残っています）。';
 function isExpired(err: Loose, reason?: string): boolean { return EXPIRED_RE.test(`${(err && err.message) || ''} ${reason || ''}`); }
 
+const LOGIN_MSG = 'Muse Code にログインしていません。下の「ログインする」で Muse Code を開いてログインしてから、送り直してください。';
 export const isModelDenied = (m: unknown): boolean => /does not exist or you (?:lack|do not have) access|lack access to (?:the )?model|model_not_found/i.test(String(m || ''));
-function turnErrorMessage(err: Loose, reason?: string): string {
+function turnErrorMessage(err: Loose, reason?: string, sl?: Slot): string {
   if (!err) return reason ? `途中で止まりました（${clip(reason, 200)}）。` : '途中で止まりました。';
-  if (err.kind === 'authRequired') return 'Muse Code にログインしていません。上の「端末」に切り替えて Muse Code を起動し、ログインしてから送り直してください。';
+  if (err.kind === 'authRequired') return LOGIN_MSG;
   if (err.kind === 'stepLimit') return '手順が長くなりすぎたので止まりました。続けるなら「続けて」と送ってください。';
   if (err.quota) return 'Muse Code の利用上限に達しました。時間をおいて送ってください。';
   if (isExpired(err, reason)) return EXPIRED_MSG;
   if (isModelDenied(err.message)) {
-    modelApplied = ''; // 次に送るときに選び直す
+    if (sl) sl.modelApplied = '!'; // 次に送るときに選び直す
     const label = (modelRows.find((m) => m.modelId === settings().museModel) || {}).displayLabel || settings().museModel || '今のモデル';
     return `選んだモデル（${clip(label, 40)}）で呼べませんでした。Muse Code の契約でこのモデルが使えないか、接続先の指定が合っていません。下の「モデル」を「既定」に戻すと送れます。（${clip(err.message, 160)}）`;
   }
@@ -337,56 +392,56 @@ function turnErrorMessage(err: Loose, reason?: string): string {
 }
 
 // ---------- 会話の流れ ----------
-function pump(s: Loose): void {
+function pump(sl: Slot, s: Loose): void {
   const ac = new AbortController();
-  eventsAbort = ac;
+  sl.eventsAbort = ac;
   (async () => {
     try {
       for await (const ev of s.events({ signal: ac.signal })) {
-        if (s !== session) break;
-        try { handleEvent(s, ev); } catch { /* 1件の表示に失敗しても続ける */ }
+        if (s !== sl.session) break;
+        try { handleEvent(sl, s, ev); } catch { /* 1件の表示に失敗しても続ける */ }
       }
     } catch (e) {
-      if (s === session && !ac.signal.aborted) emit('muse:problem', { message: `Muse Code との接続が切れました：${clip(msgOf(e), 200)}` });
+      if (s === sl.session && !ac.signal.aborted) emitS(sl, 'muse:problem', { message: `Muse Code との接続が切れました：${clip(msgOf(e), 200)}` });
     }
   })();
 }
 
-function handleEvent(s: Loose, ev: Loose): void {
+function handleEvent(sl: Slot, s: Loose, ev: Loose): void {
   const method: string = (ev.frame && ev.frame.method) || '';
   const p = (ev.frame && ev.frame.params) || {};
   if (method.startsWith('item/')) {
     const it = ev.item;
-    if (it && it.kind === 'compaction' && it.status !== 'inProgress' && compactWait) {
-      const done = compactWait;
-      compactWait = null;
+    if (it && it.kind === 'compaction' && it.status !== 'inProgress' && sl.compactWait) {
+      const done = sl.compactWait;
+      sl.compactWait = null;
       done(it.outcome === 'compacted' || (!it.outcome && it.status === 'completed') ? 'compacted' : String(it.outcome || it.status || 'failed'));
     }
     const v = viewItem(it);
     if (v) {
-      emit('muse:item', v);
-      if (museLog) history.upsert(museLog, { ...v, at: v.at || new Date().toISOString() });
+      emitS(sl, 'muse:item', v);
+      if (sl.log) history.upsert(sl.log, { ...v, at: v.at || new Date().toISOString() });
     }
     return;
   }
   if (method === 'approval/resolved') {
-    approvals.delete(p.approvalId);
-    emit('muse:approval-closed', { id: p.approvalId, decision: p.decision || '' });
+    sl.approvals.delete(p.approvalId);
+    emitS(sl, 'muse:approval-closed', { id: p.approvalId, decision: p.decision || '' });
     return;
   }
-  if (method === 'userInput/requested') { offerQuestions(s); return; }
+  if (method === 'userInput/requested') { offerQuestions(sl, s); return; }
   if (method === 'userInput/settled') {
-    askedInputs.delete(p.userInputId);
-    emit('muse:question-closed', { id: p.userInputId });
+    sl.askedInputs.delete(p.userInputId);
+    emitS(sl, 'muse:question-closed', { id: p.userInputId });
   }
 }
 
-function offerQuestions(s: Loose): void {
+function offerQuestions(sl: Slot, s: Loose): void {
   for (const q of s.fold.pendingUserInputs()) {
-    if (askedInputs.has(q.userInputId)) continue;
-    askedInputs.add(q.userInputId);
-    askedSets.set(String(q.userInputId), (q.questions || []).map((x: Loose) => ({ id: String(x.id), header: String(x.header || ''), question: String(x.question || '') })));
-    emit('muse:question', {
+    if (sl.askedInputs.has(q.userInputId)) continue;
+    sl.askedInputs.add(q.userInputId);
+    sl.askedSets.set(String(q.userInputId), (q.questions || []).map((x: Loose) => ({ id: String(x.id), header: String(x.header || ''), question: String(x.question || '') })));
+    emitS(sl, 'muse:question', {
       id: q.userInputId,
       questions: (q.questions || []).map((x: Loose) => ({
         id: x.id,
@@ -440,43 +495,45 @@ export function prepareInput(body: string, attachments: unknown, root: string): 
   return { input, prompt, text: body, display: museDisplayText(body, images.length, paths.map((p) => path.basename(p))) };
 }
 
-export async function send({ text, mode = 'new', attachments }: { text?: string; mode?: MuseSendMode; attachments?: MuseAttachment[] } = {}): Promise<Ok & { queued?: boolean }> {
+export async function send(slotId: string, { text, mode = 'new', attachments }: { text?: string; mode?: MuseSendMode; attachments?: MuseAttachment[] } = {}): Promise<Ok & { queued?: boolean }> {
   const body = String(text || '').trim();
   if (!body && !(Array.isArray(attachments) && attachments.length)) return { ok: false, message: '送る内容がありません。' };
-  const prep0 = prepareInput(body, attachments, sessionRoot || expandHome(settings().museDir || '~'));
+  const sl = slotOf(slotId);
+  if (!sl) return NO_SLOT;
+  const prep0 = prepareInput(body, attachments, sl.root || expandHome(settings().museDir || '~'));
   if ('error' in prep0) return { ok: false, message: prep0.error };
   const how: MuseSendMode = ['new', 'steer', 'queue', 'replace'].includes(mode) ? mode : 'new';
-  if (activeTurn && (activeTurn as Recovering).recovering) return { ok: false, message: '送り直しの準備をしているところです。少し待ってから送ってください。' };
-  if (activeTurn && how === 'new') return { ok: false, message: 'Muse Code の返事を待っているところです。' };
-  if (activeTurn && how === 'steer') {
+  if (sl.activeTurn && (sl.activeTurn as Recovering).recovering) return { ok: false, message: '送り直しの準備をしているところです。少し待ってから送ってください。' };
+  if (sl.activeTurn && how === 'new') return { ok: false, message: 'Muse Code の返事を待っているところです。' };
+  if (sl.activeTurn && how === 'steer') {
     // 割り込み：今考えている途中に、この発言を足す（Muse Code は止まらずに、足した内容も入れて考え続ける）
-    try { await activeTurn.steer({ input: prep0.input, composerInput: body }); return { ok: true }; } catch (e) {
+    try { await sl.activeTurn.steer({ input: prep0.input, composerInput: body }); return { ok: true }; } catch (e) {
       return { ok: false, message: `割り込めませんでした（返事がちょうど終わったのかもしれません）：${clip(msgOf(e), 160)}` };
     }
   }
   let s: Loose;
-  try { s = await ensureSession(); } catch (e) {
+  try { s = await ensureSession(sl); } catch (e) {
     return { ok: false, message: (e as MuseProblem).userMessage || `Muse Code で会話を始められませんでした：${clip(msgOf(e), 200)}` };
   }
-  if (!museLog || !history.get(museLog)) {
-    const meta = history.create('muse', { text: museImport ? museImport.title : prep0.display, sessionId: s.sessionId, root: sessionRoot, fromExternal: museImport ? `ms:${s.sessionId}` : '' });
-    museLog = meta.id;
+  if (!sl.log || !history.get(sl.log)) {
+    const meta = history.create('muse', { text: sl.imported ? sl.imported.title : prep0.display, sessionId: s.sessionId, root: sl.root, fromExternal: sl.imported ? `ms:${s.sessionId}` : '' });
+    sl.log = meta.id;
     // Muse Code 側で話した会話の続きなら、それまでのやりとりも記録に写す
-    if (museImport) { for (const e of museImport.entries) history.upsert(museLog, e); museImport = null; }
-    emit('muse:history', { id: meta.id, title: meta.title });
+    if (sl.imported) { for (const e of sl.imported.entries) history.upsert(sl.log, e); sl.imported = null; }
+    emitS(sl, 'muse:history', { id: meta.id, title: meta.title });
   }
   // 会話を始めたあとの開くフォルダで、ファイルの書き方（@相対パス）を決め直す
-  const prep = prepareInput(body, attachments, sessionRoot);
+  const prep = prepareInput(body, attachments, sl.root);
   if ('error' in prep) return { ok: false, message: prep.error };
-  return startTurn(s, prep, false, activeTurn ? (how === 'queue' ? 'queue' : how === 'replace' ? 'replace' : undefined) : undefined);
+  return startTurn(sl, s, prep, false, sl.activeTurn ? (how === 'queue' ? 'queue' : how === 'replace' ? 'replace' : undefined) : undefined);
 }
 
 // 1回分のやりとりを送る。前の考えた内容の期限切れで止まったら、1回だけ要約してから送り直す
-async function startTurn(s: Loose, prep: Prepared, retried: boolean, ifBusy?: 'queue' | 'replace'): Promise<Ok & { queued?: boolean }> {
+async function startTurn(sl: Slot, s: Loose, prep: Prepared, retried: boolean, ifBusy?: 'queue' | 'replace'): Promise<Ok & { queued?: boolean }> {
   const body = prep.display;
   let t: Loose;
   // 選んだモデルに合わせてから送る（一覧から開き直した会話や、会話の途中で選び直したとき）
-  try { await ensureModel(s); } catch (e) {
+  try { await ensureModel(sl, s); } catch (e) {
     return { ok: false, message: (e as MuseProblem).userMessage || `Muse Code のモデルを切り替えられませんでした：${clip(msgOf(e), 200)}` };
   }
   const effort = effortFor(settings().museModel || '', settings().museEffort || '');
@@ -484,104 +541,104 @@ async function startTurn(s: Loose, prep: Prepared, retried: boolean, ifBusy?: 'q
   try { t = await s.sendUserTurn({ input: prep.input, displayText: prep.display, composerInput: body, ...(ifBusy ? { ifBusy } : {}), ...(effort ? { reasoningEffort: effort } : {}) }); } catch (e) {
     return { ok: false, message: `Muse Code に送れませんでした：${clip(msgOf(e), 200)}` };
   }
-  if (ifBusy === 'queue' && activeTurn) {
+  if (ifBusy === 'queue' && sl.activeTurn) {
     // 今の返事が終わったら送られる。終わるまでは順番待ち
-    queuedTurns.push(t);
-    queuedBodies.set(t, prep.text);
-    emit('muse:queue', { count: queuedTurns.length });
+    sl.queuedTurns.push(t);
+    sl.queuedBodies.set(t, prep.text);
+    emitS(sl, 'muse:queue', { count: sl.queuedTurns.length });
   } else {
     // replace のときは、前のやりとりは Muse Code が止める（前の終わりの知らせは、もう今のやりとりではないので出さない）
-    activeTurn = t;
+    sl.activeTurn = t;
   }
   t.completed.then((o: Loose) => {
-    if (activeTurn !== t) {
+    if (sl.activeTurn !== t) {
       // 順番待ちのまま取り消されたもの
-      if (o && o.kind === 'unqueued' && queuedTurns.includes(t)) { queuedTurns = queuedTurns.filter((x) => x !== t); queuedBodies.delete(t); emit('muse:queue', { count: queuedTurns.length }); }
+      if (o && o.kind === 'unqueued' && sl.queuedTurns.includes(t)) { sl.queuedTurns = sl.queuedTurns.filter((x) => x !== t); sl.queuedBodies.delete(t); emitS(sl, 'muse:queue', { count: sl.queuedTurns.length }); }
       return;
     }
     if (o && o.kind === 'completed') {
       const p = o.params || {};
       // 選んだモデルが断られたら、1回だけ既定のモデルに戻して送り直す
-      if (p.terminal === 'failed' && !retried && s === session && settings().museModel && isModelDenied(`${(p.error && p.error.message) || ''} ${p.reason || ''}`)) {
+      if (p.terminal === 'failed' && !retried && s === sl.session && settings().museModel && isModelDenied(`${(p.error && p.error.message) || ''} ${p.reason || ''}`)) {
         const hold: Recovering = { recovering: true };
-        activeTurn = hold;
-        fallbackModel(s, prep, hold, `${(p.error && p.error.message) || ''} ${p.reason || ''}`);
+        sl.activeTurn = hold;
+        fallbackModel(sl, s, prep, hold, `${(p.error && p.error.message) || ''} ${p.reason || ''}`);
         return;
       }
-      if (p.terminal === 'failed' && !retried && s === session && isExpired(p.error, p.reason)) {
+      if (p.terminal === 'failed' && !retried && s === sl.session && isExpired(p.error, p.reason)) {
         const hold: Recovering = { recovering: true };
-        activeTurn = hold;
-        recover(s, prep, hold);
+        sl.activeTurn = hold;
+        recover(sl, s, prep, hold);
         return;
       }
-      if (p.terminal === 'failed') emit('muse:done', { ok: false, message: turnErrorMessage(p.error, p.reason) });
-      else if (p.terminal === 'cancelled') emit('muse:done', { ok: false, cancelled: true, message: '止めました。' });
-      else emit('muse:done', { ok: true });
-    } else if (o && o.kind === 'unqueued') emit('muse:done', { ok: false, cancelled: true, message: '送るのを取り消しました。' });
+      if (p.terminal === 'failed') emitS(sl, 'muse:done', { ok: false, message: turnErrorMessage(p.error, p.reason, sl), ...(p.error && p.error.kind === 'authRequired' ? { code: 'auth' } : {}) });
+      else if (p.terminal === 'cancelled') emitS(sl, 'muse:done', { ok: false, cancelled: true, message: '止めました。' });
+      else emitS(sl, 'muse:done', { ok: true });
+    } else if (o && o.kind === 'unqueued') emitS(sl, 'muse:done', { ok: false, cancelled: true, message: '送るのを取り消しました。' });
   }, (e: unknown) => {
-    if (activeTurn !== t) return;
-    if (!retried && s === session && settings().museModel && isModelDenied(msgOf(e))) {
+    if (sl.activeTurn !== t) return;
+    if (!retried && s === sl.session && settings().museModel && isModelDenied(msgOf(e))) {
       const hold: Recovering = { recovering: true };
-      activeTurn = hold;
-      fallbackModel(s, prep, hold, msgOf(e));
+      sl.activeTurn = hold;
+      fallbackModel(sl, s, prep, hold, msgOf(e));
       return;
     }
     // 期限切れが、終わりの知らせではなくエラーとして届いたときも、同じく1回だけ要約して送り直す
-    if (!retried && s === session && isExpired({ message: msgOf(e) })) {
+    if (!retried && s === sl.session && isExpired({ message: msgOf(e) })) {
       const hold: Recovering = { recovering: true };
-      activeTurn = hold;
-      recover(s, prep, hold);
+      sl.activeTurn = hold;
+      recover(sl, s, prep, hold);
       return;
     }
-    emit('muse:done', { ok: false, message: isExpired({ message: msgOf(e) }) ? EXPIRED_MSG : `途中で止まりました：${clip(msgOf(e), 200)}` });
+    emitS(sl, 'muse:done', { ok: false, message: isExpired({ message: msgOf(e) }) ? EXPIRED_MSG : `途中で止まりました：${clip(msgOf(e), 200)}` });
   })
     .finally(() => {
-      if (activeTurn !== t) return;
+      if (sl.activeTurn !== t) return;
       // 順番待ちがあれば、それが次のやりとり（Muse Code が続けて送る）
-      const next = queuedTurns.shift();
-      if (next && s === session) {
-        queuedBodies.delete(next);
-        activeTurn = next;
-        emit('muse:queue', { count: queuedTurns.length });
+      const next = sl.queuedTurns.shift();
+      if (next && s === sl.session) {
+        sl.queuedBodies.delete(next);
+        sl.activeTurn = next;
+        emitS(sl, 'muse:queue', { count: sl.queuedTurns.length });
         return;
       }
-      activeTurn = null;
-      emit('muse:idle', {});
+      sl.activeTurn = null;
+      emitS(sl, 'muse:idle', {});
     });
-  return { ok: true, ...(ifBusy === 'queue' && queuedTurns.includes(t) ? { queued: true } : {}) };
+  return { ok: true, ...(ifBusy === 'queue' && sl.queuedTurns.includes(t) ? { queued: true } : {}) };
 }
 
 // 会話を要約（compaction）してから、同じ内容を送り直す
-async function recover(s: Loose, prep: Prepared, hold: Recovering): Promise<void> {
+async function recover(sl: Slot, s: Loose, prep: Prepared, hold: Recovering): Promise<void> {
   const end = (message: string) => {
-    if (activeTurn !== hold) return;
-    activeTurn = null;
-    emit('muse:done', { ok: false, message });
-    emit('muse:idle', {});
+    if (sl.activeTurn !== hold) return;
+    sl.activeTurn = null;
+    emitS(sl, 'muse:done', { ok: false, message });
+    emitS(sl, 'muse:idle', {});
   };
-  emit('muse:notice', { message: '前の続きに使う情報の期限が切れていたので（時間がたった会話で起きます）、会話を要約してから送り直します…' });
+  emitS(sl, 'muse:notice', { message: '前の続きに使う情報の期限が切れていたので（時間がたった会話で起きます）、会話を要約してから送り直します…' });
   let outcome = 'failed';
   try {
     const waiting = new Promise<string>((resolve) => {
-      compactWait = resolve;
-      setTimeout(() => { if (compactWait === resolve) { compactWait = null; resolve('timedOut'); } }, 3 * 60000);
+      sl.compactWait = resolve;
+      setTimeout(() => { if (sl.compactWait === resolve) { sl.compactWait = null; resolve('timedOut'); } }, 3 * 60000);
     });
     const r = await s.compact();
-    if (r && r.status === 'noop') { compactWait = null; outcome = 'noop'; } else outcome = await waiting;
-  } catch { compactWait = null; outcome = 'failed'; }
-  if (activeTurn !== hold || s !== session) return;
+    if (r && r.status === 'noop') { sl.compactWait = null; outcome = 'noop'; } else outcome = await waiting;
+  } catch { sl.compactWait = null; outcome = 'failed'; }
+  if (sl.activeTurn !== hold || s !== sl.session) return;
   if (outcome !== 'compacted') { end(EXPIRED_MSG); return; }
-  const r = await startTurn(s, prep, true);
-  if (!r.ok && activeTurn === hold) end(r.message || '送り直せませんでした。');
+  const r = await startTurn(sl, s, prep, true);
+  if (!r.ok && sl.activeTurn === hold) end(r.message || '送り直せませんでした。');
 }
 
 // 選んだモデルが「無いか、使う権限がない」と断られたとき：そのモデルを覚えて、設定を既定のモデルに戻し、同じ内容を送り直す
-async function fallbackModel(s: Loose, prep: Prepared, hold: Recovering, why: string): Promise<void> {
+async function fallbackModel(sl: Slot, s: Loose, prep: Prepared, hold: Recovering, why: string): Promise<void> {
   const end = (message: string) => {
-    if (activeTurn !== hold) return;
-    activeTurn = null;
-    emit('muse:done', { ok: false, message });
-    emit('muse:idle', {});
+    if (sl.activeTurn !== hold) return;
+    sl.activeTurn = null;
+    emitS(sl, 'muse:done', { ok: false, message });
+    emitS(sl, 'muse:idle', {});
   };
   const want = settings().museModel || '';
   const label = (modelRows.find((m) => m.modelId === want) || {}).displayLabel || want;
@@ -589,60 +646,69 @@ async function fallbackModel(s: Loose, prep: Prepared, hold: Recovering, why: st
   lastDenied = { at: new Date().toISOString(), modelId: want, selection: lastSelection, error: clip(why, 300) };
   writeDiag();
   try { store?.save?.({ museModel: '' }); } catch { /* 戻せなくても送り直しは試す */ }
-  modelApplied = '';
+  // ほかのタブの会話も、次に送るときに既定のモデルへ選び直す
+  for (const o of slots.values()) o.modelApplied = '!';
   emit('muse:modelReset', { model: want });
-  emit('muse:notice', { message: `選んだモデル（${clip(label, 40)}）は、この Muse Code では呼べませんでした。既定のモデルに戻して送り直します…` });
-  try { await ensureModel(s, true); } catch (e) { end((e as MuseProblem).userMessage || `既定のモデルに戻せませんでした：${clip(msgOf(e), 200)}`); return; }
-  if (activeTurn !== hold || s !== session) return;
-  const r = await startTurn(s, prep, true);
-  if (!r.ok && activeTurn === hold) end(r.message || '送り直せませんでした。');
+  emitS(sl, 'muse:notice', { message: `選んだモデル（${clip(label, 40)}）は、この Muse Code では呼べませんでした。既定のモデルに戻して送り直します…` });
+  try { await ensureModel(sl, s, true); } catch (e) { end((e as MuseProblem).userMessage || `既定のモデルに戻せませんでした：${clip(msgOf(e), 200)}`); return; }
+  if (sl.activeTurn !== hold || s !== sl.session) return;
+  const r = await startTurn(sl, s, prep, true);
+  if (!r.ok && sl.activeTurn === hold) end(r.message || '送り直せませんでした。');
 }
 
 // 順番待ちを全部取り消して、その中身を返す（入力欄に戻すため）
-export async function unqueue(): Promise<Ok & { restored?: string }> {
-  const list = queuedTurns;
-  queuedTurns = [];
+async function unqueueSlot(sl: Slot): Promise<Ok & { restored?: string }> {
+  const list = sl.queuedTurns;
+  sl.queuedTurns = [];
   const back: string[] = [];
   for (const t of list) {
-    const body = queuedBodies.get(t) || '';
-    queuedBodies.delete(t);
+    const body = sl.queuedBodies.get(t) || '';
+    sl.queuedBodies.delete(t);
     try {
       const r = await t.unqueue();
       if (r && r.ack && r.ack.status === 'accepted' && body) back.push(body);
     } catch { /* もう送られていた */ }
   }
-  emit('muse:queue', { count: 0 });
+  emitS(sl, 'muse:queue', { count: 0 });
   return { ok: true, restored: back.join('\n\n') };
+}
+export async function unqueue(slotId: string): Promise<Ok & { restored?: string }> {
+  const sl = slots.get(String(slotId || ''));
+  return sl ? unqueueSlot(sl) : { ok: true, restored: '' };
 }
 
 // 止める：今の考えを、優先の窓口（turn/interrupt）で止める。まだ返事が出ていなければ、送った発言も取り下げる（retract）。
 // 順番待ちも取り消す。止まった知らせが来ないときは、少し待ってから通常の窓口（turn/cancel）でも止める
-export async function stop(): Promise<Ok & { restored?: string }> {
-  const queued = queuedTurns.length ? await unqueue() : { ok: true, restored: '' };
-  const t = activeTurn;
+export async function stop(slotId: string): Promise<Ok & { restored?: string }> {
+  const sl = slots.get(String(slotId || ''));
+  if (!sl) return { ok: true, restored: '' };
+  const queued = sl.queuedTurns.length ? await unqueueSlot(sl) : { ok: true, restored: '' };
+  const t = sl.activeTurn;
   if (!t) return { ok: true, restored: queued.restored };
   if ((t as Recovering).recovering) {
-    activeTurn = null;
-    if (compactWait) { const done = compactWait; compactWait = null; done('cancelled'); }
-    emit('muse:done', { ok: false, cancelled: true, message: '止めました。' });
-    emit('muse:idle', {});
+    sl.activeTurn = null;
+    if (sl.compactWait) { const done = sl.compactWait; sl.compactWait = null; done('cancelled'); }
+    emitS(sl, 'muse:done', { ok: false, cancelled: true, message: '止めました。' });
+    emitS(sl, 'muse:idle', {});
     return { ok: true, restored: queued.restored };
   }
   try { await t.interrupt({ retract: true }); } catch { try { await t.cancel(); } catch { /* もう終わっている */ } }
-  setTimeout(() => { if (activeTurn === t) { try { t.cancel(); } catch { /* もう終わっている */ } } }, 8000);
+  setTimeout(() => { if (sl.activeTurn === t) { try { t.cancel(); } catch { /* もう終わっている */ } } }, 8000);
   return { ok: true, restored: queued.restored };
 }
 
-export function answerApproval(id: string, choiceId: string): Ok {
-  const a = approvals.get(id);
-  if (!a || a.gen !== gen || !session) return { ok: false, message: 'この確認はもう終わっています。' };
-  approvals.delete(id);
+export function answerApproval(slotId: string, id: string, choiceId: string): Ok {
+  const sl = slots.get(String(slotId || ''));
+  const a = sl && sl.approvals.get(id);
+  if (!sl || !a || a.gen !== sl.gen || !sl.session) return { ok: false, message: 'この確認はもう終わっています。' };
+  sl.approvals.delete(id);
   a.resolve({ choiceId: String(choiceId) });
   return { ok: true };
 }
 
-export async function answerQuestion(id: string, answers: QuestionAnswer[]): Promise<Ok> {
-  if (!session) return { ok: false, message: '会話が終わっています。' };
+export async function answerQuestion(slotId: string, id: string, answers: QuestionAnswer[]): Promise<Ok> {
+  const sl = slots.get(String(slotId || ''));
+  if (!sl || !sl.session) return { ok: false, message: '会話が終わっています。' };
   const clean = (Array.isArray(answers) ? answers : []).map((a): QuestionAnswer => {
     const out: QuestionAnswer = { questionId: String(a && a.questionId) };
     if (a && a.selectedLabel) out.selectedLabel = String(a.selectedLabel);
@@ -652,33 +718,33 @@ export async function answerQuestion(id: string, answers: QuestionAnswer[]): Pro
     return out;
   });
   try {
-    await session.answerUserInput(String(id), clean);
+    await sl.session.answerUserInput(String(id), clean);
     // 何を選んだか・何と書いたかを、会話の記録に残す（開き直したときも見えるように）
-    const lines = answerLines(askedSets.get(String(id)) || [], clean);
-    if (museLog && lines.length) history.upsert(museLog, { id: `answer:${id}`, role: 'user', text: answerText(lines), at: new Date().toISOString() });
-    askedSets.delete(String(id));
+    const lines = answerLines(sl.askedSets.get(String(id)) || [], clean);
+    if (sl.log && lines.length) history.upsert(sl.log, { id: `answer:${id}`, role: 'user', text: answerText(lines), at: new Date().toISOString() });
+    sl.askedSets.delete(String(id));
     return { ok: true };
   } catch (e) {
     return { ok: false, message: `答えを送れませんでした：${clip(msgOf(e), 200)}` };
   }
 }
 
-function dropLocal(): void {
-  if (eventsAbort) { eventsAbort.abort(); eventsAbort = null; }
-  session = null;
-  sessionRoot = '';
-  sessionResumed = false;
-  modelApplied = '';
-  museLog = null;
-  museImport = null;
-  activeTurn = null;
-  queuedTurns = [];
-  queuedBodies.clear();
-  if (compactWait) { const done = compactWait; compactWait = null; done('cancelled'); }
-  gen += 1;
-  approvals.clear();
-  askedInputs.clear();
-  askedSets.clear();
+function dropLocal(sl: Slot): void {
+  if (sl.eventsAbort) { sl.eventsAbort.abort(); sl.eventsAbort = null; }
+  sl.session = null;
+  sl.root = '';
+  sl.resumed = false;
+  sl.modelApplied = '';
+  sl.log = null;
+  sl.imported = null;
+  sl.activeTurn = null;
+  sl.queuedTurns = [];
+  sl.queuedBodies.clear();
+  if (sl.compactWait) { const done = sl.compactWait; sl.compactWait = null; done('cancelled'); }
+  sl.gen += 1;
+  sl.approvals.clear();
+  sl.askedInputs.clear();
+  sl.askedSets.clear();
 }
 // 手放している途中の会話（session/leave を送って、手放し終わる知らせを待っているもの）。
 // 手放し終わる前に同じ会話を開き直すと「a session/leave is in progress」と断られるので、開く前に待つ
@@ -700,31 +766,47 @@ export async function waitLeft(sid: string, ms = 15000): Promise<void> {
   await Promise.race([w.done, new Promise<void>((r) => setTimeout(r, ms))]);
 }
 export const isLeaveBusy = (m: unknown): boolean => /session\/leave is in progress/i.test(String(m || ''));
-async function dropSession(): Promise<void> {
-  const s = session;
-  const t = activeTurn;
-  dropLocal();
-  if (t) { try { await t.interrupt(); } catch { /* もう終わっている */ } }
+async function dropSession(sl: Slot): Promise<void> {
+  const s = sl.session;
+  const t = sl.activeTurn;
+  dropLocal(sl);
+  if (t && !(t as Recovering).recovering) { try { await t.interrupt(); } catch { /* もう終わっている */ } }
   if (s) {
     const sid = String(s.sessionId || '');
     markLeaving(sid);
     try { await s.leave(); } catch { leftDone(sid); /* 対応していない版など */ }
   }
 }
-export async function newChat(): Promise<Ok> { await dropSession(); return { ok: true }; }
+// タブを閉じる（その会話を手放す）。返事の途中なら閉じない（先に止めてもらう）
+export async function close(slotId: string): Promise<Ok> {
+  const sl = slots.get(String(slotId || ''));
+  if (!sl) return { ok: true };
+  if (sl.activeTurn) return { ok: false, message: '返事の途中なので閉じられません。止めてから閉じてください。' };
+  sl.closed = true;
+  slots.delete(sl.id);
+  await dropSession(sl);
+  return { ok: true };
+}
+// 画面を読み込み直したとき：前の画面のタブの会話を全部手放す（返事の途中でも止める）
+export async function closeAll(): Promise<Ok> {
+  const all = [...slots.values()];
+  slots.clear();
+  for (const sl of all) { sl.closed = true; await dropSession(sl); }
+  return { ok: true };
+}
 
 // ---------- Muse Code 側の会話（端末などで話したもの）を一覧に出す ----------
 const SID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export async function externalSessions(): Promise<ExternalList> {
   let r: Loose;
   try {
-    const c = client || await startHost();
+    const c = await host();
     r = await c.listSessions({ limit: 100 });
   } catch (e) {
     return { ok: false, message: (e as MuseProblem)?.userMessage || `Muse Code の会話を読めませんでした：${clip(msgOf(e), 200)}`, items: [] };
   }
   const known = new Set(history.list('muse').map((m) => m.sessionId).filter(Boolean));
-  if (session) known.add(session.sessionId);
+  for (const o of sessionsOpen()) known.add(o.session.sessionId);
   const items: ExternalList['items'] = [];
   for (const x of (r && Array.isArray(r.sessions) ? r.sessions : []) as Loose[]) {
     if (!x || !SID_RE.test(String(x.sessionId || '')) || known.has(x.sessionId)) continue;
@@ -740,38 +822,39 @@ export async function externalSessions(): Promise<ExternalList> {
 }
 
 // Muse Code の会話を開き直す（excludeItems=false なら、Muse Code 側の発言も受け取る）
-async function resumeInto(sessionId: string, withItems: boolean): Promise<Loose> {
-  await dropSession();
-  const c = client || await startHost();
+async function resumeInto(sl: Slot, sessionId: string, withItems: boolean): Promise<Loose> {
+  await dropSession(sl);
+  const c = await host();
   // 手放している途中なら、手放し終わるのを待ってから開く。それでも「手放している途中」と断られたら、少し待って開き直す
   await waitLeft(sessionId);
-  const g = ++gen;
+  const g = ++sl.gen;
   const open = () => c.resumeSession({
     sessionId,
     excludeItems: !withItems,
     ...(withItems ? { history: 'inline' } : {}),
-    onApproval: approvalHandler(g),
-    onApprovalError: () => { if (g === gen) emit('muse:problem', { message: '許可の返事を Muse Code に送れませんでした。' }); },
+    onApproval: approvalHandler(sl, g),
+    onApprovalError: () => { if (g === sl.gen) emitS(sl, 'muse:problem', { message: '許可の返事を Muse Code に送れませんでした。' }); },
   });
   let s: Loose = null;
   for (let i = 0; ; i++) {
     try { s = await open(); break; } catch (e) {
-      if (i >= 4 || !isLeaveBusy(msgOf(e)) || g !== gen) throw e;
+      if (i >= 4 || !isLeaveBusy(msgOf(e)) || g !== sl.gen) throw e;
       await new Promise((r) => setTimeout(r, 600 * (i + 1)));
     }
   }
-  if (g !== gen) throw problem('busy', '別の会話を開いている途中でした。もう一度選んでください。');
-  session = s;
-  sessionResumed = true;
-  pump(s);
-  offerQuestions(s);
+  if (sl.closed) throw closedProblem(sl, s);
+  if (g !== sl.gen) throw problem('busy', '別の会話を開いている途中でした。もう一度選んでください。');
+  sl.session = s;
+  sl.resumed = true;
+  pump(sl, s);
+  offerQuestions(sl, s);
   return s;
 }
 
-async function openExternal(sessionId: string): Promise<OpenResult> {
+async function openExternal(sl: Slot, sessionId: string): Promise<OpenResult> {
   const title = history.externalTitle(`ms:${sessionId}`) || museInfo.get(sessionId) || '無題の会話';
   let s: Loose;
-  try { s = await resumeInto(sessionId, true); } catch (e) {
+  try { s = await resumeInto(sl, sessionId, true); } catch (e) {
     const pe = e as MuseProblem;
     return { ok: false, message: `Muse Code の会話を開けませんでした：${clip((pe && (pe.userMessage || pe.message)) || '不明', 150)}` };
   }
@@ -781,8 +864,8 @@ async function openExternal(sessionId: string): Promise<OpenResult> {
     const v = viewItem(it);
     if (v) entries.push({ ...v, at: v.at || '' });
   }
-  sessionRoot = '';
-  museImport = { title, entries };
+  sl.root = '';
+  sl.imported = { title, entries };
   const createdAt = String((s.opening && s.opening.result && s.opening.result.session && s.opening.result.session.createdAt) || '');
   const log: ConvLog = { id: `ms:${sessionId}`, kind: 'muse', source: 'muse', title, entries, sessionId, root: '', createdAt, updatedAt: createdAt };
   const note = h && h.mode !== 'inline'
@@ -791,26 +874,36 @@ async function openExternal(sessionId: string): Promise<OpenResult> {
   return { ok: true, log, readonly: false, note };
 }
 
-// 一覧から選んだ会話を開く。Muse Code の会話（session）を開き直して、続きから話せるようにする
-export async function openConversation(id: string): Promise<OpenResult> {
-  if (activeTurn) return { ok: false, message: 'Muse Code の返事の途中です。止めてから開いてください。' };
+// ほかのタブで開いている会話か（同じ会話を2つのタブで開くと、返事が混ざるので開かない）
+function openElsewhere(sl: Slot, sid: string, logId: string): boolean {
+  return [...slots.values()].some((o) => o !== sl && ((sid && o.session && o.session.sessionId === sid) || (logId && o.log === logId)));
+}
+
+// 一覧から選んだ会話を、そのタブで開く。Muse Code の会話（session）を開き直して、続きから話せるようにする
+export async function openConversation(slotId: string, id: string): Promise<OpenResult> {
+  const sl = slotOf(slotId);
+  if (!sl) return NO_SLOT;
+  if (sl.activeTurn) return { ok: false, message: 'このタブは返事の途中です。止めてから開くか、ほかのタブで開いてください。' };
   if (String(id).startsWith('ms:')) {
     const sid = String(id).slice(3);
     if (!SID_RE.test(sid)) return { ok: false, message: 'この会話は見つかりません。' };
-    return openExternal(sid);
+    if (openElsewhere(sl, sid, '')) return { ok: false, message: 'この会話は、ほかのタブで開いています。' };
+    return openExternal(sl, sid);
   }
   const log = history.get(id);
   if (!log || log.kind !== 'muse') return { ok: false, message: 'この会話は見つかりません。' };
-  if (!log.sessionId) return { ok: true, log, readonly: true, note: 'この会話は続きから話せません（Muse Code の記録がありません）。' };
+  if (openElsewhere(sl, log.sessionId || '', log.id)) return { ok: false, message: 'この会話は、ほかのタブで開いています。' };
+  if (!log.sessionId) { await dropSession(sl); sl.log = log.id; return { ok: true, log, readonly: true, note: 'この会話は続きから話せません（Muse Code の記録がありません）。' }; }
   // いま開いている会話をもう一度選んだときは、手放さずにそのまま使う（手放してすぐ開き直すと断られる）
-  if (session && session.sessionId === log.sessionId) { museLog = log.id; return { ok: true, log, readonly: false }; }
+  if (sl.session && sl.session.sessionId === log.sessionId) { sl.log = log.id; return { ok: true, log, readonly: false }; }
   try {
-    await resumeInto(log.sessionId, false); // 表示はこちらの記録を使う
-    sessionRoot = log.root || '';
-    museLog = log.id;
+    await resumeInto(sl, log.sessionId, false); // 表示はこちらの記録を使う
+    sl.root = log.root || '';
+    sl.log = log.id;
     return { ok: true, log, readonly: false };
   } catch (e) {
     const pe = e as MuseProblem;
+    sl.log = log.id;
     return { ok: true, log, readonly: true, note: `Muse Code で続きを開けませんでした（${clip((pe && (pe.userMessage || pe.message)) || '不明', 150)}）。記録の表示だけしています。` };
   }
 }
@@ -847,7 +940,7 @@ async function probeUsage(c: Loose): Promise<void> {
 export async function usage({ refresh = false }: { refresh?: boolean } = {}): Promise<UsageResult> {
   let note = '';
   try {
-    const c = client || await startHost();
+    const c = await host();
     let r = await c.readUsage();
     if (r && r.usage) keepUsage(r.usage);
     // 2分より古い（または何も届いていない）ときだけ、問い合わせて取り直す
@@ -911,10 +1004,11 @@ export function selectionOf(row: Loose, cat: { providerId: string; profileId: st
 }
 
 // Muse Code で選べるモデル。会話があれば、その会話の今のモデルに印が付く（モデルは呼ばないので利用枠は使わない）
-export async function models(): Promise<MuseModelList> {
+export async function models(slotId?: string): Promise<MuseModelList> {
   try {
-    const c = client || await startHost();
-    const r = await c.listModels(session ? { sessionId: session.sessionId } : {});
+    const c = await host();
+    const sl = (slotId && slots.get(String(slotId))) || sessionsOpen()[0];
+    const r = await c.listModels(sl && sl.session ? { sessionId: sl.session.sessionId } : {});
     keepCatalog(r);
     return { ok: true, models: modelRows.map(toModel).filter((m) => m.id) };
   } catch (e) {
@@ -932,41 +1026,50 @@ function effortFor(modelId: string, effort: string): string {
 }
 
 // 今の会話を、選んだモデルに合わせる。モデルを選んでいない（既定）ときは、会話のモデルをそのままにする
-async function ensureModel(s: Loose, force = false): Promise<void> {
+// （断られて既定に戻したときや、設定で選び直したとき（modelApplied が '!'）は、既定のモデルにも選び直す）
+async function ensureModel(sl: Slot, s: Loose, force = false): Promise<void> {
   const want = settings().museModel || '';
+  const must = force || sl.modelApplied === '!';
   // 考える深さを選んでいるときは、そのモデルで選べるかを確かめるために一覧を読んでおく
-  if (client && !want && !force && settings().museEffort && !modelRows.length) {
+  if (client && !want && !must && settings().museEffort && !modelRows.length) {
     try { keepCatalog(await client.listModels({ sessionId: s.sessionId })); } catch { /* 読めなければ深さは付けない */ }
   }
-  if (!client || (!want && !force)) return;
+  if (!client || (!want && !must)) return;
   const key = `${s.sessionId}|${want}`;
-  if (!force && modelApplied === key) return;
+  if (!must && sl.modelApplied === key) return;
   keepCatalog(await client.listModels({ sessionId: s.sessionId }));
   const target = want ? modelRows.find((m) => m.modelId === want) : modelRows.find((m) => m.isDefault);
   if (!target) {
     if (want) throw problem('model', `選んだモデル（${want}）が、今の Muse Code の一覧にありません。モデルを選び直してください。`);
+    sl.modelApplied = key;
     return;
   }
   // 同じモデルでも、前に接続先なしで選んでいたことがあるので、毎回選び直す（呼ぶだけで利用枠は使わない）
   lastSelection = selectionOf(target, catalog);
   await s.setModel(lastSelection);
-  modelApplied = key;
+  sl.modelApplied = key;
   writeDiag();
 }
 
-// 設定でモデルを選び直したとき：返事を待っていなければ、今の会話にもすぐ合わせる（既定に戻したときは既定のモデルに）
+// 設定でモデルを選び直したとき：返事を待っていないタブの会話は、すぐに合わせる（既定に戻したときは既定のモデルに）。
+// 返事の途中のタブは、次に送るときに合わせる
 export async function applyModel(): Promise<Ok> {
-  modelApplied = '';
-  if (!session || activeTurn) return { ok: true };
-  try { await ensureModel(session, true); return { ok: true }; } catch (e) {
-    return { ok: false, message: (e as MuseProblem).userMessage || `Muse Code のモデルを切り替えられませんでした：${clip(msgOf(e), 200)}` };
+  let fail = '';
+  for (const sl of slots.values()) {
+    sl.modelApplied = '!';
+    if (!sl.session || sl.activeTurn) continue;
+    try { await ensureModel(sl, sl.session, true); } catch (e) {
+      fail = fail || (e as MuseProblem).userMessage || `Muse Code のモデルを切り替えられませんでした：${clip(msgOf(e), 200)}`;
+    }
   }
+  return fail ? { ok: false, message: fail } : { ok: true };
 }
 
 export async function shutdown(): Promise<void> {
   const c = client;
   client = null;
-  dropLocal();
+  for (const sl of slots.values()) dropLocal(sl);
+  slots.clear();
   if (c) { try { await Promise.race([c.close(), new Promise((r) => setTimeout(r, 3000))]); } catch { /* 終了済み */ } }
 }
 

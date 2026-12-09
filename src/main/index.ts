@@ -292,15 +292,16 @@ function registerIpc(): void {
   handle('history:external', (kind) => (kind === 'muse' ? muse.externalSessions() : claude.codeSessions()));
 
   // Muse Code の会話（SDK で muse serve を動かす）
-  handle('muse:send', (payload) => muse.send(payload));
-  handle('muse:stop', () => muse.stop());
-  handle('muse:unqueue', () => muse.unqueue());
-  handle('muse:new', () => muse.newChat());
-  handle('muse:approval', (id, choiceId) => muse.answerApproval(id, choiceId));
-  handle('muse:question', (id, answers) => muse.answerQuestion(id, answers));
-  handle('muse:open', (id) => muse.openConversation(String(id || '')));
+  handle('muse:send', (slot, payload) => muse.send(String(slot || ''), payload));
+  handle('muse:stop', (slot) => muse.stop(String(slot || '')));
+  handle('muse:unqueue', (slot) => muse.unqueue(String(slot || '')));
+  handle('muse:close', (slot) => muse.close(String(slot || '')));
+  handle('muse:closeAll', () => muse.closeAll());
+  handle('muse:approval', (slot, id, choiceId) => muse.answerApproval(String(slot || ''), id, choiceId));
+  handle('muse:question', (slot, id, answers) => muse.answerQuestion(String(slot || ''), id, answers));
+  handle('muse:open', (slot, id) => muse.openConversation(String(slot || ''), String(id || '')));
   handle('muse:usage', (opts) => muse.usage({ refresh: !!(opts && opts.refresh) }));
-  handle('muse:models', () => muse.models());
+  handle('muse:models', (slot) => muse.models(slot ? String(slot) : undefined));
   handle('muse:applyModel', () => muse.applyModel());
 
   // Mac の「メモ」

@@ -122,7 +122,8 @@ const TAB_TIPS: Record<'claude' | 'web' | 'muse' | 'duet' | 'shell', { head: str
   muse: {
     head: 'Muse Code（Meta）',
     points: [
-      '「会話」（LINE風）と「端末」を切り替えて使える',
+      '会話（LINE風）をタブでいくつも開いて、同時に進められる',
+      '左に会話の一覧。いま返事を書いている会話は、うすいマスタード色',
       'モデルと考える深さを、会話の下で選べる',
       '個人の仕事場だけに出す（会社の情報は渡さない）',
     ],
@@ -483,7 +484,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
               onWs={async (patch) => applyAndKeep(await save({ profiles: settings.profiles.map((p) => (p.id === settings.activeProfile ? { ...p, ...patch } : p)) }))} />
             {ws && <WebClaudePanel active={tab === 'web'} visible={!drawer && !usageOpen && !resizing && !memoOpen && !tip && !peek} profile={ws} onUseCode={() => useCode(ws)} />}
             {ws && ws.duet !== false && <WebClaudePanel slot="duet" active={tab === 'duet'} visible={!drawer && !usageOpen && !resizing && !memoOpen && !tip && !peek} profile={ws} onUseCode={() => useCode(ws)} onSaved={() => { desk().settings.get().then(applyAndKeep).catch(() => {}); }} />}
-            <MusePanel ref={museRef} active={tab === 'muse' && museOn} museOn={museOn} settings={settings} onShowMe={() => { if (museOn) selectTab('muse'); }}
+            <MusePanel ref={museRef} active={tab === 'muse' && museOn} settings={settings}
               onPrefs={async (p) => {
                 applyAndKeep(await save(p));
                 // 今の会話にもすぐ合わせる（返事を待っているときは、次に送るときに合わせる）

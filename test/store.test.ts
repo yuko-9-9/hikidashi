@@ -104,11 +104,6 @@ try {
     assert.deepStrictEqual(store.get().railFolded, ['cw', 'slack']);
     assert.strictEqual(store.profile('default')?.showCal, true);
 
-    // Muse Code の自動起動は初めはオン
-    assert.strictEqual(store.get().museAuto, true);
-    store.save({ museAuto: false });
-    assert.strictEqual(store.get().museAuto, false);
-
     // 左の欄の幅は220〜600、開け閉めは覚える
     store.save({ railWidth: 9999, railOpen: false });
     assert.deepStrictEqual([store.get().railWidth, store.get().railOpen], [600, false]);

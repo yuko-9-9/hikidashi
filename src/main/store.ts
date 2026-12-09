@@ -10,7 +10,6 @@ interface Stored {
   museCmd: string;
   museModel: string;
   museEffort: string;
-  museAuto: boolean;
   shareCtx: boolean;
   colors: ColorPrefs;
   byProfile: Record<string, Partial<NotionSettings>>;
@@ -42,7 +41,6 @@ const DEFAULTS: Stored = {
   // Muse Code のモデルと考える深さ（空なら Muse Code の既定）。Muse Code は個人の仕事場だけで使うので、仕事場ごとには分けない
   museModel: '',
   museEffort: '',
-  museAuto: true,
   shareCtx: true,
   // 画面の色（設定の「画面の色」で選んだもの）。無い項目は初期の色
   colors: {},
@@ -234,7 +232,6 @@ export function save(patch: SettingsPatch | null | undefined): PublicSettings {
   if ('railFolded' in patch) data.railFolded = foldedOf(patch.railFolded);
   if ('theme' in patch) data.theme = themeOf(patch.theme);
   if ('museModel' in patch) { const v = str(patch.museModel, 100); data.museModel = /^[A-Za-z0-9._:/-]+$/.test(v) ? v : ''; }
-  if ('museAuto' in patch) data.museAuto = patch.museAuto !== false;
   if ('museEffort' in patch) { const v = str(patch.museEffort, 20); data.museEffort = MUSE_EFFORTS.includes(v) ? v : ''; }
   if ('colors' in patch) data.colors = cleanColors(patch.colors);
   if ('notionProps' in patch && patch.notionProps && typeof patch.notionProps === 'object') {

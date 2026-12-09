@@ -53,7 +53,6 @@ export interface PublicSettings extends NotionSettings {
   museCmd: string;
   museModel: string;   // Muse Code のモデル（空なら Muse Code の既定）
   museEffort: string;  // Muse Code の考える深さ（空ならモデルの既定）
-  museAuto: boolean;   // 開いたとき、Muse Code の端末を自動で起動する（端末で使っているとき）
   shareCtx: boolean;
   profiles: Profile[];
   activeProfile: string;
@@ -70,7 +69,7 @@ export interface PublicSettings extends NotionSettings {
 export type TermApp = 'auto' | 'warp' | 'ghostty' | 'iterm' | 'terminal';
 export interface TermAppInfo { id: Exclude<TermApp, 'auto'>; name: string; installed: boolean }
 export type SettingsPatch = Partial<Pick<PublicSettings,
-  'claudeDir' | 'museDir' | 'museCmd' | 'museModel' | 'museEffort' | 'museAuto' | 'shareCtx' | 'railWidth' | 'railOpen' | 'railFolded' | 'theme' | 'termDir' | 'termApp' | 'colors' | 'profiles' | 'activeProfile' | 'calendars' |
+  'claudeDir' | 'museDir' | 'museCmd' | 'museModel' | 'museEffort' | 'shareCtx' | 'railWidth' | 'railOpen' | 'railFolded' | 'theme' | 'termDir' | 'termApp' | 'colors' | 'profiles' | 'activeProfile' | 'calendars' |
   'notionUserId' | 'notionUserName' | 'notionSources' | 'notionProps'>>;
 
 // ---------- 共通の返事 ----------
@@ -288,16 +287,18 @@ export interface InvokeMap {
   'history:remove': { args: [id: string]; ret: Ok };
   'history:external': { args: [kind: ConvKind]; ret: ExternalList };
   // mode：new（ふつうに送る）・steer（考えている途中に割り込んで足す）・queue（今の返事が終わったら送る）・replace（今の考えを止めて、これで考え直す）
-  'muse:send': { args: [payload: { text: string; mode?: MuseSendMode; attachments?: MuseAttachment[] }]; ret: Ok & { queued?: boolean } };
+  // Muse Code の会話はタブ（slot）ごと。slot は画面が決める id（英数字と - _、40文字まで）
+  'muse:send': { args: [slot: string, payload: { text: string; mode?: MuseSendMode; attachments?: MuseAttachment[] }]; ret: Ok & { queued?: boolean } };
   // 止める：今の考えを止め、あとで送る予定のものも取り消す。restored は入力欄に戻す文
-  'muse:stop': { args: []; ret: Ok & { restored?: string } };
-  'muse:unqueue': { args: []; ret: Ok & { restored?: string } };
-  'muse:new': { args: []; ret: Ok };
-  'muse:approval': { args: [id: string, choiceId: string]; ret: Ok };
-  'muse:question': { args: [id: string, answers: QuestionAnswer[]]; ret: Ok };
-  'muse:open': { args: [id: string]; ret: OpenResult };
+  'muse:stop': { args: [slot: string]; ret: Ok & { restored?: string } };
+  'muse:unqueue': { args: [slot: string]; ret: Ok & { restored?: string } };
+  'muse:close': { args: [slot: string]; ret: Ok };
+  'muse:closeAll': { args: []; ret: Ok };
+  'muse:approval': { args: [slot: string, id: string, choiceId: string]; ret: Ok };
+  'muse:question': { args: [slot: string, id: string, answers: QuestionAnswer[]]; ret: Ok };
+  'muse:open': { args: [slot: string, id: string]; ret: OpenResult };
   'muse:usage': { args: [opts?: { refresh?: boolean }]; ret: UsageResult };
-  'muse:models': { args: []; ret: MuseModelList };
+  'muse:models': { args: [slot?: string]; ret: MuseModelList };
   'muse:applyModel': { args: []; ret: Ok };
   // key：仕事場の id（claude.ai のタブ）か、<仕事場の id>~duet（Claude Duet のタブ。ログインは同じ仕事場の claude.ai と同じ）
   'web:show': { args: [key: string, bounds: WebBounds]; ret: Ok };
@@ -331,20 +332,22 @@ export interface EventMap {
   'claude:account': ClaudeAccountInfo;
   'claude:permission': { id: string; tool: string; detail: string };
   'claude:permission-closed': { id: string };
-  'muse:history': { id: string; title: string };
-  'muse:item': MuseItemView;
-  'muse:approval': ApprovalView;
-  'muse:approval-closed': { id: string; decision: string };
-  'muse:question': QuestionSet;
-  'muse:question-closed': { id: string };
-  'muse:done': { ok: boolean; cancelled?: boolean; message?: string };
-  'muse:idle': Record<string, never>;
+  // Muse Code の会話の知らせ。slot：どのタブの会話か（muse:host・muse:ended・muse:modelReset は全部のタブあて）
+  'muse:history': Slotted<{ id: string; title: string }>;
+  'muse:item': Slotted<MuseItemView>;
+  'muse:approval': Slotted<ApprovalView>;
+  'muse:approval-closed': Slotted<{ id: string; decision: string }>;
+  'muse:question': Slotted<QuestionSet>;
+  'muse:question-closed': Slotted<{ id: string }>;
+  // code：'auth' は Muse Code にログインしていない（画面に「ログインする」を出す）
+  'muse:done': Slotted<{ ok: boolean; cancelled?: boolean; message?: string; code?: string }>;
+  'muse:idle': { slot: string };
   // あとで送る予定のメッセージの数（今の返事が終わると、順に送られる）
-  'muse:queue': { count: number };
+  'muse:queue': Slotted<{ count: number }>;
   'muse:host': { version: string; sdk: string; mismatch: boolean };
   'muse:ended': { message: string };
-  'muse:problem': { message: string };
-  'muse:notice': { message: string };
+  'muse:problem': Slotted<{ message: string }>;
+  'muse:notice': Slotted<{ message: string }>;
   // 選んだモデルが断られたので、既定のモデルに戻した（画面は設定を読み直す）
   'muse:modelReset': { model: string };
   'app:changed': CodeChange;
@@ -355,6 +358,9 @@ export interface EventMap {
   'web:notice': { profileId: string; message: string };
 }
 export type EventName = keyof EventMap;
+type Slotted<T> = T & { slot: string };
+// タブ（slot）あての Muse Code の知らせ
+export type MuseSlotEvent = 'muse:history' | 'muse:item' | 'muse:approval' | 'muse:approval-closed' | 'muse:question' | 'muse:question-closed' | 'muse:done' | 'muse:idle' | 'muse:queue' | 'muse:problem' | 'muse:notice';
 export type Emit = <K extends EventName>(channel: K, payload: EventMap[K]) => void;
 
 // ---------- 画面から使える窓口（window.desk） ----------
@@ -399,7 +405,8 @@ export interface Desk {
     stop: Invoker<'muse:stop'>;
     unqueue: Invoker<'muse:unqueue'>;
     onQueue: Listener<'muse:queue'>;
-    newChat: Invoker<'muse:new'>;
+    close: Invoker<'muse:close'>;
+    closeAll: Invoker<'muse:closeAll'>;
     answer: Invoker<'muse:approval'>;
     answerQuestion: Invoker<'muse:question'>;
     open: Invoker<'muse:open'>;

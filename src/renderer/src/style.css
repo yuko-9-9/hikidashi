@@ -23,6 +23,8 @@
   --line-bg: #D9E0E7;
   --me-bubble: #BCD0E4;
   --me-ink: #1C232B;
+  /* Muse Code：いま返事を書いている会話（一覧の背景と、タブの点）。うすいマスタード色 */
+  --run: #A9831B; --run-soft: #F1E6C2;
   --font: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", system-ui, sans-serif;
   --mono: "SF Mono", ui-monospace, Menlo, Monaco, monospace;
   /* 端末用。ターミナルの飾り文字（Powerlevel10k など）を出すため、Mac に入っている Nerd Font を先に探す */
@@ -37,6 +39,7 @@
     --personal: #A399C8; --personal-soft: #2A2638; --personal-ink: #CBC4E6; --personal-strong: #A399C8;
     --on-strong: #10141A;
     --line-bg: #0F1317; --me-bubble: #3E5A78; --me-ink: #F1F5F9;
+    --run: #D6B04A; --run-soft: #2F2A18;
   }
 }
 *, *::before, *::after { box-sizing: border-box; }
@@ -154,11 +157,46 @@ header.top button, header.top select, header.top label { -webkit-app-region: no-
 
 /* ---------- Muse Code の会話（LINE風） ---------- */
 #p-muse [hidden] { display: none !important; }
-.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.seg-btn { border: 0; background: var(--surface); padding: 4px 14px; font-size: 13px; cursor: pointer; color: var(--muted); }
-.seg-btn + .seg-btn { border-left: 1px solid var(--line); }
-.seg-btn[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
-.muse-chatview { min-height: 0; display: grid; grid-template-rows: 1fr auto; }
+/* 左に会話の一覧、右に会話のタブ */
+#p-muse.on { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+#p-muse.on.list-open { grid-template-columns: minmax(200px, 260px) 1fr; }
+.muse-side { min-height: 0; display: flex; border-right: 1px solid var(--line); background: var(--surface); }
+.hist.docked { position: static; width: 100%; box-shadow: none; border-right: 0; min-height: 0; }
+.hist.docked .hist-head { padding: 10px 10px 8px 14px; }
+.hist-new { padding: 10px 10px 6px; }
+.hist-new .btn { width: 100%; }
+.hist.docked .hist-acts { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); background: inherit; }
+.hist.docked .hist-item { position: relative; }
+.hist.docked .hist-item.open:not(.on) { box-shadow: inset 2px 0 0 var(--line); }
+.hist-item.running { background: var(--run-soft); }
+.hist-item.running:hover, .hist-item.running:focus-within { background: color-mix(in srgb, var(--run-soft) 80%, var(--ink) 6%); }
+.hist-item.running.on { background: var(--run-soft); box-shadow: inset 3px 0 0 var(--run); }
+.run-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--run); margin-right: 6px; vertical-align: 1px; animation: run-pulse 1.6s ease-in-out infinite; }
+@keyframes run-pulse { 50% { opacity: .35; } }
+.muse-main { position: relative; min-width: 0; min-height: 0; display: grid; grid-template-rows: auto 1fr; }
+.muse-tabs { display: flex; align-items: flex-end; gap: 6px; padding: 6px 10px 0; border-bottom: 1px solid var(--line); background: var(--bg); min-width: 0; }
+.muse-tabs > .btn { flex: none; white-space: nowrap; margin-bottom: 5px; }
+.mtab-list { display: flex; align-items: flex-end; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.mtab { display: flex; align-items: center; flex: 0 1 190px; min-width: 96px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; color: var(--muted); margin-bottom: -1px; }
+.mtab:hover { background: var(--surface-2); }
+.mtab.on { background: var(--surface); border-color: var(--line); color: var(--ink); }
+.mtab-btn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; border: 0; background: none; color: inherit; font: inherit; font-size: 12.5px; padding: 7px 2px 7px 10px; cursor: pointer; text-align: left; }
+.mtab.on .mtab-btn { font-weight: 600; }
+.mtab-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mtab-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--run); animation: run-pulse 1.6s ease-in-out infinite; }
+.mtab.wait .mtab-dot { background: var(--warn); animation: none; }
+.mtab-x { flex: none; width: 22px; height: 22px; margin-right: 4px; border: 0; border-radius: 5px; background: none; color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer; }
+.mtab-x:hover { background: var(--surface-2); color: var(--ink); }
+.mtab-x[aria-disabled="true"] { opacity: .35; cursor: not-allowed; }
+.mtab-new { flex: none; width: 28px; height: 28px; margin-bottom: 3px; border: 0; border-radius: 7px; background: none; color: var(--muted); font-size: 17px; cursor: pointer; }
+.mtab-new:hover { background: var(--surface-2); color: var(--ink); }
+.mtab-note { position: absolute; top: calc(100% + 8px); right: 14px; z-index: 6; max-width: min(520px, 80%); padding: 6px 12px; border: 1px solid var(--warn); border-radius: 8px; background: var(--surface); color: var(--warn); font-size: 12.5px; box-shadow: 0 6px 18px rgba(12, 16, 22, .14); }
+.muse-tabs { position: relative; }
+.muse-head { display: flex; align-items: center; gap: 10px; padding: 7px 20px; border-bottom: 1px solid var(--line); background: var(--surface); min-width: 0; }
+.muse-head .state { font-size: 12px; color: var(--muted); margin-left: auto; white-space: nowrap; }
+.muse-login { position: absolute; inset: 0; z-index: 5; display: grid; grid-template-rows: auto 1fr; background: var(--surface); }
+@media (prefers-reduced-motion: reduce) { .run-dot, .mtab-dot { animation: none; } }
+.muse-chatview { min-height: 0; display: grid; grid-template-rows: auto 1fr auto; }
 .line-chat { background: var(--line-bg); padding: 16px 20px; }
 .line-chat .empty-chat { padding-top: 6vh; }
 .line-date, .line-notice { width: fit-content; max-width: 80%; margin: 4px auto 14px; font-size: 11px; color: var(--muted); background: var(--surface); border-radius: 999px; padding: 2px 12px; text-align: center; }

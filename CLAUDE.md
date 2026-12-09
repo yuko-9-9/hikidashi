@@ -4,7 +4,7 @@
 
 ## アプリの概要
 
-- Electron 45.3.0 製の自分用 Mac アプリ。言語は TypeScript、画面は React 19、組み立ては electron-vite 6（Vite 8）。左に今日の予定（Googleカレンダー）・Chatwork の未読と自分のタスク・Notion の担当タスク、右に Claude 欄と Muse Code（会話の表示と端末）を並べる。
+- Electron 45.3.0 製の自分用 Mac アプリ。言語は TypeScript、画面は React 19、組み立ては electron-vite 6（Vite 8）。左に今日の予定（Googleカレンダー）・Chatwork の未読と自分のタスク・Notion の担当タスク、右に Claude 欄と Muse Code（会話の一覧と、会話のタブ）を並べる。
 - Claude 欄と「Claude経由」のデータ取得は、Claude Agent SDK（0.3.322）を、この Mac でログインした Claude アカウントで動かす。API キーは使わない（第三者の製品で claude.ai ログインを提供するのは不可。自分の Mac で自分のログインの Claude Code を動かすのは可）。
 - Claude のアカウントのログインは、ログイン用の端末で `claude auth login --claudeai` を動かす（会話の画面を開かないので「このフォルダを信頼しますか」が出ない）。設定の各アカウントの下に、`claude auth status --json`（会話を始めないので利用枠は使わない）のメール・組織・プランを出し、ほかのアカウントと同じメールならそのことを出す。
 - 「仕事場」（`Profile`）ごとに使うものを分け、右上で切り替える。`claude`：`code`（Claude Code のログイン。アプリのチャット欄とコネクタ経由の読み込み）か `web`（claude.ai の画面をそのまま開く。無料のアカウント向け）、`muse`：Muse Code のタブを出すか、`left`：左の欄に出すもの（`chatwork`・`notion`・`slack`。予定はいつも出す）、`calendar`：その仕事場の Claude 経由で Googleカレンダーを読むか、`model`：チャット欄のモデル（空ならアカウントの初期のモデル）。会社（`work`）の仕事場では Muse Code のタブを出さない（設定でも入れられない。会社の情報を Muse Code に渡さないため）。前の版の設定は、種類に合わせた初期の中身にする（`store.ts` の `workspace`）。初めの仕事場（`default`）の名前は「会社」（前の版の「いつものアカウント」は「会社」に替える）。右上の切り替えは、仕事場が4つまでならボタン（会社｜個人）、それより多ければ選ぶ欄。会社か個人の仕事場が無いときは「＋個人」「＋会社」のボタンを出し、押すと初めの形（`src/renderer/src/lib/workspace.ts` の `newWorkspace`）で足して切り替える。Claude の使い方を替えるときの中身も同じファイル（`toCode`・`toWeb`）。会社の仕事場が claude.ai の画面のときは、Claude タブに「Claude Code にする」を出す。
@@ -26,12 +26,12 @@
 | `src/main/notes.ts` | Mac の「メモ」（Apple のメモ）。`osascript -l JavaScript` の決まった台本で、一覧・中身（`plaintext`）を読み、新しいメモを作り、メモで開く。メモの中身や ID は台本に埋め込まず引数（argv）で渡す。ID は `x-coredata://` の形だけ。「最近削除した項目」のメモは出さない。初めて使うとき macOS が許可を聞く（`.app` の Info.plist に `NSAppleEventsUsageDescription` が要るので `tools/make-app.sh` で足している） |
 | `src/main/webview.ts` | claude.ai の画面（`web` の仕事場の Claude のタブと、`code` の仕事場の「claude.ai」のタブ）。`WebContentsView` を仕事場ごとの保存場所（`persist:web-<id>`）で開き、画面から渡された場所に重ねる |
 | `src/main/claude.ts` | Claude 欄と、claude.ai のコネクタ経由で左の欄を読む部分 |
-| `src/main/terms.ts` | Muse Code とログイン用の端末と、「ターミナル」のタブのシェル（`shell:<仕事場のid>`。node-pty） |
+| `src/main/terms.ts` | Muse Code へのログイン用（`muse`）・Claude のログイン用の端末と、「ターミナル」のタブのシェル（`shell:<仕事場のid>`。node-pty） |
 | `src/main/outside.ts` | 外のターミナル（Warp・Ghostty・iTerm2・Mac のターミナル）でフォルダを開く。Warp は `warp://action/new_window?path=`、ほかは `open -a` |
 | `src/main/appinfo.ts` | しごと机そのものの情報（今のコミット・足りない部品）、コードの変更の見張り（「開き直して最新にする」のお知らせ）、開き直す前の組み立て（`build`）、デスクトップのアイコンから開いたときの PATH |
 | `src/main/claude-sessions.ts` | Claude Code の会話の記録（Codeタブ・ターミナルで話したもの）を Agent SDK の `listSessions`・`getSessionMessages` で読む係。アカウントの `CLAUDE_CONFIG_DIR` を付けて、毎回べつのプロセス（`ELECTRON_RUN_AS_NODE`）で動かす（SDK が設定の場所を覚えてしまうため）。組み立てると `out/main/claude-sessions.js` になる（組み立て前の試験では tsx で動かす）。読むだけ |
 | `src/main/history.ts` | 会話の記録（Claude 欄と Muse Code）。userData/conversations に会話ごとの JSON と index.json。続きに使う session id も持つ |
-| `src/main/muse.ts` | Muse Code の会話の表示。`@muse-code/sdk`（1.4.25、ESM なので `import()` で読む）で `muse serve` を動かし、発言・ツール・許可・質問を画面に送る |
+| `src/main/muse.ts` | Muse Code の会話の表示。`@muse-code/sdk`（1.4.25、ESM なので `import()` で読む）で `muse serve` を動かし、発言・ツール・許可・質問を画面に送る。会話はタブ（slot）ごと |
 | `src/renderer/` | 画面（React）。`index.html`、`src/main.tsx`（入口）、`src/App.tsx`（全体）、`src/components/`（左の欄・Claude 欄・Muse Code 欄・会話の一覧・使用状況・設定・端末）、`src/lib/`（日付の整え方・アカウントの札・色・左の欄の読み込み・返事の書式）、`src/style.css`（見た目。クラス名は前の版と同じ） |
 | `electron.vite.config.ts` | 組み立ての設定。裏方は `index` と `claude-sessions` の2つを出す。開発中だけ CSP を緩める |
 | `tsconfig.*.json` | 型の確かめ。`node`（裏方・窓口）、`web`（画面）、`test`（試験。わざとおかしな値を渡すので null の確かめは緩める） |
@@ -60,7 +60,8 @@
 - タブの並び：仕事場の `tabOrder`（`lib/workspace.ts` の `orderOf`・`tabsOf`・`moveTab`）。決まった並びは claude・web・duet・shell・muse（Muse Code はターミナルの右）。並びに無いタブは決まった並びで1つ前のタブの右に入れる。ドラッグ（HTML の drag and drop）か ⌥←→ で変え、その仕事場だけ保存する。選んでいるタブ（`shigoto.tabs`）は並びと別に覚えているので、並びを変えても変わらない。
 - 「Claude Duet」のタブ：`WebClaudePanel` の `slot="duet"`。claude.ai の画面を key ごとに持つ（仕事場の id＝「claude.ai」のタブ、`<仕事場の id>~duet`＝Duet のタブ）。保存場所（partition）は仕事場ごとなのでログインは共通。最初のページは仕事場の `duetUrl`（claude.ai の https だけ。`web:setHome` で、いま開いているページを入れる）か `https://claude.ai/`。隠すときは `web:hide(key)` でその画面だけ（タブが2つあっても、出ている方まで隠さない）。タブは仕事場の `duet`（初期はオン）で出す。
 - 「ターミナル」のタブ（`ShellPanel.tsx`）：仕事場ごとのログインシェル（`shell:<仕事場のid>`）を、設定の `termDir`（初期は `~`）で開く。何も打ち込まない。タブを替えても残し、仕事場を外したら終わらせる。上の「〇〇で開く」は設定の `termApp`（`auto` は Warp → Ghostty → iTerm2 → Mac のターミナルの順に入っているもの）で同じフォルダを開く。アプリは決まった一覧からだけ選ぶ。タブは仕事場の `term`（初期はオン）で出す。
-- Muse Code を「端末」で使っているときは、開いたときに端末を自動で起動する（設定の `museAuto`、初期はオン。しごと机を開いているあいだに1回だけ。タブは切り替えない）。
+- Muse Code 欄（`MusePanel.tsx`）：左に会話の一覧（`HistoryPanel` の `docked`）、右に会話のタブ（中身は `MuseChat.tsx`。タブ1つに Muse Code の会話1つ）。タブは6つまで（`MAX_TABS`）、閉じたタブ以外は見えなくても動き続ける（全部描いておき `hidden` で隠す）。一覧から選ぶと、そのタブで開いていればそこへ移り、空いているタブがあればそこで、無ければ新しいタブで開く。返事の途中（`busy`。許可・質問の答え待ちも）のタブは閉じない。一覧では、返事の途中のタブの会話（`running`）をうすいマスタード色（`--run-soft`）にする。前の「会話／端末」の切り替えと `museAuto` はやめ、ログインだけ「ログインする」で欄の上に端末（`XTerm` の `muse`）を出す。
+- Muse Code の会話のタブ（`muse.ts` の `Slot`）：画面がタブの id（英数字と - _、40文字まで）を決め、`muse:send`・`stop`・`unqueue`・`approval`・`question`・`open`・`close` は最初の引数で渡す。初めての id なら入れ物を作る（8つまで。使っていないものは片づける）。会話（session）・返事（`activeTurn`）・順番待ち・許可・質問・要約待ち・記録の id・モデルを合わせ済みかは、タブごとに持つ。`muse serve`（`client`）・使用状況・モデルの一覧・手放している途中の会話（`leaving`）は全部のタブで共有（`host()` で、同時に送っても起動は1回）。タブあての知らせ（`MuseSlotEvent`）には `slot` を付け、画面は自分の `slot` のものだけ受け取る（`muse:host`・`muse:ended`・`muse:modelReset` は全部あて）。同じ会話を2つのタブで開かない（`openElsewhere`）。画面を読み込み直したら `muse:closeAll` で前のタブの会話を手放す。モデルが断られて既定に戻したときや、設定で選び直したときは、ほかのタブも `modelApplied = '!'` で次に送るときに選び直す。
 - 左の欄は、ドラッグで幅を変えられ（220〜600px、`settings.json` の `railWidth`）、「‹」・⌘\ で閉じる（`railOpen`）。ドラッグ中は claude.ai の画面を引っ込める（重なっているとマウスの動きが届かないため）。
 - Claude Code の仕事場にも「claude.ai」のタブを出す（claude.ai のチャットの履歴・続きを見るため）。会話の一覧のいちばん上の「claude.aiのチャット」は、そのタブで `https://claude.ai/recents` を開く（`web:nav` の `recents`）。claude.ai のチャットを自動で読んで一覧に混ぜることはしない（Anthropic の利用規約で、API キー以外の自動のアクセスは禁止）。
 - チャット欄のモデルと考える深さは、そのアカウントの Claude Code の `supportedModels()`（会話は始めない）の一覧から選ぶ（仕事場の `model`・`effort`）。名前は説明の先頭（「Opus 5.5 · …」）、既定は「既定（Opus 5.5）」（`toChoice`）。深さは `supportedEffortLevels` にあるものだけ送る（`effortFor`）。「別のモデルに見直してもらう」は、その1回だけ別のモデルで、直前の回答の見直しを頼む（ファイルの変更やコマンドの実行はしないよう頼む）。

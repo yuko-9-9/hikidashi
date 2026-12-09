@@ -87,9 +87,22 @@ const t = muse._test;
 
   // ---------- 送る前の確かめ（Muse Code は起動しない） ----------
   muse.init(() => {}, { get: () => ({ museDir: '~', museCmd: 'muse' }) as unknown as Settings });
-  assert.strictEqual((await muse.send({ text: '   ' })).ok, false, '空の発言は送らない');
-  assert.strictEqual(muse.answerApproval('nope', 'allow_once').ok, false, '知らない確認には答えない');
-  assert.strictEqual((await muse.answerQuestion('nope', [])).ok, false);
+  assert.strictEqual((await muse.send('t1', { text: '   ' })).ok, false, '空の発言は送らない');
+  assert.strictEqual(muse.answerApproval('t1', 'nope', 'allow_once').ok, false, '知らない確認には答えない');
+  assert.strictEqual((await muse.answerQuestion('t1', 'nope', [])).ok, false);
+
+  // ---------- 会話のタブ（slot） ----------
+  // タブの id は英数字と - _ だけ。変な id では送らない（Muse Code は起動しない）
+  assert.strictEqual((await muse.send('../x', { text: 'こんにちは' })).ok, false, '変なタブの id では送らない');
+  assert.strictEqual((await muse.send('', { text: 'こんにちは' })).ok, false);
+  // 知らないタブは、閉じても止めても何も起きない
+  assert.strictEqual((await muse.close('nope')).ok, true);
+  assert.deepStrictEqual(await muse.stop('nope'), { ok: true, restored: '' });
+  assert.deepStrictEqual(await muse.unqueue('nope'), { ok: true, restored: '' });
+  assert.strictEqual((await muse.closeAll()).ok, true);
+  // 開く：変な id・知らない会話は開かない
+  assert.strictEqual((await muse.openConversation('../x', 'm1')).ok, false);
+  assert.strictEqual((await muse.openConversation('t1', 'ms:not-a-session')).ok, false);
 
   // ---------- モデルと考える深さ ----------
 {

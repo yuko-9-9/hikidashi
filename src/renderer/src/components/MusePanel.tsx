@@ -15,7 +15,7 @@ export interface MuseHandle { focusView(): void; isBusy(): boolean }
 
 // タブは6つまで（Muse Code の利用枠と、見失わないため）
 export const MAX_TABS = 6;
-interface TabInfo extends ChatState { id: string; initial?: { open?: string; text?: string } }
+interface TabInfo extends ChatState { id: string; initial?: { open?: string; text?: string; title?: string } }
 let tabSeq = 0;
 const newTabId = () => `m${Date.now().toString(36)}${(tabSeq += 1)}`;
 const blankTab = (id: string, initial?: TabInfo['initial']): TabInfo => ({ id, title: '', logId: '', sessionId: '', busy: false, waiting: false, readonly: false, empty: !initial, initial });
@@ -24,7 +24,7 @@ const sameConv = (t: TabInfo, id: string, sessionId = '') => {
   const sid = sessionId || (id.startsWith('ms:') ? id.slice(3) : '');
   return (!!id && t.logId === id) || (!!sid && t.sessionId === sid);
 };
-const tabTitle = (t: TabInfo) => t.title || (t.initial?.text ? t.initial.text.slice(0, 30) : '新しい会話');
+const tabTitle = (t: TabInfo) => t.title || t.initial?.title || (t.initial?.text ? t.initial.text.slice(0, 30) : '新しい会話');
 const FULL = `タブは${MAX_TABS}つまでです。使っていないタブを×で閉じてから開いてください。`;
 
 function savedListOpen(): boolean {
@@ -141,7 +141,7 @@ export function MusePanel({ ref, active, settings, onPrefs }: {
   };
 
   // 一覧から選んだとき：そのタブで開いていればそこへ。空いているタブがあればそこで、無ければ新しいタブで開く
-  const pick = async (id: string): Promise<string | null> => {
+  const pick = async (id: string, title = ''): Promise<string | null> => {
     const there = tabsRef.current.find((t) => sameConv(t, id));
     if (there) { activate(there.id); return null; }
     if (opening.current.has(id)) return null;
@@ -151,13 +151,13 @@ export function MusePanel({ ref, active, settings, onPrefs }: {
       if (target) {
         activate(target.id);
         const h = chats.current.get(target.id);
-        return h ? await h.open(id) : 'この会話は開けませんでした。';
+        return h ? await h.open(id, title) : 'この会話は開けませんでした。';
       }
       if (tabsRef.current.length >= MAX_TABS) return FULL;
       const back = curRef.current;
       const nid = newTabId();
       const done = new Promise<string | null>((resolve) => waiters.current.set(nid, resolve));
-      setTabs((ts) => [...ts, blankTab(nid, { open: id })]);
+      setTabs((ts) => [...ts, blankTab(nid, { open: id, title })]);
       activate(nid);
       const msg = await done;
       if (msg) {

@@ -194,6 +194,9 @@ header.top button, header.top select, header.top label { -webkit-app-region: no-
 .muse-tabs { position: relative; }
 .muse-head { display: flex; align-items: center; gap: 10px; padding: 7px 20px; border-bottom: 1px solid var(--line); background: var(--surface); min-width: 0; }
 .muse-head .state { font-size: 12px; color: var(--muted); margin-left: auto; white-space: nowrap; }
+.empty-chat.opening { display: grid; justify-items: start; gap: 4px; }
+.empty-chat.opening .bubble.dots { margin-bottom: 6px; }
+.empty-chat.opening .sub { font-size: 12px; font-weight: 400; color: var(--muted); }
 .muse-login { position: absolute; inset: 0; z-index: 5; display: grid; grid-template-rows: auto 1fr; background: var(--surface); }
 @media (prefers-reduced-motion: reduce) { .run-dot, .mtab-dot { animation: none; } }
 .muse-chatview { min-height: 0; display: grid; grid-template-rows: auto 1fr auto; }

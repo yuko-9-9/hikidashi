@@ -351,7 +351,8 @@ function Lightbox({ zoom, onClose, onMove }: { zoom: { list: string[]; i: number
 export interface ChatState { title: string; logId: string; sessionId: string; busy: boolean; waiting: boolean; readonly: boolean; empty: boolean }
 export interface ChatHandle {
   // 一覧から選んだ会話を、このタブで開く。開けなかったときは理由を返す
-  open(id: string): Promise<string | null>;
+  // title：一覧に出ていた名前（開き終わるまで、タブと見出しにそれを出す）
+  open(id: string, title?: string): Promise<string | null>;
   // このタブを空にして、新しい会話を始めて送る
   startNew(text: string): Promise<void>;
   focus(): void;
@@ -371,13 +372,15 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
   onState(slot: string, st: ChatState): void;
   onLogin(): void;
   // タブを作ったときに、すぐすること（一覧から開く・新しい会話を送る）。済んだら onInitialDone（開けなかったときは理由）
-  initial?: { open?: string; text?: string };
+  initial?: { open?: string; text?: string; title?: string };
   onInitialDone?(slot: string, message: string | null): void;
 }) {
   const [st, dispatch] = useReducer(reducer, { rows: [], ids: {}, echoes: [], seq: 0 });
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState('');
   const [hist, setHist] = useState({ current: '', readonly: false, title: '', sessionId: '' });
+  // 一覧から選んだ会話を開いている途中（id と一覧の名前）。開き終わるまで、タブと見出しにその名前を出し、「読み込んでいます」と出す
+  const [opening, setOpening] = useState<{ id: string; title: string } | null>(() => (initial?.open ? { id: initial.open, title: initial.title || '' } : null));
   // 返事のあとに送る予定の数・止めている途中か・直して送り直す元の発言
   const [queued, setQueued] = useState(0);
   const [stopping, setStopping] = useState(false);
@@ -406,13 +409,17 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
   const stateText = busy
     ? (waiting ? '許可・答えを待っています' : conn.connected ? '返事を書いています…' : 'Muse Codeを起動しています…')
     : (conn.connected ? `つながっています${conn.version ? `（Muse Code ${conn.version}）` : ''}` : '未接続');
-  const empty = !st.rows.length && !hist.current && !busy;
+  const empty = !st.rows.length && !hist.current && !busy && !opening;
+  const shownTitle = hist.title || (opening ? opening.title : '');
+  const shownState = opening ? '会話を読み込んでいます…' : stateText;
+  // 送れないとき：表示だけの会話・開いている途中（開き終わる前に送ると、別の会話が始まってしまう）
+  const locked = hist.readonly || !!opening;
 
   useLayoutEffect(() => { const c = chatRef.current; if (c && visible) c.scrollTop = c.scrollHeight; }, [st.rows, typing, visible]);
   // タブの見出しと一覧の色付けのため、様子が変わったら知らせる
   useEffect(() => {
-    onState(slot, { title: hist.title, logId: hist.current, sessionId: hist.sessionId, busy, waiting, readonly: hist.readonly, empty });
-  }, [hist.title, hist.current, hist.sessionId, hist.readonly, busy, waiting, empty]); // eslint-disable-line react-hooks/exhaustive-deps
+    onState(slot, { title: shownTitle, logId: hist.current || (opening ? opening.id : ''), sessionId: hist.sessionId, busy, waiting, readonly: hist.readonly, empty });
+  }, [shownTitle, hist.current, opening, hist.sessionId, hist.readonly, busy, waiting, empty]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const focus = () => setTimeout(() => askRef.current?.focus(), 0);
 
@@ -473,7 +480,7 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
   const send = async (how?: MuseSendMode, override?: string) => {
     const q = (override ?? text).trim();
     const sendAtts = override == null ? atts : [];
-    if ((!q && !sendAtts.length) || hist.readonly) return;
+    if ((!q && !sendAtts.length) || locked) return;
     const wasBusy = busyRef.current;
     let mode: MuseSendMode = how || (wasBusy ? 'steer' : 'new');
     const fromEdit = override == null ? editKey : null;
@@ -556,9 +563,11 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
     focus();
   };
 
-  const open = async (id: string): Promise<string | null> => {
+  const open = async (id: string, title = ''): Promise<string | null> => {
     if (busyRef.current) return 'このタブは返事の途中なので開けません。';
+    setOpening({ id, title });
     const r = await desk().muse.open(slot, id).catch((e: unknown) => ({ ok: false as const, message: `この会話は開けませんでした：${String((e as Error)?.message || e)}`, log: undefined }));
+    setOpening(null);
     if (!r.ok || !r.log) return r.message || 'この会話は開けませんでした。';
     dispatch({ t: 'replay', log: r.log });
     if (r.note) dispatch({ t: 'histnote', text: r.note });
@@ -578,7 +587,7 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
     (async () => {
       let msg: string | null = null;
       try {
-        if (initial.open) msg = await open(initial.open);
+        if (initial.open) msg = await open(initial.open, initial.title || '');
         else if (initial.text) { await send('new', initial.text); focus(); }
       } catch (e) { msg = `うまく始められませんでした：${String((e as Error)?.message || e)}`; }
       onInitialDone?.(slot, msg);
@@ -676,11 +685,18 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
   return (
     <div className="muse-chatview" hidden={!visible} role="tabpanel" id={`muse-pane-${slot}`} aria-labelledby={`muse-tab-${slot}`}>
       <div className="muse-head">
-        <ConvTitle domId={`muse-title-${slot}`} convId={hist.current} title={hist.title} onRenamed={(title) => setHist((h) => ({ ...h, title }))} />
-        <span className="state">{stateText}</span>
+        <ConvTitle domId={`muse-title-${slot}`} convId={hist.current} title={shownTitle} onRenamed={(title) => setHist((h) => ({ ...h, title }))} />
+        <span className="state">{shownState}</span>
       </div>
       <div className="chat line-chat" aria-live="polite" ref={chatRef}>
-        {!st.rows.length && !typing && (
+        {opening && !st.rows.length && (
+          <div className="empty-chat opening" role="status">
+            <div className="bubble dots" aria-hidden="true"><i /><i /><i /></div>
+            <p>{opening.title ? `「${opening.title}」を読み込んでいます…` : '会話を読み込んでいます…'}</p>
+            <p className="sub">Muse Code で会話を開き直しています。長い会話や、Muse Code を起動するときは少しかかります。</p>
+          </div>
+        )}
+        {!opening && !st.rows.length && !typing && (
           <div className="empty-chat">
             <p>ここでMuse Codeと会話できます。左がMuse Code、右が自分の発言です。</p>
             <p>上のタブで、会話をいくつも開いて同時に進められます。左の一覧で、いま返事を書いている会話は、うすいマスタード色になります。</p>
@@ -690,10 +706,10 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
         )}
         {rows}
       </div>
-      <div className={`composer${hist.readonly ? ' readonly' : ''}${dragOver ? ' drag' : ''}`}
-        onDragOver={(e) => { if (hist.readonly || !e.dataTransfer.types.includes('Files')) return; e.preventDefault(); setDragOver(true); }}
+      <div className={`composer${locked ? ' readonly' : ''}${dragOver ? ' drag' : ''}`}
+        onDragOver={(e) => { if (locked || !e.dataTransfer.types.includes('Files')) return; e.preventDefault(); setDragOver(true); }}
         onDragLeave={(e) => { if (e.currentTarget === e.target) setDragOver(false); }}
-        onDrop={(e) => { if (hist.readonly) return; e.preventDefault(); setDragOver(false); addFiles(e.dataTransfer.files); }}>
+        onDrop={(e) => { if (locked) return; e.preventDefault(); setDragOver(false); addFiles(e.dataTransfer.files); }}>
         {editKey != null && (
           <div className="compose-note edit">
             <span>{busy ? '直して送り直します。送ると、今の考えを止めて、この内容で考え直します。' : '直して送り直します。送ると、この内容で送ります（前の発言は「直す前」と出ます）。'}</span>
@@ -719,21 +735,21 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
             ))}
           </div>
         )}
-        <textarea className="muse-ask" ref={askRef} rows={2} value={text} disabled={hist.readonly} aria-label="Muse Codeに送る内容"
+        <textarea className="muse-ask" ref={askRef} rows={2} value={text} disabled={locked} aria-label="Muse Codeに送る内容"
           placeholder={busy ? '考えている途中でも書けます（⌘Enterで割り込む・「終わったら送る」で返事のあとに送る）' : 'Muse Codeに送る（Enterで改行、⌘Enterで送る）'}
           onChange={(e) => { setText(e.target.value); autosize(e.target); }}
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } }}
           onPaste={(e) => { const fs = Array.from(e.clipboardData.files || []); if (fs.length) { e.preventDefault(); addFiles(fs); } }} />
         <div className="row">
           <input ref={fileRef} type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
-          <button className="btn small" type="button" disabled={hist.readonly} title="画像やファイルを添付します（ここにドラッグ・⌘V で貼り付けても）" onClick={() => fileRef.current?.click()}>添付</button>
+          <button className="btn small" type="button" disabled={locked} title="画像やファイルを添付します（ここにドラッグ・⌘V で貼り付けても）" onClick={() => fileRef.current?.click()}>添付</button>
           <MuseModelPick slot={slot} settings={settings} onPrefs={onPrefs} disabled={busy} />
           <span className="spacer" />
           {busy && <button className="btn" type="button" disabled={stopping} title="考えるのを止めます。返事のあとに送る予定のものも取り消して、入力欄に戻します" onClick={stopNow}>{stopping ? '止めています…' : '止める'}</button>}
-          {busy && editKey == null && <button className="btn" type="button" disabled={(!text.trim() && !atts.length) || hist.readonly} title="今の返事が終わったら、続けて送ります" onClick={() => send('queue')}>終わったら送る</button>}
+          {busy && editKey == null && <button className="btn" type="button" disabled={(!text.trim() && !atts.length) || locked} title="今の返事が終わったら、続けて送ります" onClick={() => send('queue')}>終わったら送る</button>}
           {busy
-            ? <button className="btn primary muse-send" type="button" disabled={(!text.trim() && !atts.length) || hist.readonly} title={editKey != null ? '今の考えを止めて、この内容で考え直します' : '考えている途中に、このコメントを足します（止めずに、足した内容も入れて考え続けます）'} onClick={() => send()}>{editKey != null ? '止めて送り直す' : '割り込む'}</button>
-            : <button className="btn primary muse-send" type="button" disabled={hist.readonly} onClick={() => send()}>{editKey != null ? '送り直す' : '送る'}</button>}
+            ? <button className="btn primary muse-send" type="button" disabled={(!text.trim() && !atts.length) || locked} title={editKey != null ? '今の考えを止めて、この内容で考え直します' : '考えている途中に、このコメントを足します（止めずに、足した内容も入れて考え続けます）'} onClick={() => send()}>{editKey != null ? '止めて送り直す' : '割り込む'}</button>
+            : <button className="btn primary muse-send" type="button" disabled={locked} onClick={() => send()}>{editKey != null ? '送り直す' : '送る'}</button>}
         </div>
       </div>
       <Lightbox zoom={zoom} onClose={closeZoom} onMove={moveZoom} />

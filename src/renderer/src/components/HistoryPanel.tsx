@@ -20,7 +20,8 @@ interface Props {
   current: string;
   onClose(): void;
   // 選んだ会話を開く。開けなかったときは理由を返す
-  onPick(id: string): Promise<string | null>;
+  // title：一覧に出ている名前（開き終わる前から、タブにその名前を出すため）
+  onPick(id: string, title?: string): Promise<string | null>;
   // 消した会話（sessionId：その会話の Claude Code・Muse Code 側の id。タブで開いている会話と結び付けるため）
   onRemoved(id: string, sessionId?: string): void;
   onRenamed(id: string, title: string): void;
@@ -38,7 +39,7 @@ interface Props {
 function Item({ kind, m, current, isOpen, isRunning, selecting, selected, onPick, onToggle, onChanged, onRemoved, onRenamed }: {
   kind: ConvKind; m: ConvMeta; current: string; isOpen?: boolean; isRunning?: boolean;
   selecting: boolean; selected: boolean; onToggle(id: string): void;
-  onPick(id: string): void; onChanged(): void; onRemoved(id: string): void; onRenamed(id: string, title: string): void;
+  onPick(id: string, title?: string): void; onChanged(): void; onRemoved(id: string): void; onRenamed(id: string, title: string): void;
 }) {
   const { kindOf, profileOf } = useAccount();
   const [renaming, setRenaming] = useState(false);
@@ -84,7 +85,7 @@ function Item({ kind, m, current, isOpen, isRunning, selecting, selected, onPick
       <button className="hist-open" type="button" disabled={selecting && isRunning}
         title={selecting ? (isRunning ? '返事の途中なので消せません' : tip) : tip}
         {...(selecting ? { 'aria-pressed': selected } : {})}
-        onClick={() => (selecting ? onToggle(m.id) : onPick(m.id))}>
+        onClick={() => (selecting ? onToggle(m.id) : onPick(m.id, m.title))}>
         <span className="hist-title">{selecting && <span className={`hist-check${selected ? ' on' : ''}`} aria-hidden="true" />}{isRunning && <span className="run-dot" role="img" aria-label="動いています" />}{m.title}</span>
         <span className="hist-when">
           {whenLabel(m.updatedAt)}
@@ -176,8 +177,8 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const pick = async (id: string) => {
-    const msg = await onPick(id);
+  const pick = async (id: string, title?: string) => {
+    const msg = await onPick(id, title);
     if (msg) setNotes((n) => [msg, ...n].slice(0, 3));
     else if (docked) setNotes([]);
   };

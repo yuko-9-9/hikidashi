@@ -68,20 +68,27 @@ export function useLeftData(settingsRef: MutableRefObject<PublicSettings | null>
     }
   }, [viaClaude]);
 
+  // 読んでいるあいだに仕事場を替えたら、その結果は出さない（会社の Claude で読んだ Notion が、個人の仕事場に出てしまうのを防ぐ）。
+  // 行き先の仕事場の分は、切り替えたときに読み直している
+  const activeId = () => activeOf(settingsRef.current)?.id || '';
+  // 予定はどの仕事場の分もまとめて出すので、読んだ仕事場は見ない（読んでいるあいだに替えたかだけ見る）
+  const stale = (from: string, r: DataResult<unknown>, own: boolean) => from !== activeId() || (own && !!r.profileId && r.profileId !== activeId());
   // 読めなかったとき：一時的な失敗で前回の内容があれば残す。そうでなければ欄に理由を出す
-  const apply = <T,>(set: Setter<T>, r: DataResult<T>) => set((p) => {
+  const apply = <T,>(set: Setter<T>, r: DataResult<T>, from: string, own = true) => { if (!stale(from, r as DataResult<unknown>, own)) set((p) => {
     if (r.ok) return { value: r.value, stamp: { at: r.at || Date.now(), via: r.via, profileId: r.profileId }, failMsg: null, error: null, note: '', loading: false };
     if (isTransient(r) && p.value) return { ...p, failMsg: r.message || '', loading: false };
     return { ...empty<T>(''), error: { code: r.code || 'error', message: r.message } };
-  });
+  }); };
 
   const loadCalendar = useCallback(async (opts?: LoadOpts) => {
     if (!shown('cal')) { last.current.cal = Date.now(); setCal(() => empty('')); return; }
-    apply(setCal, await fetchPane('cal', setCal, () => desk().data.calendar(opts)));
+    const from = activeId();
+    apply(setCal, await fetchPane('cal', setCal, () => desk().data.calendar(opts)), from, false);
   }, [fetchPane, shown]);
   const loadChatwork = useCallback(async (opts?: LoadOpts) => {
     if (!shown('cw')) { last.current.cw = Date.now(); setCw(() => empty('')); return; }
-    apply(setCw, await fetchPane('cw', setCw, () => desk().data.chatwork(opts)));
+    const from = activeId();
+    apply(setCw, await fetchPane('cw', setCw, () => desk().data.chatwork(opts)), from);
   }, [fetchPane, shown]);
   const loadNotion = useCallback(async (opts?: LoadOpts) => {
     if (!shown('notion')) { last.current.notion = Date.now(); setNotion(() => empty('')); return; }
@@ -90,12 +97,14 @@ export function useLeftData(settingsRef: MutableRefObject<PublicSettings | null>
       setNotion(() => ({ ...empty<NotionList[]>(''), error: { code: 'setup', message: '設定でタスクリストを追加すると、自分が担当の未完了タスクが出ます。' } }));
       return;
     }
-    apply(setNotion, await fetchPane('notion', setNotion, () => desk().data.notion(opts)));
+    const from = activeId();
+    apply(setNotion, await fetchPane('notion', setNotion, () => desk().data.notion(opts)), from);
   }, [fetchPane, settingsRef, shown]);
 
   const loadSlack = useCallback(async (opts?: LoadOpts) => {
     if (!shown('slack')) { last.current.slack = Date.now(); setSlack(() => empty('')); return; }
-    apply(setSlack, await fetchPane('slack', setSlack, () => desk().data.slack(opts)));
+    const from = activeId();
+    apply(setSlack, await fetchPane('slack', setSlack, () => desk().data.slack(opts)), from);
   }, [fetchPane, shown]);
 
   // force：Claude経由の欄も、覚えている結果を使わずに取り直す（「左の欄を更新」ボタン）

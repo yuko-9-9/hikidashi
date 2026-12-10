@@ -347,7 +347,8 @@ function Lightbox({ zoom, onClose, onMove }: { zoom: { list: string[]; i: number
 }
 
 // タブ1つ分の様子（タブの見出しと、左の一覧の色付けに使う）
-export interface ChatState { title: string; logId: string; busy: boolean; waiting: boolean; readonly: boolean; empty: boolean }
+// sessionId：Muse Code の会話の id（一覧の外の会話「ms:<id>」と、続きを送ってできたしごと机の記録を結び付ける）
+export interface ChatState { title: string; logId: string; sessionId: string; busy: boolean; waiting: boolean; readonly: boolean; empty: boolean }
 export interface ChatHandle {
   // 一覧から選んだ会話を、このタブで開く。開けなかったときは理由を返す
   open(id: string): Promise<string | null>;
@@ -376,7 +377,7 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
   const [st, dispatch] = useReducer(reducer, { rows: [], ids: {}, echoes: [], seq: 0 });
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState('');
-  const [hist, setHist] = useState({ current: '', readonly: false, title: '' });
+  const [hist, setHist] = useState({ current: '', readonly: false, title: '', sessionId: '' });
   // 返事のあとに送る予定の数・止めている途中か・直して送り直す元の発言
   const [queued, setQueued] = useState(0);
   const [stopping, setStopping] = useState(false);
@@ -410,8 +411,8 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
   useLayoutEffect(() => { const c = chatRef.current; if (c && visible) c.scrollTop = c.scrollHeight; }, [st.rows, typing, visible]);
   // タブの見出しと一覧の色付けのため、様子が変わったら知らせる
   useEffect(() => {
-    onState(slot, { title: hist.title, logId: hist.current, busy, waiting, readonly: hist.readonly, empty });
-  }, [hist.title, hist.current, hist.readonly, busy, waiting, empty]); // eslint-disable-line react-hooks/exhaustive-deps
+    onState(slot, { title: hist.title, logId: hist.current, sessionId: hist.sessionId, busy, waiting, readonly: hist.readonly, empty });
+  }, [hist.title, hist.current, hist.sessionId, hist.readonly, busy, waiting, empty]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const focus = () => setTimeout(() => askRef.current?.focus(), 0);
 
@@ -453,7 +454,7 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
       m.onEnded(({ message }) => { const was = busyRef.current; setBusy(false); setStopping(false); setQueued(0); if (rowsRef.current || was) dispatch({ t: 'notice', text: message }); }),
       m.onProblem((p) => { if (mine(p)) dispatch({ t: 'err', text: p.message }); }),
       m.onNotice((p) => { if (mine(p)) dispatch({ t: 'notice', text: p.message }); }),
-      m.onHistory((p) => { if (mine(p)) setHist((h) => ({ ...h, current: p.id, title: p.title })); }),
+      m.onHistory((p) => { if (mine(p)) setHist((h) => ({ ...h, current: p.id, title: p.title, sessionId: p.sessionId || h.sessionId })); }),
     ];
     return () => { for (const off of offs) off(); };
   }, [slot]);
@@ -540,7 +541,7 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
   const reset = async () => {
     await desk().muse.close(slot);
     dispatch({ t: 'reset' });
-    setHist({ current: '', readonly: false, title: '' });
+    setHist({ current: '', readonly: false, title: '', sessionId: '' });
     setBusy(false);
     setStopping(false);
     setQueued(0);
@@ -561,7 +562,7 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
     if (!r.ok || !r.log) return r.message || 'この会話は開けませんでした。';
     dispatch({ t: 'replay', log: r.log });
     if (r.note) dispatch({ t: 'histnote', text: r.note });
-    setHist({ current: r.log.id, title: r.log.title, readonly: !!r.readonly });
+    setHist({ current: r.log.id, title: r.log.title, readonly: !!r.readonly, sessionId: r.log.sessionId || '' });
     setEditKey(null);
     setHint('');
     if (!r.readonly) focus();

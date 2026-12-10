@@ -520,7 +520,7 @@ export async function send(slotId: string, { text, mode = 'new', attachments }: 
     sl.log = meta.id;
     // Muse Code 側で話した会話の続きなら、それまでのやりとりも記録に写す
     if (sl.imported) { for (const e of sl.imported.entries) history.upsert(sl.log, e); sl.imported = null; }
-    emitS(sl, 'muse:history', { id: meta.id, title: meta.title });
+    emitS(sl, 'muse:history', { id: meta.id, title: meta.title, sessionId: s.sessionId || '' });
   }
   // 会話を始めたあとの開くフォルダで、ファイルの書き方（@相対パス）を決め直す
   const prep = prepareInput(body, attachments, sl.root);
@@ -797,19 +797,33 @@ export async function closeAll(): Promise<Ok> {
 
 // ---------- Muse Code 側の会話（端末などで話したもの）を一覧に出す ----------
 const SID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// 一覧に出す外の会話の数と、読むページの数の上限（Muse Code の一覧には、サブエージェントや何も話していない会話も入っていて、
+// 新しい順に決まった数だけ読むと、それらで埋まって前の会話が出なくなるので、出せる会話が集まるまでページをめくる）
+const EXT_MAX = 150;
+const EXT_PAGES = 6;
 export async function externalSessions(): Promise<ExternalList> {
-  let r: Loose;
+  const rows: Loose[] = [];
   try {
     const c = await host();
-    r = await c.listSessions({ limit: 100 });
+    let cursor: string | null = null;
+    for (let page = 0; page < EXT_PAGES; page++) {
+      const r: Loose = await c.listSessions({ limit: 200, ...(cursor ? { cursor } : {}) });
+      const list = (r && Array.isArray(r.sessions) ? r.sessions : []) as Loose[];
+      rows.push(...list);
+      cursor = (r && r.nextCursor) || null;
+      if (!cursor || rows.filter((x) => x && (!x.kind || x.kind === 'root') && (x.turnCount || x.firstUserPrompt)).length >= EXT_MAX * 2) break;
+    }
   } catch (e) {
     return { ok: false, message: (e as MuseProblem)?.userMessage || `Muse Code の会話を読めませんでした：${clip(msgOf(e), 200)}`, items: [] };
   }
+  // しごと机の記録にある会話（続きを送った会話も）は、しごと机の方で出す。タブで開いているだけの会話は、外の会話のまま出す
   const known = new Set(history.list('muse').map((m) => m.sessionId).filter(Boolean));
-  for (const o of sessionsOpen()) known.add(o.session.sessionId);
+  const seen = new Set<string>();
   const items: ExternalList['items'] = [];
-  for (const x of (r && Array.isArray(r.sessions) ? r.sessions : []) as Loose[]) {
-    if (!x || !SID_RE.test(String(x.sessionId || '')) || known.has(x.sessionId)) continue;
+  for (const x of rows) {
+    if (items.length >= EXT_MAX) break;
+    if (!x || !SID_RE.test(String(x.sessionId || '')) || known.has(x.sessionId) || seen.has(x.sessionId)) continue;
+    seen.add(x.sessionId);
     if (x.kind && x.kind !== 'root') continue; // サブエージェントの会話は出さない
     if (!x.turnCount && !x.firstUserPrompt) continue; // 何も話していない会話は出さない
     // Muse Code が自動で付ける名前（willow-iapetus のような英語の言葉）より、自分の最初の発言を先に使う

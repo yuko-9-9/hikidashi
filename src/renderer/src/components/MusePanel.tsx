@@ -18,7 +18,12 @@ export const MAX_TABS = 6;
 interface TabInfo extends ChatState { id: string; initial?: { open?: string; text?: string } }
 let tabSeq = 0;
 const newTabId = () => `m${Date.now().toString(36)}${(tabSeq += 1)}`;
-const blankTab = (id: string, initial?: TabInfo['initial']): TabInfo => ({ id, title: '', logId: '', busy: false, waiting: false, readonly: false, empty: !initial, initial });
+const blankTab = (id: string, initial?: TabInfo['initial']): TabInfo => ({ id, title: '', logId: '', sessionId: '', busy: false, waiting: false, readonly: false, empty: !initial, initial });
+// 一覧の会話と、タブの会話が同じか（しごと机の記録の id、または Muse Code の会話の id で見る）
+const sameConv = (t: TabInfo, id: string, sessionId = '') => {
+  const sid = sessionId || (id.startsWith('ms:') ? id.slice(3) : '');
+  return (!!id && t.logId === id) || (!!sid && t.sessionId === sid);
+};
 const tabTitle = (t: TabInfo) => t.title || (t.initial?.text ? t.initial.text.slice(0, 30) : '新しい会話');
 const FULL = `タブは${MAX_TABS}つまでです。使っていないタブを×で閉じてから開いてください。`;
 
@@ -70,7 +75,11 @@ export function MusePanel({ ref, active, settings, onPrefs }: {
 }) {
   const [tabs, setTabs] = useState<TabInfo[]>(() => [blankTab(newTabId())]);
   const [cur, setCur] = useState('');
-  const curId = tabs.some((t) => t.id === cur) ? cur : tabs[0].id;
+  // 選んでいたタブが閉じたら、同じ位置のタブ（無ければ最後のタブ）にする
+  const curIndex = useRef(0);
+  const curTab = tabs.find((t) => t.id === cur) || tabs[Math.min(curIndex.current, tabs.length - 1)] || tabs[0];
+  const curId = curTab ? curTab.id : '';
+  curIndex.current = Math.max(0, tabs.findIndex((t) => t.id === curId));
   const [conn, setConn] = useState({ connected: false, version: '' });
   const [listOpen, setListOpenState] = useState(savedListOpen);
   const [newOpen, setNewOpen] = useState(false);
@@ -133,7 +142,7 @@ export function MusePanel({ ref, active, settings, onPrefs }: {
 
   // 一覧から選んだとき：そのタブで開いていればそこへ。空いているタブがあればそこで、無ければ新しいタブで開く
   const pick = async (id: string): Promise<string | null> => {
-    const there = tabsRef.current.find((t) => t.logId === id);
+    const there = tabsRef.current.find((t) => sameConv(t, id));
     if (there) { activate(there.id); return null; }
     if (opening.current.has(id)) return null;
     const target = emptyTab();
@@ -154,7 +163,7 @@ export function MusePanel({ ref, active, settings, onPrefs }: {
       if (msg) {
         // 開けなかったタブは片づけて、前のタブに戻る
         await desk().muse.close(nid);
-        setTabs((ts) => ts.filter((t) => t.id !== nid));
+        dropTab(nid);
         activate(back);
       }
       return msg;
@@ -178,6 +187,10 @@ export function MusePanel({ ref, active, settings, onPrefs }: {
   };
   const openNew = () => { setNewErr(''); setNewOpen(true); };
 
+  // タブを画面から除く（いつもタブが1つは残るように。選んでいたタブなら、同じ位置のタブに移る）
+  const dropTab = (id: string) => {
+    setTabs((ts) => { const r = ts.filter((x) => x.id !== id); return r.length ? r : [blankTab(newTabId())]; });
+  };
   // タブを閉じる。返事の途中（許可や質問の答えを待っているときも）は閉じない
   const closeTab = async (id: string) => {
     const t = tabsRef.current.find((x) => x.id === id);
@@ -189,12 +202,9 @@ export function MusePanel({ ref, active, settings, onPrefs }: {
     }
     const r = await desk().muse.close(id);
     if (!r.ok) { setNote(r.message || 'タブを閉じられませんでした。'); return; }
-    const ts = tabsRef.current;
-    const i = ts.findIndex((x) => x.id === id);
-    const rest = ts.filter((x) => x.id !== id);
-    const fresh = rest.length ? null : blankTab(newTabId());
-    setTabs((cur2) => { const r2 = cur2.filter((x) => x.id !== id); return fresh ? [...r2, fresh] : r2; });
-    if (curRef.current === id) activate(fresh ? fresh.id : rest[Math.min(i, rest.length - 1)].id);
+    const wasCur = curRef.current === id;
+    dropTab(id);
+    if (wasCur) setTimeout(() => focusChat(), 0);
     setNote('');
   };
 
@@ -224,18 +234,19 @@ export function MusePanel({ ref, active, settings, onPrefs }: {
     focusChat();
   };
 
-  const running = tabs.filter((t) => t.busy && t.logId).map((t) => t.logId);
-  const openIds = tabs.map((t) => t.logId).filter(Boolean);
+  // 一覧で印を付ける会話（しごと机の記録の id と、外の会話の id「ms:<id>」の両方で）
+  const idsOf = (t: TabInfo) => [t.logId, t.sessionId ? `ms:${t.sessionId}` : ''].filter(Boolean);
+  const running = tabs.filter((t) => t.busy).flatMap(idsOf);
+  const openIds = tabs.flatMap(idsOf);
   return (
     <section className={`panel${active ? ' on' : ''}${listOpen ? ' list-open' : ''}`} id="p-muse" role="tabpanel" aria-labelledby="tab-muse">
       <div className="muse-side" hidden={!listOpen}>
         <HistoryPanel kind="muse" docked open={false} active={active} stamp={stamp} current={tabs.find((t) => t.id === curId)?.logId || ''}
           openIds={openIds} running={running} onNew={openNew} onFold={() => setListOpen(false)}
           onClose={() => setListOpen(false)} onPick={pick}
-          onRemoved={(id) => {
-            // 開いているタブの会話を一覧から消したら、そのタブは空にする（返事の途中でなければ）
-            const t = tabsRef.current.find((x) => x.logId === id);
-            if (t && !t.busy) closeTab(t.id);
+          onRemoved={(id, sid) => {
+            // 一覧から消した会話をタブで開いていたら、そのタブも閉じる（返事の途中のタブは、一覧で消せないようにしている）
+            for (const t of tabsRef.current.filter((x) => sameConv(x, id, sid))) if (!t.busy) closeTab(t.id);
           }}
           onRenamed={() => setStamp((n) => n + 1)} />
       </div>

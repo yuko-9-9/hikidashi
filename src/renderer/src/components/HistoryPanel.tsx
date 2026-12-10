@@ -21,7 +21,8 @@ interface Props {
   onClose(): void;
   // 選んだ会話を開く。開けなかったときは理由を返す
   onPick(id: string): Promise<string | null>;
-  onRemoved(id: string): void;
+  // 消した会話（sessionId：その会話の Claude Code・Muse Code 側の id。タブで開いている会話と結び付けるため）
+  onRemoved(id: string, sessionId?: string): void;
   onRenamed(id: string, title: string): void;
   onOpenWeb?(): void;   // claude.ai のチャットの一覧を、claude.ai のタブで開く
   // ---- 左にずっと出しておくとき（Muse Code） ----
@@ -131,17 +132,22 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
     const my = ++seq.current;
     const own = await desk().history.list(kind);
     if (my !== seq.current) return;
+    // 外の会話のうち、続きを送ってしごと机の記録になったもの（同じ会話の id）は、しごと机の方だけ出す
     const sorted = (list: ConvMeta[]) => {
       const mine = new Set(own.map((m) => m.id));
-      return [...own, ...list.filter((m) => !mine.has(m.id))].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+      const sids = new Set(own.map((m) => m.sessionId).filter(Boolean));
+      return [...own, ...list.filter((m) => !mine.has(m.id) && !(m.sessionId && sids.has(m.sessionId)))].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
     };
     if (!withExt) { setItems(sorted(ext.current)); return; }
     if (!docked) setNotes([]);
     setItems(sorted(ext.current)); setLoading(true); setError('');
     const r = await desk().history.external(kind).catch(() => ({ ok: false, message: '', items: [] as ConvMeta[] }));
     if (my !== seq.current || !openRef.current) { setLoading(false); return; }
-    ext.current = r.items || [];
-    setHiddenN((r as { hidden?: number }).hidden || 0);
+    // 読めなかったときは、前に読んだ外の会話をそのまま出しておく（一覧から急に消えないように）
+    if (r.ok) {
+      ext.current = r.items || [];
+      setHiddenN((r as { hidden?: number }).hidden || 0);
+    }
     setItems(sorted(ext.current)); setLoading(false); setError(r.ok ? '' : r.message || '');
   };
 
@@ -179,7 +185,12 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
   const opened = new Set(openIds || []);
   const runs = new Set(running || []);
   // 消したら、前に読んだ外の会話からも除く（読み直すまで残らないように）
-  const removed = (id: string) => { ext.current = ext.current.filter((m) => m.id !== id); onRemoved(id); };
+  const removed = (id: string) => {
+    const m = items.find((x) => x.id === id);
+    ext.current = ext.current.filter((x) => x.id !== id);
+    setItems((cur) => cur.filter((x) => x.id !== id));
+    onRemoved(id, m?.sessionId || '');
+  };
   const toggle = (id: string) => {
     setBulkConfirm(false);
     setPicked((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });

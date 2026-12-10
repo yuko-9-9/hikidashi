@@ -336,7 +336,7 @@ export interface EventMap {
   'claude:permission': { id: string; tool: string; detail: string };
   'claude:permission-closed': { id: string };
   // Muse Code の会話の知らせ。slot：どのタブの会話か（muse:host・muse:ended・muse:modelReset は全部のタブあて）
-  'muse:history': Slotted<{ id: string; title: string }>;
+  'muse:history': Slotted<{ id: string; title: string; sessionId?: string }>;
   'muse:item': Slotted<MuseItemView>;
   'muse:approval': Slotted<ApprovalView>;
   'muse:approval-closed': Slotted<{ id: string; decision: string }>;

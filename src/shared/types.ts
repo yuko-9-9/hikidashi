@@ -312,6 +312,8 @@ export interface InvokeMap {
   'web:hide': { args: [key?: string]; ret: Ok };
   'web:nav': { args: [key: string, action: WebNav]; ret: Ok };
   'web:setHome': { args: [key: string]; ret: Ok };
+  // 貼り付けた claude.ai のリンクを、そのタブで開く（claude.ai の中だけ）
+  'web:go': { args: [key: string, url: string]; ret: Ok };
   'memo:list': { args: []; ret: MemoList };
   'memo:read': { args: [id: string]; ret: Wrapped<MemoNote> };
   'memo:create': { args: [text: string]; ret: Wrapped<{ id: string }> };
@@ -436,7 +438,7 @@ export interface Desk {
     onModelReset: Listener<'muse:modelReset'>;
   };
   memo: { list: Invoker<'memo:list'>; read: Invoker<'memo:read'>; create: Invoker<'memo:create'>; show: Invoker<'memo:show'> };
-  web: { show: Invoker<'web:show'>; hide: Invoker<'web:hide'>; nav: Invoker<'web:nav'>; setHome: Invoker<'web:setHome'>; onState: Listener<'web:state'>; onNotice: Listener<'web:notice'> };
+  web: { show: Invoker<'web:show'>; hide: Invoker<'web:hide'>; nav: Invoker<'web:nav'>; setHome: Invoker<'web:setHome'>; go: Invoker<'web:go'>; onState: Listener<'web:state'>; onNotice: Listener<'web:notice'> };
   history: { list: Invoker<'history:list'>; rename: Invoker<'history:rename'>; remove: Invoker<'history:remove'>; unhide: Invoker<'history:unhide'>; external: Invoker<'history:external'> };
   app: { info: Invoker<'app:info'>; relaunch: Invoker<'app:relaunch'>; onChanged: Listener<'app:changed'>; onProblem: Listener<'app:problem'>; onSettings: Listener<'menu:settings'> };
   openExternal: Invoker<'open:external'>;

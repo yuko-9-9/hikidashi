@@ -56,6 +56,26 @@ export function WebClaudePanel({ active, visible, profile, onUseCode, slot = 'ch
     if (r.ok) onSaved?.();
   };
   useEffect(() => { setHomeMsg(''); }, [key]);
+  // リンクで開く：デスクトップアプリの会話などのリンク（https://claude.ai/…）を貼って、このタブで開く
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [link, setLink] = useState('');
+  const [linkMsg, setLinkMsg] = useState('');
+  const linkRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { setLinkOpen(false); setLink(''); setLinkMsg(''); }, [key]);
+  const openLinkBox = async () => {
+    setLinkOpen((v) => !v);
+    setLinkMsg('');
+    // コピーしてあるのが claude.ai のリンクなら、最初から入れておく
+    try { const t = (await navigator.clipboard.readText()).trim(); if (/^https:\/\/([a-z0-9-]+\.)*claude\.ai\//i.test(t)) setLink(t); } catch { /* 読めなければ空のまま */ }
+    setTimeout(() => linkRef.current?.focus(), 0);
+  };
+  const goLink = async () => {
+    const u = link.trim();
+    if (!u) return;
+    const r = await desk().web.go(key, u);
+    if (!r.ok) { setLinkMsg(r.message || '開けませんでした。'); return; }
+    setLinkOpen(false); setLink(''); setLinkMsg('');
+  };
 
   return (
     <section className={`panel${active ? ' on' : ''}`} id={duet ? 'p-duet' : 'p-claude-web'} role="tabpanel" aria-labelledby={duet ? 'tab-duet' : profile.claude === 'web' ? 'tab-claude' : 'tab-web'}>
@@ -74,11 +94,21 @@ export function WebClaudePanel({ active, visible, profile, onUseCode, slot = 'ch
             <button className="btn small" type="button" onClick={() => nav('recents')}>チャットの一覧</button>
           </>
         )}
+        <button className="btn small" type="button" aria-expanded={linkOpen} title="claude.ai のリンク（デスクトップアプリの会話のリンクなど）を貼って、このタブで開きます" onClick={openLinkBox}>リンクで開く</button>
         <span className="web-title">{st ? (st.loading ? '読み込み中…' : st.title || 'claude.ai') : 'claude.ai を開いています…'}</span>
         {st?.popup && <button className="btn small primary" type="button" onClick={() => nav('closePopup')}>ログインの画面を閉じる</button>}
         <span className="spacer" />
         <AcctChip text={(k, p) => `${k}の${duet ? 'Claude Duet' : 'claude.ai'}${p && p.name !== k ? `（${p.name}）` : ''}`} />
       </div>
+      {linkOpen && (
+        <form className="web-hint web-hint-row web-link" onSubmit={(e) => { e.preventDefault(); goLink(); }}>
+          <input ref={linkRef} type="url" value={link} placeholder="https://claude.ai/code/session_…" aria-label="開く claude.ai のリンク"
+            onChange={(e) => { setLink(e.target.value); setLinkMsg(''); }} onKeyDown={(e) => { if (e.key === 'Escape') setLinkOpen(false); }} />
+          <button className="btn small primary" type="submit" disabled={!link.trim()}>開く</button>
+          <button className="btn small" type="button" onClick={() => setLinkOpen(false)}>やめる</button>
+          {linkMsg && <p className="err" role="alert">{linkMsg}</p>}
+        </form>
+      )}
       {duet && (homeMsg || !profile.duetUrl) && (
         <div className="web-hint" role="status">
           <p>{homeMsg || 'このタブは claude.ai の Claude Duet を開くためのタブです（ログインは「claude.ai」のタブと同じ）。Claude Duet の画面を開いたら「このページを最初に開く」を押すと、次からここが開きます。'}</p>

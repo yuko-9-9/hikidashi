@@ -207,6 +207,16 @@ export function nav(id: string, action: WebNav, home = HOME): Ok {
   return { ok: true };
 }
 
+// claude.ai のリンクを、そのタブで開く（claude.ai の中だけ。まだ開いていなければ、そのリンクから開く）
+export function go(id: string, url: string): Ok {
+  if (!validKey(id)) return { ok: false, message: 'その仕事場はありません。' };
+  if (!isClaudeAi(url)) return { ok: false, message: 'claude.ai のリンク（https://claude.ai/…）だけ開けます。' };
+  const v = views.get(id);
+  if (!v) { create(id, url); return { ok: true }; }
+  v.webContents.loadURL(url);
+  return { ok: true };
+}
+
 // 外した仕事場：開いている画面を閉じ、その仕事場の claude.ai のログイン情報（保存場所）も消す
 export async function forget(id: string): Promise<void> {
   for (const key of [id, `${id}~duet`]) {

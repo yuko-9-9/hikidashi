@@ -334,6 +334,14 @@ function registerIpc(): void {
     const k = webKey(key);
     return k ? webview.nav(k.key, action, k.home) : { ok: false, message: 'その仕事場はありません。' };
   });
+  // claude.ai のタブで、貼り付けた claude.ai のリンクを開く（claude.ai の中だけ）
+  handle('web:go', (key, url) => {
+    const k = webKey(key);
+    const u = store.claudeAiUrl(url);
+    if (!k) return { ok: false, message: 'その仕事場はありません。' };
+    if (!u) return { ok: false, message: 'claude.ai のリンク（https://claude.ai/…）だけ開けます。' };
+    return webview.go(k.key, u);
+  });
   // 「Claude Duet」のタブ：いま開いているページを、そのタブで最初に開くページにする（claude.ai の中だけ）
   handle('web:setHome', (key) => {
     const k = webKey(key);

@@ -93,6 +93,7 @@ const desk: Desk = {
     list: invoke('history:list'),
     rename: invoke('history:rename'),
     remove: invoke('history:remove'),
+    unhide: invoke('history:unhide'),
     external: invoke('history:external'),
   },
   app: {

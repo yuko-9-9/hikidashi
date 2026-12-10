@@ -281,6 +281,20 @@ header.top button, header.top select, header.top label { -webkit-app-region: no-
 .hist-acts { display: flex; gap: 4px; opacity: 0; }
 .hist-item:hover .hist-acts, .hist-item:focus-within .hist-acts { opacity: 1; }
 .hist-acts .confirm { color: var(--warn); border-color: var(--warn); }
+/* まとめて削除 */
+.hist-check { display: inline-block; width: 13px; height: 13px; margin-right: 7px; vertical-align: -2px; border: 1.5px solid var(--muted); border-radius: 3px; }
+.hist-check.on { background: var(--accent); border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--surface); }
+.hist-item.picked { background: var(--accent-soft); }
+.hist-open:disabled { cursor: not-allowed; opacity: .55; }
+.hist-bulk { display: grid; gap: 8px; padding: 10px 12px 12px; border-top: 1px solid var(--line); background: var(--surface); }
+.hist-bulk .row { display: flex; align-items: center; gap: 8px; }
+.hist-bulk-n { font-size: 12.5px; font-weight: 600; }
+.hist-bulk-note { margin: 0; font-size: 11.5px; color: var(--muted); }
+.hist-bulk > .btn { width: 100%; }
+.hist-bulk > .btn.confirm { color: var(--warn); border-color: var(--warn); }
+.hist-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 14px 10px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--muted); }
+.hist-hidden .linkish { margin-left: 6px; }
+.hist-foot > .linkish { margin-left: auto; }
 .hist-rename { flex: 1; min-width: 0; border: 1px solid var(--accent); border-radius: 6px; padding: 4px 6px; background: var(--bg); font-size: 13px; }
 .hist-note { margin: 4px 0 14px; padding: 8px 12px; border: 1px dashed var(--line); border-radius: 8px; font-size: 12.5px; color: var(--muted); background: var(--surface); }
 .line-chat .hist-note { margin: 4px auto 14px; max-width: 80%; }

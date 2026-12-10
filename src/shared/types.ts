@@ -203,7 +203,8 @@ export interface ConvEntry {
 }
 export interface ConvLog extends ConvMeta { entries: ConvEntry[] }
 export interface OpenResult { ok: boolean; message?: string; log?: ConvLog; readonly?: boolean; note?: string }
-export interface ExternalList { ok: boolean; message?: string; items: ConvMeta[] }
+// hidden：一覧から外した外の会話の数（「戻す」で一覧に戻せる）
+export interface ExternalList { ok: boolean; message?: string; items: ConvMeta[]; hidden?: number }
 export interface RenameResult { ok: boolean; title?: string; message?: string }
 
 // ---------- Muse Code ----------
@@ -284,7 +285,9 @@ export interface InvokeMap {
   'claude:authStatus': { args: [profileId: string]; ret: ClaudeAuthStatus };
   'history:list': { args: [kind: ConvKind]; ret: ConvMeta[] };
   'history:rename': { args: [id: string, title: string]; ret: RenameResult };
+  // しごと机の外の会話（cc:・ms:）は、一覧から外すだけ（元の記録は残る）
   'history:remove': { args: [id: string]; ret: Ok };
+  'history:unhide': { args: [kind: ConvKind]; ret: Ok & { count: number } };
   'history:external': { args: [kind: ConvKind]; ret: ExternalList };
   // mode：new（ふつうに送る）・steer（考えている途中に割り込んで足す）・queue（今の返事が終わったら送る）・replace（今の考えを止めて、これで考え直す）
   // Muse Code の会話はタブ（slot）ごと。slot は画面が決める id（英数字と - _、40文字まで）
@@ -429,7 +432,7 @@ export interface Desk {
   };
   memo: { list: Invoker<'memo:list'>; read: Invoker<'memo:read'>; create: Invoker<'memo:create'>; show: Invoker<'memo:show'> };
   web: { show: Invoker<'web:show'>; hide: Invoker<'web:hide'>; nav: Invoker<'web:nav'>; setHome: Invoker<'web:setHome'>; onState: Listener<'web:state'>; onNotice: Listener<'web:notice'> };
-  history: { list: Invoker<'history:list'>; rename: Invoker<'history:rename'>; remove: Invoker<'history:remove'>; external: Invoker<'history:external'> };
+  history: { list: Invoker<'history:list'>; rename: Invoker<'history:rename'>; remove: Invoker<'history:remove'>; unhide: Invoker<'history:unhide'>; external: Invoker<'history:external'> };
   app: { info: Invoker<'app:info'>; relaunch: Invoker<'app:relaunch'>; onChanged: Listener<'app:changed'>; onProblem: Listener<'app:problem'>; onSettings: Listener<'menu:settings'> };
   openExternal: Invoker<'open:external'>;
   openApp: Invoker<'open:app'>;

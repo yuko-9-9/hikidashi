@@ -22,6 +22,9 @@ const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const EXT_RE = /^(cc|ms):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_TITLES = 1000;
 let titles: Record<string, string> = {};
+// 一覧から外した外の会話（hidden.json）。元の記録（Claude Code・Muse Code 側）は消さない。Muse Code の SDK にも会話を消す窓口が無い
+const MAX_HIDDEN = 5000;
+let hidden = new Set<string>();
 const now = () => new Date().toISOString();
 const META_KEYS = ['id', 'kind', 'title', 'titleSet', 'createdAt', 'updatedAt', 'sessionId', 'profileId', 'root'] as const;
 const metaOf = (o: ConvMeta): ConvMeta => Object.fromEntries(META_KEYS.map((k) => [k, o[k]])) as unknown as ConvMeta;
@@ -40,6 +43,29 @@ export function init(userDataDir: string): void {
     titles = {};
     if (t && typeof t === 'object') for (const [k, v] of Object.entries(t)) if (EXT_RE.test(k) && typeof v === 'string' && v.trim()) titles[k] = v.slice(0, 80);
   } catch { titles = {}; }
+  try {
+    const h = JSON.parse(fs.readFileSync(path.join(dir, 'hidden.json'), 'utf8'));
+    hidden = new Set(Array.isArray(h) ? h.filter((k) => typeof k === 'string' && EXT_RE.test(k)).slice(-MAX_HIDDEN) : []);
+  } catch { hidden = new Set(); }
+}
+
+// 外の会話を一覧から外す・外したかどうか・外した数・全部戻す
+const extPrefix = (kind: ConvKind) => (kind === 'muse' ? 'ms:' : 'cc:');
+export const isHidden = (id: string): boolean => hidden.has(String(id));
+export const hiddenCount = (kind: ConvKind): number => [...hidden].filter((k) => k.startsWith(extPrefix(kind))).length;
+function writeHidden(): boolean {
+  try { writeAtomic(path.join(dir, 'hidden.json'), JSON.stringify([...hidden].slice(-MAX_HIDDEN))); return true; } catch { return false; }
+}
+function hide(id: string): Ok {
+  hidden.delete(id);
+  hidden.add(id);
+  return writeHidden() ? { ok: true } : { ok: false, message: '一覧から外せませんでした。' };
+}
+export function unhideAll(kind: ConvKind): Ok & { count: number } {
+  const p = extPrefix(kind);
+  const back = [...hidden].filter((k) => k.startsWith(p));
+  for (const k of back) hidden.delete(k);
+  return writeHidden() ? { ok: true, count: back.length } : { ok: false, count: 0, message: '戻せませんでした。' };
 }
 
 // 外の会話に、しごと机で付けた名前（無ければ空）
@@ -152,7 +178,9 @@ export function rename(id: string, title: string): RenameResult {
   touch(id);
   return { ok: true, title: t };
 }
+// 会話を消す。しごと机の外の会話（cc:・ms:）は、一覧から外すだけ（元の記録はそのまま。「戻す」で一覧に戻せる）
 export function remove(id: string): Ok {
+  if (EXT_RE.test(String(id))) return hide(String(id));
   const i = index.findIndex((m) => m.id === id);
   if (i < 0) return { ok: false, message: 'この会話は見つかりません。' };
   index.splice(i, 1);

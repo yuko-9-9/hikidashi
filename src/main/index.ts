@@ -289,7 +289,13 @@ function registerIpc(): void {
   handle('history:rename', (id, title) => history.rename(String(id || ''), title));
   handle('history:remove', (id) => history.remove(String(id || '')));
   // しごと机の外で話した会話（Claude Code の Codeタブ・ターミナル／Muse Code の端末など）
-  handle('history:external', (kind) => (kind === 'muse' ? muse.externalSessions() : claude.codeSessions()));
+  handle('history:unhide', (kind) => history.unhideAll(kind === 'muse' ? 'muse' : 'claude'));
+  // 一覧から外した外の会話は出さない（数だけ返す）
+  handle('history:external', async (kind) => {
+    const k = kind === 'muse' ? 'muse' : 'claude';
+    const r = await (k === 'muse' ? muse.externalSessions() : claude.codeSessions());
+    return { ...r, items: (r.items || []).filter((m) => !history.isHidden(m.id)), hidden: history.hiddenCount(k) };
+  });
 
   // Muse Code の会話（SDK で muse serve を動かす）
   handle('muse:send', (slot, payload) => muse.send(String(slot || ''), payload));

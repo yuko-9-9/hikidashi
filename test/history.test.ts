@@ -66,6 +66,21 @@ try {
   assert.strictEqual(imp.titleSet, true);
   history.remove(imp.id);
 
+  // 外の会話を「削除」すると、一覧から外すだけ（元の記録は消さない）。開き直しても外したまま。「戻す」で全部戻る
+  const CC = 'cc:019a0000-0000-7000-8000-0000000000c1';
+  assert.strictEqual(history.isHidden(MS), false);
+  assert.strictEqual(history.remove(MS).ok, true);
+  assert.strictEqual(history.remove(CC).ok, true);
+  assert.strictEqual(history.remove('ms:../../etc').ok, false, 'おかしな id は受け付けない');
+  history.init(tmp);
+  assert.strictEqual(history.isHidden(MS), true, '開き直しても外したまま');
+  assert.strictEqual(history.hiddenCount('muse'), 1);
+  assert.strictEqual(history.hiddenCount('claude'), 1);
+  assert.deepStrictEqual(history.unhideAll('muse'), { ok: true, count: 1 });
+  assert.strictEqual(history.isHidden(MS), false);
+  assert.strictEqual(history.isHidden(CC), true, 'Muse Code を戻しても Claude Code の分はそのまま');
+  history.unhideAll('claude');
+
   history.flush();
   history.init(tmp);
   assert.deepStrictEqual(history.list().map((m) => m.title), ['予定の相談']);

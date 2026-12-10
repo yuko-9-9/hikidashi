@@ -1,5 +1,6 @@
 // 会話の一覧（Claude と Muse Code で共通）。新しい順に並べ、選ぶと開いて続きから話せる。
-// しごと机の外で話した会話（Claude Code・Muse Code の端末など）も出す。外の会話は削除しない。名前はしごと机の中だけで変えられる（元の記録はそのまま）。
+// しごと机の外で話した会話（Claude Code・Muse Code の端末など）も出す。外の会話の「削除」は、一覧から外すだけ（元の記録は消さない。「戻す」で一覧に戻る）。
+// 名前もしごと机の中だけで変えられる（元の記録はそのまま）。「選んで削除」で、いくつかまとめて消せる。
 // Claude では上に重ねて出し、Muse Code では左にずっと出しておく（docked）。docked のときは、タブで開いている会話・いま動いている会話に印を付ける。
 import { useEffect, useRef, useState } from 'react';
 import type { ConvKind, ConvMeta } from '../../../shared/types';
@@ -7,6 +8,7 @@ import { useAccount } from '../lib/account';
 import { desk, KIND_LABEL, whenLabel } from '../lib/format';
 
 const EXT_LABEL: Record<string, string> = { 'claude-code': 'Claude Code', muse: 'Muse Code（端末など）' };
+const EXT_NAME: Record<ConvKind, string> = { claude: 'Claude Code', muse: 'Muse Code（端末など）' };
 const HELP: Record<ConvKind, string> = {
   claude: '新しい順です。選ぶと開いて、続きから話せます。右上で選んでいる仕事場の、Claude Code（Codeタブ・ターミナル）の会話も出ます。claude.aiのチャットは、いちばん上の「claude.aiのチャット」から、claude.aiの画面で見られます（Anthropic側にあって、ここには取り出せないため）。',
   muse: '新しい順です。選ぶとタブで開いて、続きから話せます（タブで開いている会話は、そのタブに移ります）。いま返事を書いている会話は、うすいマスタード色になります。Muse Codeの端末などで話した過去の会話も出ます。',
@@ -32,8 +34,9 @@ interface Props {
   onFold?(): void;      // 一覧をたたむ
 }
 
-function Item({ kind, m, current, isOpen, isRunning, onPick, onChanged, onRemoved, onRenamed }: {
+function Item({ kind, m, current, isOpen, isRunning, selecting, selected, onPick, onToggle, onChanged, onRemoved, onRenamed }: {
   kind: ConvKind; m: ConvMeta; current: string; isOpen?: boolean; isRunning?: boolean;
+  selecting: boolean; selected: boolean; onToggle(id: string): void;
   onPick(id: string): void; onChanged(): void; onRemoved(id: string): void; onRenamed(id: string, title: string): void;
 }) {
   const { kindOf, profileOf } = useAccount();
@@ -74,27 +77,35 @@ function Item({ kind, m, current, isOpen, isRunning, onPick, onChanged, onRemove
   // どのアカウントで話した会話か（線の色と、会社／個人の札）
   const acct = kind === 'claude' && m.profileId ? kindOf(m.profileId) : undefined;
   const pr = acct ? profileOf(m.profileId) : null;
+  const tip = `${m.title}${m.root ? `\n${m.root}` : ''}${isRunning ? '\nいま返事を書いています' : isOpen ? '\nタブで開いています' : ''}`;
   return (
-    <li className={`hist-item${m.id === current ? ' on' : ''}${isOpen ? ' open' : ''}${isRunning ? ' running' : ''}`} data-acct={acct}>
-      <button className="hist-open" type="button" title={`${m.title}${m.root ? `\n${m.root}` : ''}${isRunning ? '\nいま返事を書いています' : isOpen ? '\nタブで開いています' : ''}`} onClick={() => onPick(m.id)}>
-        <span className="hist-title">{isRunning && <span className="run-dot" role="img" aria-label="動いています" />}{m.title}</span>
+    <li className={`hist-item${m.id === current ? ' on' : ''}${isOpen ? ' open' : ''}${isRunning ? ' running' : ''}${selected ? ' picked' : ''}`} data-acct={acct}>
+      <button className="hist-open" type="button" disabled={selecting && isRunning}
+        title={selecting ? (isRunning ? '返事の途中なので消せません' : tip) : tip}
+        {...(selecting ? { 'aria-pressed': selected } : {})}
+        onClick={() => (selecting ? onToggle(m.id) : onPick(m.id))}>
+        <span className="hist-title">{selecting && <span className={`hist-check${selected ? ' on' : ''}`} aria-hidden="true" />}{isRunning && <span className="run-dot" role="img" aria-label="動いています" />}{m.title}</span>
         <span className="hist-when">
           {whenLabel(m.updatedAt)}
           {acct && <span className={`hist-acct ${acct}`}>{`${KIND_LABEL[acct]}${pr ? `：${pr.name}` : ''}`}</span>}
           {m.source && <span className="hist-src">{EXT_LABEL[m.source] || m.source}</span>}
         </span>
       </button>
-      <div className="hist-acts">
-        <button className="btn small" type="button" title={m.source ? '名前を変える（しごと机の中だけ。元の記録はそのまま）' : '名前を変える'} onClick={() => { done.current = false; setRenaming(true); }}>名前</button>
-        {!m.source && (
-          <button className={`btn small${confirm ? ' confirm' : ''}`} type="button" onClick={async () => {
-            if (!confirm) { setConfirm(true); return; }
-            await desk().history.remove(m.id);
-            onRemoved(m.id);
-            onChanged();
-          }}>{confirm ? '削除する' : '削除'}</button>
-        )}
-      </div>
+      {!selecting && (
+        <div className="hist-acts">
+          <button className="btn small" type="button" title={m.source ? '名前を変える（しごと机の中だけ。元の記録はそのまま）' : '名前を変える'} onClick={() => { done.current = false; setRenaming(true); }}>名前</button>
+          {!isRunning && (
+            <button className={`btn small${confirm ? ' confirm' : ''}`} type="button"
+              title={m.source ? `しごと机の一覧から外します（${EXT_NAME[kind]}側の記録は残ります。一覧のいちばん下の「戻す」で戻せます）` : 'この会話の記録を消します'}
+              onClick={async () => {
+                if (!confirm) { setConfirm(true); return; }
+                await desk().history.remove(m.id);
+                onRemoved(m.id);
+                onChanged();
+              }}>{confirm ? '削除する' : '削除'}</button>
+          )}
+        </div>
+      )}
     </li>
   );
 }
@@ -108,6 +119,12 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
   const openRef = useRef(open || !!docked);
   openRef.current = open || !!docked;
   const ext = useRef<ConvMeta[]>([]);   // 前に読んだ、しごと机の外の会話（docked で、外を読まないときに使う）
+  const [hiddenN, setHiddenN] = useState(0);   // 一覧から外した外の会話の数
+  // まとめて削除：選んでいるか・選んだ会話・「もう一度押すと消します」
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [bulkConfirm, setBulkConfirm] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   // しごと机の記録をすぐに出し、しごと机の外で話した会話を読めたら足す（withExt=false なら、前に読んだ外の会話を使う）
   const refresh = async (withExt = true) => {
@@ -124,6 +141,7 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
     const r = await desk().history.external(kind).catch(() => ({ ok: false, message: '', items: [] as ConvMeta[] }));
     if (my !== seq.current || !openRef.current) { setLoading(false); return; }
     ext.current = r.items || [];
+    setHiddenN((r as { hidden?: number }).hidden || 0);
     setItems(sorted(ext.current)); setLoading(false); setError(r.ok ? '' : r.message || '');
   };
 
@@ -133,6 +151,15 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
     refresh(!!active);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docked, active, stamp]);
+
+  // 閉じたら、選んでいるのをやめる
+  const endSelect = () => { setSelecting(false); setPicked(new Set()); setBulkConfirm(false); };
+  useEffect(() => { if (!open && !docked) endSelect(); }, [open, docked]);
+  useEffect(() => {
+    if (!bulkConfirm) return undefined;
+    const t = setTimeout(() => setBulkConfirm(false), 5000);
+    return () => clearTimeout(t);
+  }, [bulkConfirm]);
 
   useEffect(() => {
     if (!open || docked) return undefined;
@@ -151,25 +178,60 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
 
   const opened = new Set(openIds || []);
   const runs = new Set(running || []);
+  // 消したら、前に読んだ外の会話からも除く（読み直すまで残らないように）
+  const removed = (id: string) => { ext.current = ext.current.filter((m) => m.id !== id); onRemoved(id); };
+  const toggle = (id: string) => {
+    setBulkConfirm(false);
+    setPicked((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  };
+  const choosable = items.filter((m) => !runs.has(m.id));
+  const pickedExt = items.some((m) => picked.has(m.id) && m.source);
+  // 選んだ会話を消す（外の会話は一覧から外す）
+  const removePicked = async () => {
+    if (!picked.size || bulkBusy) return;
+    if (!bulkConfirm) { setBulkConfirm(true); return; }
+    setBulkBusy(true);
+    const fails: string[] = [];
+    for (const id of picked) {
+      if (runs.has(id)) continue;
+      const r = await desk().history.remove(id).catch(() => ({ ok: false, message: '' }));
+      if (r.ok) removed(id);
+      else fails.push(items.find((m) => m.id === id)?.title || id);
+    }
+    setBulkBusy(false);
+    endSelect();
+    if (fails.length) setNotes([`消せなかった会話があります：${fails.slice(0, 3).join('、')}${fails.length > 3 ? ` ほか${fails.length - 3}件` : ''}`]);
+    refresh(!docked || !!active);
+  };
+  const unhide = async () => {
+    const r = await desk().history.unhide(kind);
+    if (!r.ok) { setNotes([r.message || '戻せませんでした。']); return; }
+    refresh(true);
+  };
+  const selectBtn = (
+    <button className="btn small" type="button" aria-pressed={selecting}
+      title="会話をいくつか選んで、まとめて消します（しごと机の外の会話は、一覧から外すだけ）"
+      onClick={() => (selecting ? endSelect() : setSelecting(true))}>{selecting ? 'やめる' : '選んで削除'}</button>
+  );
   return (
     <aside className={`hist${docked ? ' docked' : ''}`} id={`${kind}-hist`} hidden={!open && !docked} aria-label={kind === 'claude' ? 'Claudeの会話の一覧' : 'Muse Codeの会話の一覧'}>
       {docked ? (
         <>
           <div className="hist-head" title={HELP[kind]}>
             <b>会話の一覧</b><span className="spacer" />
-            <button className="btn small" type="button" title="しごと机の外で話した会話も読み直します" onClick={() => refresh(true)}>読み直す</button>
-            {onFold && <button className="btn small" type="button" title="一覧をたたんで、会話を広く見ます" onClick={onFold}>たたむ</button>}
+            {selectBtn}
+            {onFold && !selecting && <button className="btn small" type="button" title="一覧をたたんで、会話を広く見ます" onClick={onFold}>たたむ</button>}
           </div>
-          {onNew && <div className="hist-new"><button className="btn primary" type="button" title="最初に送る内容を書いて、新しい会話をタブで始めます" onClick={onNew}>＋ 新しい会話</button></div>}
+          {onNew && !selecting && <div className="hist-new"><button className="btn primary" type="button" title="最初に送る内容を書いて、新しい会話をタブで始めます" onClick={onNew}>＋ 新しい会話</button></div>}
         </>
       ) : (
         <>
-          <div className="hist-head"><b>会話の一覧</b><span className="spacer" /><button className="btn small" type="button" onClick={onClose}>閉じる</button></div>
+          <div className="hist-head"><b>会話の一覧</b><span className="spacer" />{selectBtn}<button className="btn small" type="button" onClick={onClose}>閉じる</button></div>
           <p className="hist-help">{HELP[kind]}</p>
         </>
       )}
       <ul className="hist-list">
-        {onOpenWeb && (
+        {onOpenWeb && !selecting && (
           <li className="hist-item hist-web">
             <button type="button" className="hist-open" onClick={onOpenWeb}>
               <span className="hist-title">claude.aiのチャット</span>
@@ -182,9 +244,36 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
         {error && <li className="note">{error}</li>}
         {!items.length && !loading && <li className="note">まだ会話がありません。送ると、ここに残ります。</li>}
         {items.map((m) => (
-          <Item key={m.id} kind={kind} m={m} current={current} isOpen={opened.has(m.id)} isRunning={runs.has(m.id)} onPick={pick} onChanged={() => refresh(!docked || !!active)} onRemoved={onRemoved} onRenamed={onRenamed} />
+          <Item key={m.id} kind={kind} m={m} current={current} isOpen={opened.has(m.id)} isRunning={runs.has(m.id)}
+            selecting={selecting} selected={picked.has(m.id)} onToggle={toggle}
+            onPick={pick} onChanged={() => refresh(!docked || !!active)} onRemoved={removed} onRenamed={onRenamed} />
         ))}
       </ul>
+      {selecting ? (
+        <div className="hist-bulk" role="region" aria-label="まとめて削除">
+          <div className="row">
+            <span className="hist-bulk-n">{picked.size ? `${picked.size}件を選んでいます` : '消す会話を選んでください'}</span>
+            <span className="spacer" />
+            <button className="btn small" type="button" disabled={!choosable.length}
+              onClick={() => { setBulkConfirm(false); setPicked(picked.size === choosable.length ? new Set() : new Set(choosable.map((m) => m.id))); }}>
+              {picked.size && picked.size === choosable.length ? '選ぶのをやめる' : 'すべて選ぶ'}
+            </button>
+          </div>
+          {pickedExt && <p className="hist-bulk-note">{`${EXT_NAME[kind]}の会話は、しごと机の一覧から外すだけです（元の記録は残ります）。`}</p>}
+          <button className={`btn${bulkConfirm ? ' confirm' : ''}`} type="button" disabled={!picked.size || bulkBusy} onClick={removePicked}>
+            {bulkBusy ? '消しています…' : bulkConfirm ? `もう一度押すと${picked.size}件を消します` : `選んだ${picked.size || ''}件を削除`}
+          </button>
+        </div>
+      ) : (hiddenN > 0 || docked) && (
+        <div className="hist-foot">
+          {hiddenN > 0 && (
+            <span className="hist-hidden">{`一覧から外した${EXT_NAME[kind]}の会話：${hiddenN}件`}
+              <button className="linkish" type="button" title="外した会話を、全部一覧に戻します" onClick={unhide}>戻す</button>
+            </span>
+          )}
+          {docked && <button className="linkish" type="button" title="しごと机の外で話した会話も読み直します" onClick={() => refresh(true)}>読み直す</button>}
+        </div>
+      )}
     </aside>
   );
 }

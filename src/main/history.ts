@@ -94,6 +94,8 @@ export function titleFrom(text: unknown): string {
 function clean(e: any): ConvEntry {
   const out: Record<string, unknown> = {};
   for (const k of ['id', 'role', 'text', 'label', 'detail', 'status', 'at', 'error', 'reason']) if (e[k] != null && e[k] !== '') out[k] = str(e[k], MAX_TEXT);
+  if (e.turn) out.turn = str(e.turn, 200);   // Muse Code のやりとりの id（分岐の区切り）
+  if (e.steered) out.steered = true;
   if (e.sub) out.sub = true;
   if (e.retracted) out.retracted = true;
   if (Array.isArray(e.tools)) out.tools = e.tools.slice(0, 200).map((x: unknown) => str(x, 200));

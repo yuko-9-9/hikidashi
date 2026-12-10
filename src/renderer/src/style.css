@@ -633,6 +633,9 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .me-edit { align-self: center; margin-right: 6px; border: 0; background: none; color: var(--muted); font-size: 12px; cursor: pointer; padding: 2px 6px; border-radius: 6px; opacity: 0; }
 .line.me:hover .me-edit, .me-edit:focus-visible { opacity: 1; }
 .me-edit:hover { background: var(--surface-2); color: var(--ink); }
+/* 分岐：返事の横の「ここで分岐」（マウスを乗せたときだけ出す） */
+.me-edit.fork-here { align-self: flex-end; margin: 0 0 0 2px; white-space: nowrap; }
+.line.them:hover .fork-here, .fork-here:focus-visible { opacity: 1; }
 .me-tag { display: block; font-size: 11px; color: var(--muted); text-align: right; margin-bottom: 1px; }
 .line.me.edited .bubble { opacity: .5; }
 .line.me.queued .bubble { opacity: .7; border: 1px dashed var(--me-ink); }

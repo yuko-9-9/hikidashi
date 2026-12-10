@@ -292,7 +292,8 @@ function toolDetail(it: Loose): string {
 }
 function viewItem(it: Loose): MuseItemView | null {
   if (!it || !it.itemId) return null;
-  const base = { id: it.itemId, status: it.status || '', at: it.recordedAt || '' };
+  // turn：そのやりとりの id（分岐するときの区切りに使う）
+  const base = { id: it.itemId, status: it.status || '', at: it.recordedAt || '', ...(it.turnId ? { turn: String(it.turnId) } : {}) };
   switch (it.kind) {
     case 'userMessage':
       return { ...base, role: 'user', text: it.displayText || it.text || '', retracted: !!it.retracted, ...(it.steered ? { steered: true } : {}) };
@@ -885,6 +886,56 @@ async function openExternal(sl: Slot, sessionId: string): Promise<OpenResult> {
   const note = h && h.mode !== 'inline'
     ? 'Muse Code 側で話した会話です。長い会話なので、前の発言はここには出せません。続きは話せます。'
     : 'Muse Code 側（端末など）で話した会話です。続きを送ると、しごと机の一覧にも残ります。';
+  return { ok: true, log, readonly: false, note };
+}
+
+// 会話を分岐する：元のタブ（from）の会話を Muse Code の session/fork で新しい会話に写し、新しいタブ（to）で開く。
+// lastTurnId を渡すと、そのやりとりまで（含む）を写す。渡さなければ、終わっているやりとりを全部写す。元の会話はそのまま。
+// 分岐した会話は、すぐにしごと机の記録にする（一覧に「〇〇（分岐）」で出る）
+export async function fork(fromSlot: string, toSlot: string, opts: { lastTurnId?: string } = {}): Promise<OpenResult> {
+  const src = slots.get(String(fromSlot || ''));
+  if (!src || !src.session) return { ok: false, message: '分岐できるのは、続きから話せる会話だけです。' };
+  const dst = slotOf(toSlot);
+  if (!dst) return NO_SLOT;
+  if (dst === src) return { ok: false, message: '分岐した会話は、別のタブで開きます。' };
+  if (dst.activeTurn) return { ok: false, message: 'このタブは返事の途中です。' };
+  const lastTurnId = String(opts.lastTurnId || '').slice(0, 200);
+  let r: Loose;
+  try { r = await src.session.fork({ ...(lastTurnId ? { cutPoint: { lastTurnId } } : {}), excludeItems: true }); } catch (e) {
+    const why = `${msgOf(e)} ${JSON.stringify((e as Loose)?.data || {})}`;
+    if (/forkBoundaryInvalid/i.test(why)) return { ok: false, message: 'このやりとりはまだ終わっていないので、ここからは分岐できません。返事が終わってから分岐してください。' };
+    return { ok: false, message: `分岐できませんでした：${clip(msgOf(e), 200)}` };
+  }
+  const sid = String((r && r.session && r.session.sessionId) || '');
+  if (!SID_RE.test(sid)) return { ok: false, message: '分岐した会話が見つかりませんでした。' };
+  let s: Loose;
+  try { s = await resumeInto(dst, sid, true); } catch (e) {
+    const pe = e as MuseProblem;
+    return { ok: false, message: `分岐した会話を開けませんでした：${clip((pe && (pe.userMessage || pe.message)) || '不明', 150)}` };
+  }
+  // 画面に出す中身：Muse Code が返した分岐後の履歴。長くて返ってこないときは、元の記録から区切りまでを写す
+  const srcLog = src.log ? history.get(src.log) : null;
+  const h = s.opening && s.opening.result && s.opening.result.history;
+  let entries: ConvEntry[] = [];
+  let partial = false;
+  if (h && h.mode === 'inline' && Array.isArray(h.items)) {
+    for (const it of h.items as Loose[]) { const v = viewItem(it); if (v) entries.push({ ...v, at: v.at || '' }); }
+  } else if (srcLog) {
+    const all = srcLog.entries || [];
+    const end = lastTurnId ? all.map((e) => e.turn).lastIndexOf(lastTurnId) : all.length - 1;
+    if (end >= 0) entries = all.slice(0, end + 1); else partial = true;
+  } else partial = true;
+  const title = `${clip((srcLog && srcLog.title) || '会話', 60)}（分岐）`;
+  const meta = history.create('muse', { text: title, sessionId: sid, root: src.root || '' });
+  history.rename(meta.id, title);
+  for (const e of entries) history.upsert(meta.id, e);
+  dst.root = src.root || '';
+  dst.log = meta.id;
+  const log = history.get(meta.id);
+  if (!log) return { ok: false, message: '分岐した会話を記録できませんでした。' };
+  const note = partial
+    ? '分岐しました。長い会話なので、前の発言はここには出せません（Muse Code は前の内容を覚えています）。'
+    : `「${clip((srcLog && srcLog.title) || '会話', 40)}」から分岐しました。ここから先は、元の会話とは別に進みます。`;
   return { ok: true, log, readonly: false, note };
 }
 

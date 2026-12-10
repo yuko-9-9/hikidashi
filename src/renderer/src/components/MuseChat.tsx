@@ -2,7 +2,7 @@
 // 送る・止める・許可の確認・質問は、このタブの会話にだけ届く。許可の確認は自動で答えず、Muse Code が出した選択肢をボタンにして選んでもらう。
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
-import type { ApprovalView, ConvEntry, ConvLog, MuseAttachment, MuseItemView, MuseModel, MuseSendMode, PublicSettings, QuestionAnswer, QuestionSet, SettingsPatch } from '../../../shared/types';
+import type { ApprovalView, ConvEntry, ConvLog, MuseAttachment, MuseItemView, MuseModel, MuseSendMode, OpenResult, PublicSettings, QuestionAnswer, QuestionSet, SettingsPatch } from '../../../shared/types';
 import { answerLines, museDisplayText } from '../../../shared/muse-text';
 import type { AnswerLine } from '../../../shared/muse-text';
 import { autosize, desk, DOW, hm } from '../lib/format';
@@ -13,8 +13,9 @@ type Row =
   | { k: 'date'; key: number; text: string }
   // steer：考えている途中に割り込んで足した発言。queued：今の返事が終わったら送る予定。edited：直して送り直す前の発言
   // body：自分で書いた本文（text は画像の枚数などを足した、記録と同じ形）。images：添付した画像（この画面だけ）、files：添付したファイルの名前
-  | { k: 'me'; key: number; text: string; at: string; retracted: boolean; steer?: boolean; queued?: boolean; edited?: boolean; body?: string; images?: string[]; files?: string[] }
-  | { k: 'muse'; key: number; text: string; at: string; sub: boolean; live: boolean; cutOff: boolean }
+  // turn：Muse Code のやりとりの id（分岐するときの区切り）
+  | { k: 'me'; key: number; text: string; at: string; retracted: boolean; steer?: boolean; queued?: boolean; edited?: boolean; body?: string; images?: string[]; files?: string[]; turn?: string }
+  | { k: 'muse'; key: number; text: string; at: string; sub: boolean; live: boolean; cutOff: boolean; turn?: string }
   | { k: 'tool'; key: number; label: string; detail: string; status: string; reason: string }
   | { k: 'notice'; key: number; text: string }
   // login：Muse Code にログインしていないので「ログインする」を出す
@@ -66,21 +67,21 @@ function item(s: State, v: MuseItemView | ConvEntry, replay: boolean): State {
   const id = v.id || '';
   const key = id ? s.ids[id] : undefined;
   if (v.role === 'user') {
-    if (key != null) return update(s, key, (r) => (r.k === 'me' ? { ...r, retracted: !!v.retracted } : r));
+    if (key != null) return update(s, key, (r) => (r.k === 'me' ? { ...r, retracted: !!v.retracted, turn: r.turn || v.turn } : r));
     // 自分が送った発言が Muse Code から戻ってきたら、出してある吹き出しと結びつける（順番待ちだったものは、ここで送られた）
     // 割り込みの発言は、ファイルの場所などを足した形で戻ってくるので、本文の書き出しでも結びつける
     const i = s.echoes.findIndex((e) => e.text === v.text || (!!e.body && (v.text || '').startsWith(e.body)));
     if (i >= 0) {
       const echo = s.echoes[i];
       const n = { ...s, echoes: s.echoes.filter((_, j) => j !== i), ids: id ? { ...s.ids, [id]: echo.key } : s.ids };
-      return update(n, echo.key, (r) => (r.k === 'me' ? { ...r, queued: false, retracted: !!v.retracted } : r));
+      return update(n, echo.key, (r) => (r.k === 'me' ? { ...r, queued: false, retracted: !!v.retracted, turn: v.turn, steer: r.steer || !!v.steered } : r));
     }
-    return push(s, (k) => ({ k: 'me', key: k, text: v.text || '', at: v.at || '', retracted: !!v.retracted, steer: !!v.steered }), id); // ここ以外から送られた発言
+    return push(s, (k) => ({ k: 'me', key: k, text: v.text || '', at: v.at || '', retracted: !!v.retracted, steer: !!v.steered, turn: v.turn }), id); // ここ以外から送られた発言
   }
   if (v.role === 'muse') {
     const live = !replay && v.status === 'inProgress';
-    if (key != null) return update(s, key, (r) => (r.k === 'muse' ? { ...r, text: v.text || '…', live, cutOff: r.cutOff || !!v.cutOff } : r));
-    return push(s, (k) => ({ k: 'muse', key: k, text: v.text || '…', at: v.at || '', sub: !!v.sub, live, cutOff: !!v.cutOff }), id);
+    if (key != null) return update(s, key, (r) => (r.k === 'muse' ? { ...r, text: v.text || '…', live, cutOff: r.cutOff || !!v.cutOff, turn: r.turn || v.turn } : r));
+    return push(s, (k) => ({ k: 'muse', key: k, text: v.text || '…', at: v.at || '', sub: !!v.sub, live, cutOff: !!v.cutOff, turn: v.turn }), id);
   }
   if (v.role === 'tool') {
     const patch = { label: v.label || 'ツール', detail: v.detail || '', status: v.status || '', reason: v.reason || '' };
@@ -362,7 +363,10 @@ export interface ChatHandle {
 // Muse Code と、このアプリの部品の版が違うお知らせは、どのタブでも1回だけ出す
 let versionNoted = false;
 
-export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState, onLogin, initial, onInitialDone }: {
+// 分岐の頼み：lastTurnId（そのやりとりまでを写す。無ければ全部）、draft（分岐した会話の入力欄に入れる発言）、fresh（写すものが無い＝最初の発言から書き直す）
+export interface ForkRequest { lastTurnId?: string; draft?: string; fresh?: boolean }
+
+export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState, onLogin, onFork, initial, onInitialDone }: {
   ref?: Ref<ChatHandle>;
   slot: string;
   visible: boolean;
@@ -371,8 +375,11 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
   onPrefs(p: SettingsPatch): Promise<string | null>;
   onState(slot: string, st: ChatState): void;
   onLogin(): void;
+  // 会話を分岐して、新しいタブで開いてもらう
+  onFork(slot: string, title: string, req: ForkRequest): void;
   // タブを作ったときに、すぐすること（一覧から開く・新しい会話を送る）。済んだら onInitialDone（開けなかったときは理由）
-  initial?: { open?: string; text?: string; title?: string };
+  // fork：ほかのタブ（from）の会話を分岐して開く。draft：入力欄に入れておく発言（送らない）
+  initial?: { open?: string; text?: string; title?: string; draft?: string; fork?: { from: string; lastTurnId?: string; draft?: string } };
   onInitialDone?(slot: string, message: string | null): void;
 }) {
   const [st, dispatch] = useReducer(reducer, { rows: [], ids: {}, echoes: [], seq: 0 });
@@ -380,7 +387,7 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
   const [text, setText] = useState('');
   const [hist, setHist] = useState({ current: '', readonly: false, title: '', sessionId: '' });
   // 一覧から選んだ会話を開いている途中（id と一覧の名前）。開き終わるまで、タブと見出しにその名前を出し、「読み込んでいます」と出す
-  const [opening, setOpening] = useState<{ id: string; title: string } | null>(() => (initial?.open ? { id: initial.open, title: initial.title || '' } : null));
+  const [opening, setOpening] = useState<{ id: string; title: string } | null>(() => (initial?.open || initial?.fork ? { id: initial.open || '', title: initial.title || '' } : null));
   // 返事のあとに送る予定の数・止めている途中か・直して送り直す元の発言
   const [queued, setQueued] = useState(0);
   const [stopping, setStopping] = useState(false);
@@ -563,12 +570,9 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
     focus();
   };
 
-  const open = async (id: string, title = ''): Promise<string | null> => {
-    if (busyRef.current) return 'このタブは返事の途中なので開けません。';
-    setOpening({ id, title });
-    const r = await desk().muse.open(slot, id).catch((e: unknown) => ({ ok: false as const, message: `この会話は開けませんでした：${String((e as Error)?.message || e)}`, log: undefined }));
-    setOpening(null);
-    if (!r.ok || !r.log) return r.message || 'この会話は開けませんでした。';
+  // 開いた（分岐した）会話を画面に出す
+  const showOpened = (r: OpenResult, fail: string): string | null => {
+    if (!r.ok || !r.log) return r.message || fail;
     dispatch({ t: 'replay', log: r.log });
     if (r.note) dispatch({ t: 'histnote', text: r.note });
     setHist({ current: r.log.id, title: r.log.title, readonly: !!r.readonly, sessionId: r.log.sessionId || '' });
@@ -576,6 +580,28 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
     setHint('');
     if (!r.readonly) focus();
     return null;
+  };
+  const failed = (what: string) => (e: unknown): OpenResult => ({ ok: false, message: `${what}：${String((e as Error)?.message || e)}` });
+  const open = async (id: string, title = ''): Promise<string | null> => {
+    if (busyRef.current) return 'このタブは返事の途中なので開けません。';
+    setOpening({ id, title });
+    const r = await desk().muse.open(slot, id).catch(failed('この会話は開けませんでした'));
+    setOpening(null);
+    return showOpened(r, 'この会話は開けませんでした。');
+  };
+  // ほかのタブの会話を分岐して、このタブで開く。draft があれば入力欄に入れる（送らない）
+  const openFork = async (from: string, lastTurnId: string, title: string, draft: string): Promise<string | null> => {
+    setOpening({ id: '', title });
+    const r = await desk().muse.fork(from, slot, { lastTurnId }).catch(failed('分岐できませんでした'));
+    setOpening(null);
+    const msg = showOpened(r, '分岐できませんでした。');
+    if (!msg && draft) putDraft(draft);
+    return msg;
+  };
+  const putDraft = (draft: string) => {
+    setText(draft);
+    setHint('書き直す発言を入力欄に入れました。直して送ってください。');
+    setTimeout(() => { const el = askRef.current; if (el) { el.focus(); autosize(el); el.setSelectionRange(el.value.length, el.value.length); } }, 0);
   };
   useImperativeHandle(ref, () => ({ open, startNew, focus, isBusy: () => busyRef.current }));
 
@@ -588,7 +614,9 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
       let msg: string | null = null;
       try {
         if (initial.open) msg = await open(initial.open, initial.title || '');
+        else if (initial.fork) msg = await openFork(initial.fork.from, initial.fork.lastTurnId || '', initial.title || '', initial.fork.draft || '');
         else if (initial.text) { await send('new', initial.text); focus(); }
+        else if (initial.draft) putDraft(initial.draft);
       } catch (e) { msg = `うまく始められませんでした：${String((e as Error)?.message || e)}`; }
       onInitialDone?.(slot, msg);
     })();
@@ -597,6 +625,14 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
   // 行を並べる。Muse Code 側の行が続くときは、2つ目から名前とアイコンを省く
   const rows: ReactNode[] = [];
   const lastMe = [...st.rows].reverse().find((r) => r.k === 'me' && !r.queued)?.key;
+  // 分岐：続きから話せる会話で、開いている途中でないとき。返事の途中のやりとりからは分岐しない（Muse Code が断る）
+  const canFork = !!hist.sessionId && !hist.readonly && !opening;
+  const forkTitle = hist.title || '会話';
+  const lastMuseOfTurn = new Map<string, number>();
+  for (const r of st.rows) if (r.k === 'muse' && r.turn) lastMuseOfTurn.set(r.turn, r.key);
+  let liveTurn = '';
+  if (busy) for (const r of st.rows) if ((r.k === 'me' || r.k === 'muse') && r.turn) liveTurn = r.turn;
+  let seenTurn = '';   // いま見ている行より前の、最後のやりとり
   let prevThem = false;
   for (const r of st.rows) {
     const cont = prevThem && isThem(r);
@@ -608,9 +644,18 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
       case 'me': {
         const canEdit = r.key === lastMe && !r.queued && !r.edited && !hist.readonly && !r.text.startsWith('〔質問への答え〕');
         const tag = r.edited ? '直す前' : r.queued ? '返事のあとに送ります' : r.steer ? '割り込み' : r.retracted ? '取り下げました' : '';
+        // この発言から始まるやりとりなら、その前までを分岐して、この発言を書き直せる
+        const before = seenTurn;
+        const startsTurn = !!r.turn && r.turn !== seenTurn && !r.steer && !r.queued && !r.edited && !r.retracted;
+        if (r.turn) seenTurn = r.turn;
+        const body = r.body != null ? r.body : r.text;
         rows.push(
           <div key={r.key} className={`line me${r.retracted ? ' retracted' : ''}${r.edited ? ' edited' : ''}${r.queued ? ' queued' : ''}`}>
-            {canEdit && <button className="me-edit" type="button" title="この発言を直して送り直します（添付は付け直してください）" onClick={() => startEdit(r.key, r.body != null ? r.body : r.text)}>直して送り直す</button>}
+            {canFork && startsTurn && (
+              <button className="me-edit" type="button" title="この発言の前までを新しいタブに分岐して、この発言を入力欄に入れます（元の会話はそのまま）"
+                onClick={() => onFork(slot, forkTitle, before ? { lastTurnId: before, draft: body } : { fresh: true, draft: body })}>ここから書き直す</button>
+            )}
+            {canEdit && <button className="me-edit" type="button" title="この発言を直して送り直します（添付は付け直してください）" onClick={() => startEdit(r.key, body)}>直して送り直す</button>}
             <span className="line-time">{tag ? <span className="me-tag">{tag}</span> : null}{timeOf(r.at)}</span>
             <div className="bubble">
               {r.images && r.images.some(Boolean) && (
@@ -627,14 +672,22 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
         );
         break;
       }
-      case 'muse':
+      case 'muse': {
+        if (r.turn) seenTurn = r.turn;
+        // そのやりとりの最後の返事に「ここで分岐」（返事の途中のやりとりには出さない）
+        const forkHere = canFork && !!r.turn && !r.live && r.turn !== liveTurn && lastMuseOfTurn.get(r.turn) === r.key;
         rows.push(
           <Them key={r.key} cls={r.sub ? 'sub' : ''} cont={cont} live={r.live}>
-            <div className="line-row"><div className="bubble"><Markdown text={r.text} /></div><span className="line-time">{timeOf(r.at)}</span></div>
+            <div className="line-row">
+              <div className="bubble"><Markdown text={r.text} /></div>
+              <span className="line-time">{timeOf(r.at)}</span>
+              {forkHere && <button className="me-edit fork-here" type="button" title="この返事までを新しいタブに分岐します（元の会話はそのまま）" onClick={() => onFork(slot, forkTitle, { lastTurnId: r.turn })}>ここで分岐</button>}
+            </div>
             {r.cutOff && <div className="err">返事が途中で切れました。</div>}
           </Them>,
         );
         break;
+      }
       case 'tool': {
         const stText = MUSE_ST[r.status] || r.status;
         rows.push(
@@ -687,6 +740,7 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
       <div className="muse-head">
         <ConvTitle domId={`muse-title-${slot}`} convId={hist.current} title={shownTitle} onRenamed={(title) => setHist((h) => ({ ...h, title }))} />
         <span className="state">{shownState}</span>
+        {canFork && <button className="btn small" type="button" title="この会話（返事が終わっているところまで）を新しいタブに分岐します。元の会話はそのまま。発言ごとの「ここで分岐」「ここから書き直す」でも分岐できます" onClick={() => onFork(slot, forkTitle, {})}>分岐</button>}
       </div>
       <div className="chat line-chat" aria-live="polite" ref={chatRef}>
         {opening && !st.rows.length && (

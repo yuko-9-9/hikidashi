@@ -64,6 +64,7 @@ const desk: Desk = {
     unqueue: invoke('muse:unqueue'),
     onQueue: on('muse:queue'),
     close: invoke('muse:close'),
+    fork: invoke('muse:fork'),
     closeAll: invoke('muse:closeAll'),
     answer: invoke('muse:approval'),
     answerQuestion: invoke('muse:question'),

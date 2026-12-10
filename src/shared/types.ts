@@ -200,6 +200,7 @@ export interface ConvEntry {
   steered?: boolean;   // 考えている途中に割り込んで足した発言
   cutOff?: boolean;
   tools?: string[];
+  turn?: string;       // Muse Code のやりとりの id（分岐するときの区切り）
 }
 export interface ConvLog extends ConvMeta { entries: ConvEntry[] }
 export interface OpenResult { ok: boolean; message?: string; log?: ConvLog; readonly?: boolean; note?: string }
@@ -222,6 +223,7 @@ export interface MuseItemView {
   text?: string;
   retracted?: boolean;
   steered?: boolean;   // 考えている途中に割り込んで足した発言
+  turn?: string;       // そのやりとりの id（分岐するときの区切り）
   sub?: boolean;
   cutOff?: boolean;
   label?: string;
@@ -300,6 +302,8 @@ export interface InvokeMap {
   'muse:approval': { args: [slot: string, id: string, choiceId: string]; ret: Ok };
   'muse:question': { args: [slot: string, id: string, answers: QuestionAnswer[]]; ret: Ok };
   'muse:open': { args: [slot: string, id: string]; ret: OpenResult };
+  // 会話を分岐して、別のタブ（to）で開く。lastTurnId：そのやりとりまでを写す（無ければ、終わっているやりとりを全部）
+  'muse:fork': { args: [from: string, to: string, opts: { lastTurnId?: string }]; ret: OpenResult };
   'muse:usage': { args: [opts?: { refresh?: boolean }]; ret: UsageResult };
   'muse:models': { args: [slot?: string]; ret: MuseModelList };
   'muse:applyModel': { args: []; ret: Ok };
@@ -409,6 +413,7 @@ export interface Desk {
     unqueue: Invoker<'muse:unqueue'>;
     onQueue: Listener<'muse:queue'>;
     close: Invoker<'muse:close'>;
+    fork: Invoker<'muse:fork'>;
     closeAll: Invoker<'muse:closeAll'>;
     answer: Invoker<'muse:approval'>;
     answerQuestion: Invoker<'muse:question'>;

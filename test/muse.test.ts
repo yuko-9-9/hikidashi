@@ -100,6 +100,9 @@ const t = muse._test;
   assert.deepStrictEqual(await muse.stop('nope'), { ok: true, restored: '' });
   assert.deepStrictEqual(await muse.unqueue('nope'), { ok: true, restored: '' });
   assert.strictEqual((await muse.closeAll()).ok, true);
+  // 分岐：会話が無いタブからは分岐しない（Muse Code は起動しない）
+  assert.strictEqual((await muse.fork('nope', 't2')).ok, false);
+  assert.strictEqual((await muse.fork('t1', '../x')).ok, false);
   // 開く：変な id・知らない会話は開かない
   assert.strictEqual((await muse.openConversation('../x', 'm1')).ok, false);
   assert.strictEqual((await muse.openConversation('t1', 'ms:not-a-session')).ok, false);

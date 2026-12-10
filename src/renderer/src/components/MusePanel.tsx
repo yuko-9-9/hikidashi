@@ -7,7 +7,7 @@ import type { PublicSettings, SettingsPatch } from '../../../shared/types';
 import { desk } from '../lib/format';
 import { HistoryPanel } from './HistoryPanel';
 import { MuseChat, MuseModelPick } from './MuseChat';
-import type { ChatHandle, ChatState } from './MuseChat';
+import type { ChatHandle, ChatState, ForkRequest } from './MuseChat';
 import { XTerm } from './XTerm';
 import type { TermHandle } from './XTerm';
 
@@ -15,7 +15,7 @@ export interface MuseHandle { focusView(): void; isBusy(): boolean }
 
 // タブは6つまで（Muse Code の利用枠と、見失わないため）
 export const MAX_TABS = 6;
-interface TabInfo extends ChatState { id: string; initial?: { open?: string; text?: string; title?: string } }
+interface TabInfo extends ChatState { id: string; initial?: { open?: string; text?: string; title?: string; draft?: string; fork?: { from: string; lastTurnId?: string; draft?: string } } }
 let tabSeq = 0;
 const newTabId = () => `m${Date.now().toString(36)}${(tabSeq += 1)}`;
 const blankTab = (id: string, initial?: TabInfo['initial']): TabInfo => ({ id, title: '', logId: '', sessionId: '', busy: false, waiting: false, readonly: false, empty: !initial, initial });
@@ -187,6 +187,28 @@ export function MusePanel({ ref, active, settings, onPrefs }: {
   };
   const openNew = () => { setNewErr(''); setNewOpen(true); };
 
+  // 分岐：新しいタブを作って、元のタブの会話を分岐して開く（最初の発言から書き直すときは、新しい会話の入力欄に入れるだけ）
+  const forkTab = async (from: string, title: string, req: ForkRequest) => {
+    if (tabsRef.current.length >= MAX_TABS) { setNote(FULL); return; }
+    const back = curRef.current;
+    const nid = newTabId();
+    if (req.fresh) {
+      setTabs((ts) => [...ts, blankTab(nid, { draft: req.draft || '', title: '新しい会話' })]);
+      activate(nid);
+      return;
+    }
+    const done = new Promise<string | null>((resolve) => waiters.current.set(nid, resolve));
+    setTabs((ts) => [...ts, blankTab(nid, { title: `${title}（分岐）`, fork: { from, lastTurnId: req.lastTurnId, draft: req.draft } })]);
+    activate(nid);
+    const msg = await done;
+    if (msg) {
+      await desk().muse.close(nid);
+      dropTab(nid);
+      activate(back);
+      setNote(msg);
+    }
+  };
+
   // タブを画面から除く（いつもタブが1つは残るように。選んでいたタブなら、同じ位置のタブに移る）
   const dropTab = (id: string) => {
     setTabs((ts) => { const r = ts.filter((x) => x.id !== id); return r.length ? r : [blankTab(newTabId())]; });
@@ -278,7 +300,7 @@ export function MusePanel({ ref, active, settings, onPrefs }: {
         {tabs.map((t) => (
           <MuseChat key={t.id} slot={t.id} visible={t.id === curId && !login.open} conn={conn} settings={settings} onPrefs={onPrefs}
             ref={(h) => { if (h) chats.current.set(t.id, h); else chats.current.delete(t.id); }}
-            onState={onState} onLogin={openLogin} initial={t.initial} onInitialDone={onInitialDone} />
+            onState={onState} onLogin={openLogin} onFork={forkTab} initial={t.initial} onInitialDone={onInitialDone} />
         ))}
         <div className="muse-login" hidden={!login.open}>
           <div className="term-bar">

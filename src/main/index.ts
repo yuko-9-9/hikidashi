@@ -302,6 +302,7 @@ function registerIpc(): void {
   handle('muse:stop', (slot) => muse.stop(String(slot || '')));
   handle('muse:unqueue', (slot) => muse.unqueue(String(slot || '')));
   handle('muse:close', (slot) => muse.close(String(slot || '')));
+  handle('muse:fork', (from, to, opts) => muse.fork(String(from || ''), String(to || ''), { lastTurnId: opts && opts.lastTurnId ? String(opts.lastTurnId) : '' }));
   handle('muse:closeAll', () => muse.closeAll());
   handle('muse:approval', (slot, id, choiceId) => muse.answerApproval(String(slot || ''), id, choiceId));
   handle('muse:question', (slot, id, answers) => muse.answerQuestion(String(slot || ''), id, answers));

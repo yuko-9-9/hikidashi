@@ -31,9 +31,15 @@ try {
   assert.deepStrictEqual(history.list('claude').map((m) => m.title), ['一つ目の会話']);
   assert.deepStrictEqual(history.list('muse').map((m) => m.title), ['Museの会話']);
 
+  // 分岐の区切りに使うやりとりの id と、割り込みの印も残す
+  const tl = history.create('muse', { text: '分岐の区切り' });
+  history.upsert(tl.id, { id: 'u2', role: 'user', text: '足します', steered: true, turn: 'turn-1' });
   // 書き出して、読み直す（アプリを開き直したときと同じ）
   history.flush();
   history.init(tmp);
+  const gTurn = history.get(tl.id);
+  assert.deepStrictEqual([gTurn.entries[0].turn, gTurn.entries[0].steered], ['turn-1', true]);
+  history.remove(tl.id);
   const ga = history.get(a.id);
   assert.strictEqual(ga.sessionId, 'sess-1');
   assert.deepStrictEqual(ga.entries.map((e) => [e.role, e.text]), [['user', 'こんにちは'], ['assistant', 'はい、どうぞ']]);

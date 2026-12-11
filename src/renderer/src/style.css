@@ -654,8 +654,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .att.image img { width: 56px; height: 56px; object-fit: cover; border-radius: 7px; display: block; }
 .att.file { padding: 4px 26px 4px 8px; font-size: 12.5px; max-width: 260px; }
 .att-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.att button { position: absolute; top: -7px; right: -7px; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 12px; line-height: 1; cursor: pointer; }
-.att.file button { top: 50%; right: 4px; transform: translateY(-50%); }
+.att .att-x { position: absolute; top: -7px; right: -7px; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 12px; line-height: 1; cursor: pointer; }
+.att.file .att-x { top: 50%; right: 4px; transform: translateY(-50%); }
 .me-imgs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .me-imgs img { max-width: 180px; max-height: 140px; border-radius: 8px; display: block; }
 .me-files { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
@@ -680,4 +680,10 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .lb-nav.next { right: 22px; }
 .lb-close:hover, .lb-nav:hover { background: rgba(255,255,255,.26); }
 .lb-close:focus-visible, .lb-nav:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-.lb-count { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); color: #fff; font-size: 13px; background: rgba(0,0,0,.35); padding: 3px 10px; border-radius: 999px; }
+/* 画像の下の帯：何枚目か・コピー・保存 */
+.lb-bar { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 999px; background: rgba(0,0,0,.45); color: #fff; font-size: 13px; white-space: nowrap; }
+.lb-count { padding: 0 6px; }
+.lb-act { border: 0; border-radius: 999px; padding: 6px 14px; background: rgba(255,255,255,.16); color: #fff; font: inherit; cursor: pointer; }
+.lb-act:hover { background: rgba(255,255,255,.28); }
+.lb-act:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.lb-msg { padding: 0 8px; font-size: 12.5px; }

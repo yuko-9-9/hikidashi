@@ -1,5 +1,5 @@
 // しごと机の起動と、画面とのやりとりの窓口（ipcMain）。
-import { app, BrowserWindow, ipcMain, shell, safeStorage, nativeTheme, Menu, nativeImage } from 'electron';
+import { app, BrowserWindow, ipcMain, shell, safeStorage, nativeTheme, Menu, nativeImage, clipboard, ClipboardItem, dialog } from 'electron';
 import type { IpcMainInvokeEvent, MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -12,6 +12,8 @@ import * as notes from './notes';
 import * as icons from './icons';
 import * as terms from './terms';
 import * as outside from './outside';
+import * as images from './images';
+import fs from 'node:fs';
 
 // 「Claude Duet」のタブで最初に開くページ（自分で選んでいないとき）。Claude Duet はパソコンでは claude.ai で開く
 const DUET_HOME = 'https://claude.ai/';
@@ -333,6 +335,26 @@ function registerIpc(): void {
   handle('web:nav', (key, action) => {
     const k = webKey(key);
     return k ? webview.nav(k.key, action, k.home) : { ok: false, message: 'その仕事場はありません。' };
+  });
+  // 添付した画像のコピー・保存（大きく見る画面から）
+  // コピーは PNG だけ（画面の側で PNG に描き直してから送る）
+  handle('image:copy', async (dataUrl) => {
+    const img = images.parseImage(dataUrl);
+    if (!img || img.mime !== 'image/png') return { ok: false, message: 'この画像はコピーできませんでした。' };
+    try { await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(img.buf)], { type: 'image/png' }) })]); } catch (e) {
+      return { ok: false, message: `コピーできませんでした：${String((e as Error).message || e).slice(0, 160)}` };
+    }
+    return { ok: true };
+  });
+  handle('image:save', async (dataUrl) => {
+    const img = images.parseImage(dataUrl);
+    if (!img) return { ok: false, message: 'この画像は保存できませんでした。' };
+    const owner = BrowserWindow.getFocusedWindow() || win;
+    const opts = { defaultPath: path.join(app.getPath('downloads'), images.fileNameFor(img.ext)), filters: [{ name: '画像', extensions: [img.ext] }] };
+    const r = owner ? await dialog.showSaveDialog(owner, opts) : await dialog.showSaveDialog(opts);
+    if (r.canceled || !r.filePath) return { ok: false, cancelled: true };
+    try { await fs.promises.writeFile(r.filePath, img.buf); } catch (e) { return { ok: false, message: `保存できませんでした：${String((e as Error).message || e).slice(0, 160)}` }; }
+    return { ok: true, path: r.filePath };
   });
   // claude.ai のタブで、貼り付けた claude.ai のリンクを開く（claude.ai の中だけ）
   handle('web:go', (key, url) => {

@@ -314,6 +314,9 @@ export interface InvokeMap {
   'web:setHome': { args: [key: string]; ret: Ok };
   // 貼り付けた claude.ai のリンクを、そのタブで開く（claude.ai の中だけ）
   'web:go': { args: [key: string, url: string]; ret: Ok };
+  // 画像（data: の形）をクリップボードにコピーする・ファイルに保存する（保存先は Mac の保存の画面で選ぶ）
+  'image:copy': { args: [dataUrl: string]; ret: Ok };
+  'image:save': { args: [dataUrl: string]; ret: Ok & { path?: string; cancelled?: boolean } };
   'memo:list': { args: []; ret: MemoList };
   'memo:read': { args: [id: string]; ret: Wrapped<MemoNote> };
   'memo:create': { args: [text: string]; ret: Wrapped<{ id: string }> };
@@ -447,4 +450,5 @@ export interface Desk {
   // 画面に落としたファイルの、Mac の中の場所（添付のため）
   pathOf(file: File): string;
   peek: Invoker<'peek:get'>;
+  image: { copy: Invoker<'image:copy'>; save: Invoker<'image:save'> };
 }

@@ -321,8 +321,36 @@ async function toAtt(f: File): Promise<Att | null> {
 }
 
 // 添付した画像を大きく見る画面。← → で前後の画像、Esc か外側を押すと閉じる
+// クリップボードには PNG で入れる（JPEG・GIF・WebP は PNG に描き直す）
+async function asPng(url: string): Promise<string> {
+  if (/^data:image\/png;/.test(url)) return url;
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  c.getContext('2d')?.drawImage(img, 0, 0);
+  return c.toDataURL('image/png');
+}
+
 function Lightbox({ zoom, onClose, onMove }: { zoom: { list: string[]; i: number } | null; onClose(): void; onMove(d: number): void }) {
   const closeRef = useRef<HTMLButtonElement>(null);
+  const [msg, setMsg] = useState('');
+  const url = zoom ? zoom.list[zoom.i] : '';
+  // 画像のコピー（⌘C でも）・保存（保存先は Mac の保存の画面で選ぶ）
+  const copy = async () => {
+    if (!url) return;
+    const r = await desk().image.copy(await asPng(url).catch(() => url));
+    setMsg(r.ok ? 'コピーしました。⌘V で貼り付けられます。' : r.message || 'コピーできませんでした。');
+  };
+  const save = async () => {
+    if (!url) return;
+    const r = await desk().image.save(url);
+    if (r.ok) setMsg(`保存しました：${(r.path || '').split('/').pop()}`);
+    else if (!r.cancelled) setMsg(r.message || '保存できませんでした。');
+  };
+  useEffect(() => { setMsg(''); }, [url]);
   useEffect(() => {
     if (!zoom) return undefined;
     closeRef.current?.focus();
@@ -330,18 +358,24 @@ function Lightbox({ zoom, onClose, onMove }: { zoom: { list: string[]; i: number
       if (e.key === 'Escape') onClose();
       else if (e.key === 'ArrowLeft') onMove(-1);
       else if (e.key === 'ArrowRight') onMove(1);
+      else if ((e.metaKey || e.ctrlKey) && e.key === 'c') { e.preventDefault(); copy(); }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [zoom, onClose, onMove]);
-  if (!zoom || !zoom.list[zoom.i]) return null;
+  }, [zoom, onClose, onMove]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!zoom || !url) return null;
   const many = zoom.list.length > 1;
   return (
     <div className="lightbox" role="dialog" aria-modal="true" aria-label="添付した画像" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <img src={zoom.list[zoom.i]} alt={`添付した画像 ${zoom.i + 1}`} />
+      <img src={url} alt={`添付した画像 ${zoom.i + 1}`} />
       {many && <button className="lb-nav prev" type="button" aria-label="前の画像" onClick={() => onMove(-1)}>‹</button>}
       {many && <button className="lb-nav next" type="button" aria-label="次の画像" onClick={() => onMove(1)}>›</button>}
-      {many && <div className="lb-count">{`${zoom.i + 1} / ${zoom.list.length}`}</div>}
+      <div className="lb-bar">
+        {many && <span className="lb-count">{`${zoom.i + 1} / ${zoom.list.length}`}</span>}
+        <button className="lb-act" type="button" title="この画像をコピーします（⌘C）" onClick={copy}>コピー</button>
+        <button className="lb-act" type="button" title="この画像をファイルに保存します（保存先を選べます）" onClick={save}>保存</button>
+        {msg && <span className="lb-msg" role="status">{msg}</span>}
+      </div>
       <button className="lb-close" type="button" ref={closeRef} aria-label="閉じる" onClick={onClose}>×</button>
     </div>
   );
@@ -784,7 +818,7 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
                 {a.kind === 'image'
                   ? <button type="button" className="img-btn" title="大きく見る" onClick={() => { const imgs = atts.filter((x) => x.kind === 'image').map((x) => x.url || ''); setZoom({ list: imgs, i: imgs.indexOf(a.url || '') }); }}><img src={a.url} alt={a.name} /></button>
                   : <span className="att-file">{a.name}</span>}
-                <button type="button" aria-label={`${a.name} を外す`} onClick={() => setAtts((cur) => cur.filter((_, j) => j !== i))}>×</button>
+                <button className="att-x" type="button" aria-label={`${a.name} を外す`} onClick={() => setAtts((cur) => cur.filter((_, j) => j !== i))}>×</button>
               </span>
             ))}
           </div>

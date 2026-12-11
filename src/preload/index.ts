@@ -109,6 +109,7 @@ const desk: Desk = {
   icon: invoke('icon:get'),
   pathOf: (file: File) => { try { return webUtils.getPathForFile(file) || ''; } catch { return ''; } },
   peek: invoke('peek:get'),
+  image: { copy: invoke('image:copy'), save: invoke('image:save') },
 };
 
 contextBridge.exposeInMainWorld('desk', desk);

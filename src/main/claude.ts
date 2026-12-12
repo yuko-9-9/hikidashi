@@ -899,6 +899,7 @@ function leftPrompt(plan: LeftPlan, found: string[]): string {
       '【予定 → calendar】Googleカレンダーの list_events を、次の入力で1回呼びます。',
       JSON.stringify(calendarInput(plan.now)),
       '結果の events[] を1件ずつ calendar.events に入れます。',
+      '- その期間に予定が無いときは、events が無く、カレンダーの情報（summary・timeZone・updated など）だけが返ります。それは読めなかったのではなく「予定が0件」なので、ok を true、error を空文字、calendar.events を空の配列にします（エラーの形の結果が返ったときだけ ok を false にします）。',
       '- title ← summary（無ければ空文字）',
       '- start ← start.dateTime。無ければ start.date を入れて allDay を true にします（dateTime のときは false）',
       '- end ← end.dateTime か end.date（無ければ空文字）',

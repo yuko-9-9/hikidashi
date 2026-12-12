@@ -91,13 +91,14 @@ const EFFORT_LABEL: Record<string, string> = {
 // currentId：いま開いている会話（仕事場を行き来したときに、戻ったら同じ会話を開き直すため）。restore：その会話を開く（開けなければ新しい会話）
 export interface ClaudeHandle { reset(): Promise<void>; isBusy(): boolean; currentId(): string; restore(id: string): Promise<void> }
 
-export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, onOpenWeb, contextText }: {
+export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, onOpenWeb, onOpenUrl, contextText }: {
   ref?: Ref<ClaudeHandle>;
   active: boolean;
   settings: PublicSettings;
   onShareCtx(on: boolean): void;
   onWs(patch: Partial<Profile>): void;   // 仕事場のモデル・考える深さを変える
   onOpenWeb(): void;                      // claude.ai のチャットの一覧を、claude.ai のタブで開く
+  onOpenUrl(url: string): void;           // claude.ai のリンクを、claude.ai のタブで開く（Remote Control の会話）
   contextText(): string;
 }) {
   const ws = settings.profiles.find((p) => p.id === settings.activeProfile);
@@ -176,19 +177,20 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, onOpenWeb
     return () => { alive = false; clearInterval(t); };
   }, [watching]);
   const there = !busy && hist.sid ? live?.items.find((x) => x.sessionId === hist.sid) : undefined;
-  const blocked = !!there && there.state !== 'idle';   // 外で動いているあいだは、ここからは送らない
+  // 外で動いている・開いているあいだは、ここからは送らない（ここから送ると、外の画面には出ない別の続きになり、話が食い違うため）
+  const blocked = !!there;
   const liveMap: Record<string, string> = {};
   for (const x of live?.items || []) {
     if (x.state !== 'idle') liveMap[x.sessionId] = x.state === 'waiting' ? `${x.where}で、許可か返事を待っています` : `${x.where}で動いています`;
   }
-  // 外で動いている会話を開いているあいだは、表示を読み直す（動き終わったときにも1回）
+  // 外で動いている会話を開いているあいだは、表示を読み直す（外で開いているだけのときと、動き終わったときは1回だけ）
   const noteRef = useRef('');   // 開いたときのお知らせ（読み直したあとも出す）
   const sigRef = useRef('');
   const reloading = useRef(false);
   const sigOf = (es: ConvEntry[]) => { const l = es[es.length - 1]; return `${es.length}:${l ? (l.text || '').length : 0}:${l ? (l.tools || []).length : 0}`; };
   const reload = async () => {
     const id = histRef.current.current;
-    if (!id.startsWith('cc:') || reloading.current) return;
+    if (!id || reloading.current) return;
     reloading.current = true;
     const r = await desk().claude.reload(id).catch(() => null);
     reloading.current = false;
@@ -198,17 +200,21 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, onOpenWeb
     sigRef.current = sig;
     dispatch({ t: 'entries', entries: r.entries, note: noteRef.current });
   };
-  const wasBlocked = useRef(false);
+  const lastState = useRef('');
   useEffect(() => {
-    if (blocked || wasBlocked.current) void reload();
-    wasBlocked.current = blocked;
+    const s = there ? there.state : '';
+    if (s === 'busy' || s === 'waiting' || s !== lastState.current) void reload();
+    lastState.current = s;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live]);
-  const liveText = !there ? '' : there.state === 'busy'
-    ? `この会話は、いま${there.where}で動いています。終わるまで、ここからは送れません。${hist.current.startsWith('cc:') ? '表示は数秒ごとに新しくなります。' : ''}`
+  useEffect(() => { lastState.current = ''; }, [hist.current]);
+  const liveText = !there ? '' : `${there.state === 'busy'
+    ? `この会話は、いま${there.where}で動いています（表示は数秒ごとに新しくなります）。`
     : there.state === 'waiting'
-      ? `この会話は、${there.where}で許可か返事を待っています。${there.where}の方で答えてください。終わるまで、ここからは送れません。`
-      : `${there.where}でもこの会話を開いています。続けるのは、どちらか一方にしてください（両方で続けると、話が食い違います）。`;
+      ? `この会話は、${there.where}で許可か返事を待っています。${there.where}の方で答えてください。`
+      : `この会話は、${there.where}で開いています。`}${there.remote
+    ? `続きは「claude.ai で続ける」から送ると、${there.where}の会話にそのまま届きます。`
+    : `続きは${there.where}の方で送ってください（ここから送ると、${there.where}には出ない別の続きになり、話が食い違うため）。`}`;
   useImperativeHandle(ref, () => ({
     reset,
     isBusy: () => busyRef.current,
@@ -316,8 +322,12 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, onOpenWeb
       </div>
       <div className={`composer${hist.readonly || blocked ? ' readonly' : ''}`}>
         {liveText && (
-          <div className={`live-note${blocked ? ' run' : ''}`} role="status">
-            {blocked && <span className="run-dot" aria-hidden="true" />}{liveText}
+          <div className={`live-note${there && there.state !== 'idle' ? ' run' : ''}`} role="status">
+            <span>{there && there.state !== 'idle' && <span className="run-dot" aria-hidden="true" />}{liveText}</span>
+            {there?.remote && (
+              <button className="btn small primary" type="button" title={`この会話を claude.ai のタブで開きます。そこから送ると、${there.where}の会話に届きます（Remote Control）`}
+                onClick={() => onOpenUrl(there.remote || '')}>claude.ai で続ける</button>
+            )}
           </div>
         )}
         <textarea id="ask" ref={askRef} rows={2} placeholder="Claudeに聞く（Enterで改行、⌘Enterで送る）" value={text} disabled={hist.readonly || blocked}

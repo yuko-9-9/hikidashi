@@ -208,7 +208,8 @@ export interface OpenResult { ok: boolean; message?: string; log?: ConvLog; read
 export interface ExternalList { ok: boolean; message?: string; items: ConvMeta[]; hidden?: number }
 // しごと机の外（Claude のアプリ・ターミナルなど）で、いま動いている Claude Code の会話。
 // state：busy＝返事を書いている／waiting＝許可か返事を待っている／idle＝開いているが止まっている。where：どこで動いているか（呼び名）
-export interface LiveSession { sessionId: string; state: 'busy' | 'waiting' | 'idle'; where: string }
+// remote：Remote Control でつながっていれば、その会話を claude.ai で開くリンク（https://claude.ai/code/session_…）。そこから送ると、その会話にそのまま届く
+export interface LiveSession { sessionId: string; state: 'busy' | 'waiting' | 'idle'; where: string; remote?: string }
 // known：調べられたか（false なら、動いているかは分からない）
 export interface LiveList { ok: boolean; known: boolean; items: LiveSession[] }
 export interface ReloadResult { ok: boolean; message?: string; entries?: ConvEntry[] }

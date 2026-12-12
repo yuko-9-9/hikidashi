@@ -31,6 +31,13 @@ try {
   assert.deepStrictEqual(history.list('claude').map((m) => m.title), ['一つ目の会話']);
   assert.deepStrictEqual(history.list('muse').map((m) => m.title), ['Museの会話']);
 
+  // 中身の入れ替え（外で続いた会話を Claude Code の記録に合わせる）：入れ替えて、余計な項目は落とす
+  const rp = history.create('claude', { text: '入れ替え' });
+  history.append(rp.id, { role: 'user', text: '古い' });
+  history.replaceEntries(rp.id, [{ role: 'user', text: '新しい1' }, { role: 'assistant', text: '新しい2', tools: ['Bash'], bogus: 1 } as Partial<ConvEntry>]);
+  assert.deepStrictEqual(history.get(rp.id)?.entries, [{ role: 'user', text: '新しい1' }, { role: 'assistant', text: '新しい2', tools: ['Bash'] }]);
+  history.remove(rp.id);
+
   // 分岐の区切りに使うやりとりの id と、割り込みの印も残す
   const tl = history.create('muse', { text: '分岐の区切り' });
   history.upsert(tl.id, { id: 'u2', role: 'user', text: '足します', steered: true, turn: 'turn-1' });

@@ -145,8 +145,10 @@ function send({ text, context, model, review }: Partial<ClaudeSendPayload> = {})
   // 同じ会話が、しごと机の外（Claude のアプリ・ターミナルなど）でいま動いていたら送らない（2か所から続けると、記録が食い違うため）
   const resumeId = sessions.get(profile.id);
   const there = resumeId ? liveOf(profile, resumeId) : undefined;
-  if (there && there.state !== 'idle') {
-    return { ok: false, message: `この会話は、いま${there.where}で${there.state === 'waiting' ? '許可か返事を待っています' : '動いています'}。${there.where}の方が終わってから送ってください。` };
+  // （外で開いているだけでも送らない。ここから送ると、外の画面には出ない別の続きになるため。Remote Control なら claude.ai から送れば外の会話に届く）
+  if (there) {
+    const now = there.state === 'busy' ? '動いています' : there.state === 'waiting' ? '許可か返事を待っています' : '開いています';
+    return { ok: false, message: `この会話は、いま${there.where}で${now}。ここから送ると${there.where}には出ない別の続きになるので、${there.remote ? '「claude.ai で続ける」から送ってください' : `${there.where}の方で続けてください`}。` };
   }
 
   const abort = new AbortController();
@@ -347,9 +349,22 @@ async function readCodeEntries(sessionId: string): Promise<CodeRead> {
   if (!r.ok) return { ok: false, message: `この会話を読めませんでした：${r.message || ''}` };
   return { ok: true, entries: toEntries(r.value), info };
 }
-// しごと机の外の会話を読み直す（その会話が外で動いているあいだ、表示を新しくするため。続きから話す準備は変えない）
+// 会話を Claude Code の記録から読み直す（その会話が外で動いているあいだ、表示を新しくするため。続きから話す準備は変えない）
+// しごと机の記録の会話（続きを外で話したもの）は、記録も Claude Code の記録に合わせる
 async function reloadConversation(id: string): Promise<ReloadResult> {
-  if (!String(id).startsWith('cc:') || !UUID_RE.test(String(id).slice(3))) return { ok: false, message: 'この会話は読み直せません。' };
+  if (!String(id).startsWith('cc:')) {
+    const profile = store.activeProfile();
+    const log = history.get(id);
+    if (current) return { ok: false, message: '返事の途中なので読み直しません。' };
+    if (!log || log.kind !== 'claude' || !UUID_RE.test(log.sessionId || '') || (log.profileId && log.profileId !== profile.id)) return { ok: false, message: 'この会話は読み直せません。' };
+    const r = await runSessions(profile, ['messages', String(log.sessionId), ...(log.root ? [log.root] : [])]);
+    if (!r.ok) return { ok: false, message: `この会話を読めませんでした：${r.message || ''}` };
+    const entries = toEntries(r.value);
+    if (!entries.length) return { ok: false, message: 'この会話の記録が見つかりませんでした。' };
+    history.replaceEntries(id, entries);
+    return { ok: true, entries };
+  }
+  if (!UUID_RE.test(String(id).slice(3))) return { ok: false, message: 'この会話は読み直せません。' };
   const r = await readCodeEntries(String(id).slice(3));
   if (!r.ok || !r.entries) return { ok: false, message: r.message || '読めませんでした。' };
   const imp = pendingImport.get(store.activeProfile().id);

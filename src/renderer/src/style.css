@@ -312,7 +312,9 @@ header.top button, header.top select, header.top label { -webkit-app-region: no-
 .line-chat .hist-note { margin: 4px auto 14px; max-width: 80%; }
 .composer.readonly textarea { opacity: .6; }
 /* しごと机の外（Claude のアプリ・ターミナルなど）で動いている会話のお知らせ */
-.live-note { font-size: 12px; line-height: 1.6; color: var(--muted); border: 1px dashed var(--line); border-radius: 8px; padding: 6px 10px; margin-bottom: 8px; }
+.live-note { display: flex; align-items: center; gap: 12px; font-size: 12px; line-height: 1.6; color: var(--ink); border: 1px dashed var(--line); border-radius: 8px; padding: 6px 10px; margin-bottom: 8px; }
+.live-note > span { flex: 1; min-width: 0; }
+.live-note .btn { flex: none; white-space: nowrap; }
 .live-note.run { color: var(--ink); background: var(--run-soft); border: 1px solid color-mix(in srgb, var(--run) 45%, transparent); }
 
 /* ---------- 更新のお知らせ ---------- */

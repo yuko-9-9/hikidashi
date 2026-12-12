@@ -151,6 +151,8 @@ export const upsert = (id: string, entry: Partial<ConvEntry>): boolean => change
   const i = e.id ? log.entries.findIndex((x) => x.id === e.id) : -1;
   if (i >= 0) log.entries[i] = e; else log.entries.push(e);
 });
+// 中身を入れ替える（しごと机の外で続いた会話を、Claude Code の記録に合わせるとき）
+export const replaceEntries = (id: string, entries: Partial<ConvEntry>[]): boolean => change(id, (log) => { log.entries = entries.map(clean); });
 export const setSession = (id: string, sessionId: string): boolean => change(id, (_log, meta) => { meta.sessionId = str(sessionId, 200); });
 
 export function list(kind?: ConvKind): ConvMeta[] {

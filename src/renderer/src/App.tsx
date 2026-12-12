@@ -481,6 +481,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
             <ClaudePanel ref={claudeRef} active={tab === 'claude' && chatOn} settings={settings} contextText={() => contextFrom(left, kind)}
               onShareCtx={async (on) => applyAndKeep(await save({ shareCtx: on }))}
               onOpenWeb={() => { if (ws) { desk().web.nav(ws.id, 'recents'); selectTab('web'); } }}
+              onOpenUrl={(u) => { if (ws) desk().web.go(ws.id, u).then((r) => { if (r.ok) selectTab('web'); }).catch(() => {}); }}
               onWs={async (patch) => applyAndKeep(await save({ profiles: settings.profiles.map((p) => (p.id === settings.activeProfile ? { ...p, ...patch } : p)) }))} />
             {ws && <WebClaudePanel active={tab === 'web'} visible={!drawer && !usageOpen && !resizing && !memoOpen && !tip && !peek} profile={ws} onUseCode={() => useCode(ws)} />}
             {ws && ws.duet !== false && <WebClaudePanel slot="duet" active={tab === 'duet'} visible={!drawer && !usageOpen && !resizing && !memoOpen && !tip && !peek} profile={ws} onUseCode={() => useCode(ws)} onSaved={() => { desk().settings.get().then(applyAndKeep).catch(() => {}); }} />}

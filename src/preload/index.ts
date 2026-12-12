@@ -45,6 +45,8 @@ const desk: Desk = {
     newChat: invoke('claude:new'),
     answer: invoke('claude:permission'),
     open: invoke('claude:open'),
+    live: invoke('claude:live'),
+    reload: invoke('claude:reload'),
     usage: invoke('claude:usage'),
     models: invoke('claude:models'),
     authStatus: invoke('claude:authStatus'),

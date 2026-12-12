@@ -337,6 +337,8 @@ function registerIpc(): void {
   handle('claude:new', () => claude.newChat());
   handle('claude:permission', (id, allow) => claude.answerPermission(id, allow));
   handle('claude:open', (id) => claude.openConversation(String(id || '')));
+  handle('claude:live', () => claude.live());
+  handle('claude:reload', (id) => claude.reloadConversation(String(id || '')));
   handle('claude:usage', () => claude.usage());
   handle('claude:models', () => claude.models());
   handle('claude:authStatus', (profileId) => claude.authStatus(String(profileId || '')));

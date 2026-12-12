@@ -1,7 +1,7 @@
 // Claude 欄：右上で選んでいるアカウントの Claude と話す。読む以外の操作は毎回ここで許可を聞く。
 import { useEffect, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import type { Ref } from 'react';
-import type { ConvLog, ModelChoice, Profile, PublicSettings } from '../../../shared/types';
+import type { ConvEntry, ConvLog, LiveList, ModelChoice, Profile, PublicSettings } from '../../../shared/types';
 import { AcctChip } from '../lib/account';
 import { autosize, desk, toolLabel } from '../lib/format';
 import { Markdown } from '../lib/Markdown';
@@ -18,6 +18,7 @@ interface State { items: Item[]; cur: number | null; seq: number }
 type Action =
   | { t: 'reset' }
   | { t: 'replay'; log: ConvLog }
+  | { t: 'entries'; entries: ConvEntry[]; note?: string }
   | { t: 'user'; text: string }
   | { t: 'delta'; text: string }
   | { t: 'tool'; name: string }
@@ -50,13 +51,15 @@ function withBot(s: State, fn: (b: Extract<Item, { k: 'bot' }>) => Extract<Item,
 function reducer(s: State, a: Action): State {
   switch (a.t) {
     case 'reset': return { items: [], cur: null, seq: s.seq };
-    case 'replay': {
+    case 'replay':
+    case 'entries': {
       let seq = s.seq;
       const items: Item[] = [];
-      for (const e of a.log.entries) {
+      for (const e of (a.t === 'replay' ? a.log.entries : a.entries)) {
         if (e.role === 'user') items.push({ k: 'user', id: ++seq, text: e.text || '' });
         else if (e.role === 'assistant') items.push({ k: 'bot', id: ++seq, tools: e.tools || [], text: e.text || '', thinking: false, tail: e.error ? [{ cls: 'err', text: e.error }] : [] });
       }
+      if (a.t === 'entries' && a.note) items.push({ k: 'note', id: ++seq, text: a.note });
       return { items, cur: null, seq };
     }
     case 'user': {
@@ -115,14 +118,16 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, onOpenWeb
   const [st, dispatch] = useReducer(reducer, { items: [], cur: null, seq: 0 });
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState('');
-  const [hist, setHist] = useState({ current: '', readonly: false, title: '' });
+  const [hist, setHist] = useState({ current: '', readonly: false, title: '', sid: '' });   // sid：その会話の Claude Code の id
   const [histOpen, setHistOpen] = useState(false);
   const chatRef = useRef<HTMLDivElement>(null);
   const askRef = useRef<HTMLTextAreaElement>(null);
   const busyRef = useRef(busy);
   busyRef.current = busy;
+  // いちばん下を見ているときだけ、増えた分に合わせて下まで送る（上を読んでいるときに、読み直しで飛ばないように）
+  const stick = useRef(true);
 
-  useLayoutEffect(() => { const c = chatRef.current; if (c) c.scrollTop = c.scrollHeight; }, [st.items]);
+  useLayoutEffect(() => { const c = chatRef.current; if (c && stick.current) c.scrollTop = c.scrollHeight; }, [st.items]);
 
   useEffect(() => {
     const c = desk().claude;
@@ -152,10 +157,58 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, onOpenWeb
   const reset = async () => {
     await desk().claude.newChat();
     dispatch({ t: 'reset' });
-    setHist({ current: '', readonly: false, title: '' });
+    setHist({ current: '', readonly: false, title: '', sid: '' });
+    stick.current = true;
   };
   const histRef = useRef(hist);
   histRef.current = hist;
+
+  // ---- しごと机の外（Claude のアプリ・ターミナルなど）で動いている会話 ----
+  // 一覧を開いているとき・会話を開いているときに、4秒ごとに調べる（ファイルを読むだけ）
+  const [live, setLive] = useState<LiveList | null>(null);
+  const watching = active && (histOpen || !!hist.sid);
+  useEffect(() => {
+    if (!watching) return undefined;
+    let alive = true;
+    const tick = () => { desk().claude.live().then((r) => { if (alive) setLive(r); }).catch(() => {}); };
+    tick();
+    const t = setInterval(tick, 4000);
+    return () => { alive = false; clearInterval(t); };
+  }, [watching]);
+  const there = !busy && hist.sid ? live?.items.find((x) => x.sessionId === hist.sid) : undefined;
+  const blocked = !!there && there.state !== 'idle';   // 外で動いているあいだは、ここからは送らない
+  const liveMap: Record<string, string> = {};
+  for (const x of live?.items || []) {
+    if (x.state !== 'idle') liveMap[x.sessionId] = x.state === 'waiting' ? `${x.where}で、許可か返事を待っています` : `${x.where}で動いています`;
+  }
+  // 外で動いている会話を開いているあいだは、表示を読み直す（動き終わったときにも1回）
+  const noteRef = useRef('');   // 開いたときのお知らせ（読み直したあとも出す）
+  const sigRef = useRef('');
+  const reloading = useRef(false);
+  const sigOf = (es: ConvEntry[]) => { const l = es[es.length - 1]; return `${es.length}:${l ? (l.text || '').length : 0}:${l ? (l.tools || []).length : 0}`; };
+  const reload = async () => {
+    const id = histRef.current.current;
+    if (!id.startsWith('cc:') || reloading.current) return;
+    reloading.current = true;
+    const r = await desk().claude.reload(id).catch(() => null);
+    reloading.current = false;
+    if (!r || !r.ok || !r.entries || histRef.current.current !== id || busyRef.current) return;
+    const sig = sigOf(r.entries);
+    if (sig === sigRef.current) return;
+    sigRef.current = sig;
+    dispatch({ t: 'entries', entries: r.entries, note: noteRef.current });
+  };
+  const wasBlocked = useRef(false);
+  useEffect(() => {
+    if (blocked || wasBlocked.current) void reload();
+    wasBlocked.current = blocked;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live]);
+  const liveText = !there ? '' : there.state === 'busy'
+    ? `この会話は、いま${there.where}で動いています。終わるまで、ここからは送れません。${hist.current.startsWith('cc:') ? '表示は数秒ごとに新しくなります。' : ''}`
+    : there.state === 'waiting'
+      ? `この会話は、${there.where}で許可か返事を待っています。${there.where}の方で答えてください。終わるまで、ここからは送れません。`
+      : `${there.where}でもこの会話を開いています。続けるのは、どちらか一方にしてください（両方で続けると、話が食い違います）。`;
   useImperativeHandle(ref, () => ({
     reset,
     isBusy: () => busyRef.current,
@@ -165,7 +218,8 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, onOpenWeb
 
   const send = async () => {
     const q = text.trim();
-    if (!q || busy || hist.readonly) return;
+    if (!q || busy || hist.readonly || blocked) return;
+    stick.current = true;
     dispatch({ t: 'user', text: q });
     setText('');
     requestAnimationFrame(() => autosize(askRef.current));
@@ -176,7 +230,8 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, onOpenWeb
 
   // 直前の回答を、別のモデルに見直してもらう（この1回だけそのモデルで答える）
   const review = async (m: string) => {
-    if (!m || busy || hist.readonly) return;
+    if (!m || busy || hist.readonly || blocked) return;
+    stick.current = true;
     const label = `「${nameOf(m)}」に見直してもらう`;
     dispatch({ t: 'user', text: label });
     setBusy(true);
@@ -184,15 +239,18 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, onOpenWeb
     if (!r.ok) { dispatch({ t: 'tail', tail: { cls: 'err', text: r.message || '送れませんでした。' }, endTurn: true }); setBusy(false); }
   };
   const last = st.items[st.items.length - 1];
-  const canReview = !busy && !hist.readonly && models.length > 1 && !!last && last.k === 'bot' && !!last.text.trim();
+  const canReview = !busy && !hist.readonly && !blocked && models.length > 1 && !!last && last.k === 'bot' && !!last.text.trim();
 
   const pick = async (id: string): Promise<string | null> => {
     if (busy) return '返事の途中なので開けません。止めてから選んでください。';
     const r = await desk().claude.open(id);
     if (!r.ok || !r.log) return r.message || 'この会話は開けませんでした。';
+    stick.current = true;
     dispatch({ t: 'replay', log: r.log });
     if (r.note) dispatch({ t: 'note', text: r.note });
-    setHist({ current: r.log.id, title: r.log.title, readonly: !!r.readonly });
+    noteRef.current = r.note || '';
+    sigRef.current = sigOf(r.log.entries);
+    setHist({ current: r.log.id, title: r.log.title, readonly: !!r.readonly, sid: r.log.sessionId || '' });
     setHistOpen(false);
     if (!r.readonly) setTimeout(() => askRef.current?.focus(), 0);
     return null;
@@ -211,7 +269,8 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, onOpenWeb
         <span className="spacer" />
         <AcctChip id="claude-acct" text={(k, p) => `${k}のClaude${p && p.name !== k ? `（${p.name}）` : ''}`} />
       </div>
-      <div className="chat" id="chat" ref={chatRef}>
+      <div className="chat" id="chat" ref={chatRef}
+        onScroll={(e) => { const c = e.currentTarget; stick.current = c.scrollHeight - c.scrollTop - c.clientHeight < 80; }}>
         {!st.items.length && (
           <div className="empty-chat">
             <p>ここで聞いたことは、右上で選んでいるアカウントのClaudeが答えます。claude.aiでつないだコネクタも使えます。</p>
@@ -255,8 +314,13 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, onOpenWeb
           );
         })}
       </div>
-      <div className={`composer${hist.readonly ? ' readonly' : ''}`}>
-        <textarea id="ask" ref={askRef} rows={2} placeholder="Claudeに聞く（Enterで改行、⌘Enterで送る）" value={text} disabled={hist.readonly}
+      <div className={`composer${hist.readonly || blocked ? ' readonly' : ''}`}>
+        {liveText && (
+          <div className={`live-note${blocked ? ' run' : ''}`} role="status">
+            {blocked && <span className="run-dot" aria-hidden="true" />}{liveText}
+          </div>
+        )}
+        <textarea id="ask" ref={askRef} rows={2} placeholder="Claudeに聞く（Enterで改行、⌘Enterで送る）" value={text} disabled={hist.readonly || blocked}
           onChange={(e) => { setText(e.target.value); autosize(e.target); }}
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } }} />
         <div className="row">
@@ -282,10 +346,11 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, onOpenWeb
           <span className="spacer" />
           <button className="btn" type="button" onClick={reset}>新しい会話</button>
           <button className="btn" type="button" hidden={!busy} onClick={() => desk().claude.stop()}>止める</button>
-          <button className="btn primary" id="send" type="button" disabled={busy || hist.readonly} onClick={send}>送る</button>
+          <button className="btn primary" id="send" type="button" disabled={busy || hist.readonly || blocked} onClick={send}>送る</button>
         </div>
       </div>
       <HistoryPanel kind="claude" open={histOpen} current={hist.current} onClose={() => setHistOpen(false)} onPick={pick}
+        running={busy && hist.current ? [hist.current] : []} live={liveMap} liveGuess={!!live && !live.known}
         onOpenWeb={() => { setHistOpen(false); onOpenWeb(); }}
         onRemoved={(id) => { if (id === hist.current) reset(); }}
         onRenamed={(id, title) => { if (id === hist.current) setHist((h) => ({ ...h, title })); }} />

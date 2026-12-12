@@ -1,7 +1,8 @@
 // 会話の一覧（Claude と Muse Code で共通）。新しい順に並べ、選ぶと開いて続きから話せる。
 // しごと机の外で話した会話（Claude Code・Muse Code の端末など）も出す。外の会話の「削除」は、一覧から外すだけ（元の記録は消さない。「戻す」で一覧に戻る）。
 // 名前もしごと机の中だけで変えられる（元の記録はそのまま）。「選んで削除」で、いくつかまとめて消せる。
-// Claude では上に重ねて出し、Muse Code では左にずっと出しておく（docked）。docked のときは、タブで開いている会話・いま動いている会話に印を付ける。
+// Claude では上に重ねて出し、Muse Code では左にずっと出しておく（docked）。docked のときは、タブで開いている会話に印を付ける。
+// いま動いている会話（しごと机の中で返事を書いているもの・Claude のアプリやターミナルで動いているもの）は、うすいマスタード色にする。
 import { useEffect, useRef, useState } from 'react';
 import type { ConvKind, ConvMeta } from '../../../shared/types';
 import { useAccount } from '../lib/account';
@@ -10,7 +11,7 @@ import { desk, KIND_LABEL, whenLabel } from '../lib/format';
 const EXT_LABEL: Record<string, string> = { 'claude-code': 'Claude Code', muse: 'Muse Code（端末など）' };
 const EXT_NAME: Record<ConvKind, string> = { claude: 'Claude Code', muse: 'Muse Code（端末など）' };
 const HELP: Record<ConvKind, string> = {
-  claude: '新しい順です。選ぶと開いて、続きから話せます。右上で選んでいる仕事場の、Claude Code（Codeタブ・ターミナル）の会話も出ます。claude.aiのチャットは、いちばん上の「claude.aiのチャット」から、claude.aiの画面で見られます（Anthropic側にあって、ここには取り出せないため）。',
+  claude: '新しい順です。選ぶと開いて、続きから話せます。右上で選んでいる仕事場の、Claude Code（Codeタブ・ターミナル）の会話も出ます。いま動いている会話（Claude のアプリやターミナルで動いているものも）は、うすいマスタード色になります。claude.aiのチャットは、いちばん上の「claude.aiのチャット」から、claude.aiの画面で見られます（Anthropic側にあって、ここには取り出せないため）。',
   muse: '新しい順です。選ぶとタブで開いて、続きから話せます（タブで開いている会話は、そのタブに移ります）。いま返事を書いている会話は、うすいマスタード色になります。Muse Codeの端末などで話した過去の会話も出ます。',
 };
 
@@ -32,16 +33,20 @@ interface Props {
   stamp?: number;       // 変わったら読み直す（新しい会話ができた・名前が変わった・返事が終わった）
   openIds?: string[];   // タブで開いている会話
   running?: string[];   // いま返事を書いている会話（うすいマスタード色にする）
+  // ---- Claude：しごと机の外で動いている会話 ----
+  live?: Record<string, string>;   // Claude Code の会話の id（sessionId）→「Claude のアプリで動いています」など
+  liveGuess?: boolean;             // 外で動いているかを調べられなかった：1〜2分以内に書き込みがあった外の会話を「動いているかも」にする
   onNew?(): void;       // 「＋ 新しい会話」
   onFold?(): void;      // 一覧をたたむ
 }
 
-function Item({ kind, m, current, isOpen, isRunning, selecting, selected, onPick, onToggle, onChanged, onRemoved, onRenamed }: {
-  kind: ConvKind; m: ConvMeta; current: string; isOpen?: boolean; isRunning?: boolean;
+function Item({ kind, m, current, isOpen, runNote, selecting, selected, onPick, onToggle, onChanged, onRemoved, onRenamed }: {
+  kind: ConvKind; m: ConvMeta; current: string; isOpen?: boolean; runNote?: string;
   selecting: boolean; selected: boolean; onToggle(id: string): void;
   onPick(id: string, title?: string): void; onChanged(): void; onRemoved(id: string): void; onRenamed(id: string, title: string): void;
 }) {
   const { kindOf, profileOf } = useAccount();
+  const isRunning = !!runNote;
   const [renaming, setRenaming] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const done = useRef(false);
@@ -79,18 +84,19 @@ function Item({ kind, m, current, isOpen, isRunning, selecting, selected, onPick
   // どのアカウントで話した会話か（線の色と、会社／個人の札）
   const acct = kind === 'claude' && m.profileId ? kindOf(m.profileId) : undefined;
   const pr = acct ? profileOf(m.profileId) : null;
-  const tip = `${m.title}${m.root ? `\n${m.root}` : ''}${isRunning ? '\nいま返事を書いています' : isOpen ? '\nタブで開いています' : ''}`;
+  const tip = `${m.title}${m.root ? `\n${m.root}` : ''}${isRunning ? `\n${runNote}` : isOpen ? '\nタブで開いています' : ''}`;
   return (
     <li className={`hist-item${m.id === current ? ' on' : ''}${isOpen ? ' open' : ''}${isRunning ? ' running' : ''}${selected ? ' picked' : ''}`} data-acct={acct}>
       <button className="hist-open" type="button" disabled={selecting && isRunning}
-        title={selecting ? (isRunning ? '返事の途中なので消せません' : tip) : tip}
+        title={selecting ? (isRunning ? '動いているあいだは消せません' : tip) : tip}
         {...(selecting ? { 'aria-pressed': selected } : {})}
         onClick={() => (selecting ? onToggle(m.id) : onPick(m.id, m.title))}>
-        <span className="hist-title">{selecting && <span className={`hist-check${selected ? ' on' : ''}`} aria-hidden="true" />}{isRunning && <span className="run-dot" role="img" aria-label="動いています" />}{m.title}</span>
+        <span className="hist-title">{selecting && <span className={`hist-check${selected ? ' on' : ''}`} aria-hidden="true" />}{isRunning && <span className="run-dot" role="img" aria-label={runNote} />}{m.title}</span>
         <span className="hist-when">
           {whenLabel(m.updatedAt)}
           {acct && <span className={`hist-acct ${acct}`}>{`${KIND_LABEL[acct]}${pr ? `：${pr.name}` : ''}`}</span>}
           {m.source && <span className="hist-src">{EXT_LABEL[m.source] || m.source}</span>}
+          {isRunning && m.source && <span className="hist-live">{runNote}</span>}
         </span>
       </button>
       {!selecting && (
@@ -112,7 +118,7 @@ function Item({ kind, m, current, isOpen, isRunning, selecting, selected, onPick
   );
 }
 
-export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, onRenamed, onOpenWeb, docked, active, stamp, openIds, running, onNew, onFold }: Props) {
+export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, onRenamed, onOpenWeb, docked, active, stamp, openIds, running, live, liveGuess, onNew, onFold }: Props) {
   const [items, setItems] = useState<ConvMeta[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -185,6 +191,13 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
 
   const opened = new Set(openIds || []);
   const runs = new Set(running || []);
+  // 動いている会話か（印の横に出す説明。動いていなければ空）
+  const runNoteOf = (m: ConvMeta): string => {
+    if (runs.has(m.id)) return 'いま返事を書いています';
+    if (m.sessionId && live?.[m.sessionId]) return live[m.sessionId];
+    if (liveGuess && m.source && Date.now() - Date.parse(m.updatedAt) < 120000) return '1〜2分以内に書き込みがありました（動いているかもしれません）';
+    return '';
+  };
   // 消したら、前に読んだ外の会話からも除く（読み直すまで残らないように）
   const removed = (id: string) => {
     const m = items.find((x) => x.id === id);
@@ -196,7 +209,7 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
     setBulkConfirm(false);
     setPicked((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   };
-  const choosable = items.filter((m) => !runs.has(m.id));
+  const choosable = items.filter((m) => !runNoteOf(m));
   const pickedExt = items.some((m) => picked.has(m.id) && m.source);
   // 選んだ会話を消す（外の会話は一覧から外す）
   const removePicked = async () => {
@@ -205,7 +218,8 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
     setBulkBusy(true);
     const fails: string[] = [];
     for (const id of picked) {
-      if (runs.has(id)) continue;
+      const mm = items.find((x) => x.id === id);
+      if (mm && runNoteOf(mm)) continue;
       const r = await desk().history.remove(id).catch(() => ({ ok: false, message: '' }));
       if (r.ok) removed(id);
       else fails.push(items.find((m) => m.id === id)?.title || id);
@@ -256,7 +270,7 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
         {error && <li className="note">{error}</li>}
         {!items.length && !loading && <li className="note">まだ会話がありません。送ると、ここに残ります。</li>}
         {items.map((m) => (
-          <Item key={m.id} kind={kind} m={m} current={current} isOpen={opened.has(m.id)} isRunning={runs.has(m.id)}
+          <Item key={m.id} kind={kind} m={m} current={current} isOpen={opened.has(m.id)} runNote={runNoteOf(m)}
             selecting={selecting} selected={picked.has(m.id)} onToggle={toggle}
             onPick={pick} onChanged={() => refresh(!docked || !!active)} onRemoved={removed} onRenamed={onRenamed} />
         ))}

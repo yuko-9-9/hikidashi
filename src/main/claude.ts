@@ -8,10 +8,11 @@ import { execFile } from 'node:child_process';
 import type { Options, PermissionResult, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type {
   CalEvent, ChatworkData, ClaudeAuthStatus, ModelChoice, ModelList, SlackData, SlackMsg, ClaudeSendPayload, ConvEntry, ConvMeta, CwRoom, CwTask, DataResult, Emit, ExternalList,
-  NotionList, NotionProps, NotionSettings, NotionSource, NotionTask, Ok, OpenResult, PeekData, PeekMsg, Profile, SecretName, SlackReact, UsageResult, UsageRow,
+  LiveList, LiveSession, NotionList, NotionProps, NotionSettings, NotionSource, NotionTask, Ok, OpenResult, PeekData, PeekMsg, Profile, ReloadResult, SecretName, SlackReact, UsageResult, UsageRow,
 } from '../shared/types';
 import { normalizeId, cleanChatworkBody, plainText } from './data';
 import * as history from './history';
+import { readLive } from './livesessions';
 import type { Settings } from './store';
 
 // 設定のうち、ここで使うところ（試験では偽物を渡せる）
@@ -140,6 +141,13 @@ function send({ text, context, model, review }: Partial<ClaudeSendPayload> = {})
   if (profile.claude === 'web') return { ok: false, message: 'この仕事場は claude.ai の画面で話す設定です。' };
   const cwd = cwdOverride.get(profile.id) || expandHome(settings.claudeDir || '~/しごと机');
   try { fs.mkdirSync(cwd, { recursive: true }); } catch (e) { return { ok: false, message: `作業フォルダを作れませんでした：${(e as Error).message}` }; }
+
+  // 同じ会話が、しごと机の外（Claude のアプリ・ターミナルなど）でいま動いていたら送らない（2か所から続けると、記録が食い違うため）
+  const resumeId = sessions.get(profile.id);
+  const there = resumeId ? liveOf(profile, resumeId) : undefined;
+  if (there && there.state !== 'idle') {
+    return { ok: false, message: `この会話は、いま${there.where}で${there.state === 'waiting' ? '許可か返事を待っています' : '動いています'}。${there.where}の方が終わってから送ってください。` };
+  }
 
   const abort = new AbortController();
   current = { abort, profileId: profile.id };
@@ -318,14 +326,41 @@ function toEntries(messages: unknown): ConvEntry[] {
   }
   return out;
 }
-async function openCodeSession(sessionId: string): Promise<OpenResult> {
+// いま動いている Claude Code の会話（そのアカウントの設定のフォルダの sessions を読む）
+function liveDir(profile: Profile): string {
+  return path.join(profile.configDir ? expandHome(profile.configDir) : path.join(os.homedir(), '.claude'), 'sessions');
+}
+function live(): LiveList {
+  const r = readLive(liveDir(store.activeProfile()));
+  return { ok: true, known: r.known, items: r.items };
+}
+function liveOf(profile: Profile, sessionId: string): LiveSession | undefined {
+  return readLive(liveDir(profile)).items.find((x) => x.sessionId === sessionId);
+}
+type CodeRead = { ok: false; message: string; entries?: undefined; info?: undefined } | { ok: true; message?: undefined; entries: ConvEntry[]; info: { title: string; cwd: string } };
+async function readCodeEntries(sessionId: string): Promise<CodeRead> {
   const profile = store.activeProfile();
   let info = codeInfo.get(sessionId);
   if (!info) { await codeSessions(); info = codeInfo.get(sessionId); }
   if (!info) return { ok: false, message: 'この会話は見つかりません（別のアカウントのものかもしれません）。' };
   const r = await runSessions(profile, ['messages', sessionId, ...(info.cwd ? [info.cwd] : [])]);
   if (!r.ok) return { ok: false, message: `この会話を読めませんでした：${r.message || ''}` };
-  const entries = toEntries(r.value);
+  return { ok: true, entries: toEntries(r.value), info };
+}
+// しごと机の外の会話を読み直す（その会話が外で動いているあいだ、表示を新しくするため。続きから話す準備は変えない）
+async function reloadConversation(id: string): Promise<ReloadResult> {
+  if (!String(id).startsWith('cc:') || !UUID_RE.test(String(id).slice(3))) return { ok: false, message: 'この会話は読み直せません。' };
+  const r = await readCodeEntries(String(id).slice(3));
+  if (!r.ok || !r.entries) return { ok: false, message: r.message || '読めませんでした。' };
+  const imp = pendingImport.get(store.activeProfile().id);
+  if (imp && sessions.get(store.activeProfile().id) === String(id).slice(3)) imp.entries = r.entries;
+  return { ok: true, entries: r.entries };
+}
+async function openCodeSession(sessionId: string): Promise<OpenResult> {
+  const profile = store.activeProfile();
+  const rd = await readCodeEntries(sessionId);
+  if (!rd.ok || !rd.entries || !rd.info) return { ok: false, message: rd.message || '読めませんでした。' };
+  const { entries, info } = rd;
   const log = { id: `cc:${sessionId}`, kind: 'claude' as const, source: 'claude-code' as const, title: history.externalTitle(`cc:${sessionId}`) || info.title, entries, sessionId, profileId: profile.id, root: info.cwd, createdAt: '', updatedAt: '' };
   if (!info.cwd || !fs.existsSync(info.cwd)) {
     return { ok: true, log, readonly: true, note: `Claude Code（Codeタブ・ターミナル）で話した会話です。話したフォルダ（${info.cwd || '不明'}）が見つからないので、表示だけしています。` };
@@ -1460,7 +1495,7 @@ function authStatus(profileId: string): Promise<ClaudeAuthStatus> {
 
 export {
   authStatus,
-  init, send, stop, newChat, openConversation, codeSessions, usage, models, answerPermission, binPath, expandHome, envFor, cleanEnv,
+  init, send, stop, newChat, openConversation, codeSessions, live, reloadConversation, usage, models, answerPermission, binPath, expandHome, envFor, cleanEnv,
   left, leftCached, stopLeft, notionFindUser, notionDescribeSource, peekSlackThread, peekNotion,
 };
 // 試験用

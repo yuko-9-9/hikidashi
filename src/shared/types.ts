@@ -206,6 +206,12 @@ export interface ConvLog extends ConvMeta { entries: ConvEntry[] }
 export interface OpenResult { ok: boolean; message?: string; log?: ConvLog; readonly?: boolean; note?: string }
 // hidden：一覧から外した外の会話の数（「戻す」で一覧に戻せる）
 export interface ExternalList { ok: boolean; message?: string; items: ConvMeta[]; hidden?: number }
+// しごと机の外（Claude のアプリ・ターミナルなど）で、いま動いている Claude Code の会話。
+// state：busy＝返事を書いている／waiting＝許可か返事を待っている／idle＝開いているが止まっている。where：どこで動いているか（呼び名）
+export interface LiveSession { sessionId: string; state: 'busy' | 'waiting' | 'idle'; where: string }
+// known：調べられたか（false なら、動いているかは分からない）
+export interface LiveList { ok: boolean; known: boolean; items: LiveSession[] }
+export interface ReloadResult { ok: boolean; message?: string; entries?: ConvEntry[] }
 export interface RenameResult { ok: boolean; title?: string; message?: string }
 
 // ---------- Muse Code ----------
@@ -282,6 +288,8 @@ export interface InvokeMap {
   'claude:new': { args: []; ret: Ok };
   'claude:permission': { args: [id: string, allow: boolean]; ret: Ok };
   'claude:open': { args: [id: string]; ret: OpenResult };
+  'claude:live': { args: []; ret: LiveList };
+  'claude:reload': { args: [id: string]; ret: ReloadResult };
   'claude:usage': { args: []; ret: UsageResult };
   'claude:models': { args: []; ret: ModelList };
   'claude:authStatus': { args: [profileId: string]; ret: ClaudeAuthStatus };
@@ -399,6 +407,8 @@ export interface Desk {
     newChat: Invoker<'claude:new'>;
     answer: Invoker<'claude:permission'>;
     open: Invoker<'claude:open'>;
+    live: Invoker<'claude:live'>;
+    reload: Invoker<'claude:reload'>;
     usage: Invoker<'claude:usage'>;
     models: Invoker<'claude:models'>;
     authStatus: Invoker<'claude:authStatus'>;

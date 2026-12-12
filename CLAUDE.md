@@ -29,6 +29,7 @@
 | `src/main/terms.ts` | Muse Code へのログイン用（`muse`）・Claude のログイン用の端末と、「ターミナル」のタブのシェル（`shell:<仕事場のid>`。node-pty） |
 | `src/main/outside.ts` | 外のターミナル（Warp・Ghostty・iTerm2・Mac のターミナル）でフォルダを開く。Warp は `warp://action/new_window?path=`、ほかは `open -a` |
 | `src/main/appinfo.ts` | しごと机そのものの情報（今のコミット・足りない部品）、コードの変更の見張り（「開き直して最新にする」のお知らせ）、開き直す前の組み立て（`build`）、デスクトップのアイコンから開いたときの PATH |
+| `src/main/livesessions.ts` | いま動いている Claude Code の会話を調べる係。Claude Code が動いているあいだ書く「設定のフォルダ（`CLAUDE_CONFIG_DIR` か `~/.claude`）/sessions/<プロセスの番号>.json」（`sessionId`・`status`＝busy／shell／waiting／idle・`entrypoint`）を読むだけ。プロセスが終わっているもの・SDK から動かしたもの（entrypoint が `sdk-` で始まる。しごと机の Claude 欄など）は数えない。出典：Claude Code 2.1.322 の本体の中の `registerSession`・`updateSessionActivity`（2026-12-13 確認。公開の説明は無い） |
 | `src/main/claude-sessions.ts` | Claude Code の会話の記録（Codeタブ・ターミナルで話したもの）を Agent SDK の `listSessions`・`getSessionMessages` で読む係。アカウントの `CLAUDE_CONFIG_DIR` を付けて、毎回べつのプロセス（`ELECTRON_RUN_AS_NODE`）で動かす（SDK が設定の場所を覚えてしまうため）。組み立てると `out/main/claude-sessions.js` になる（組み立て前の試験では tsx で動かす）。読むだけ |
 | `src/main/history.ts` | 会話の記録（Claude 欄と Muse Code）。userData/conversations に会話ごとの JSON と index.json。続きに使う session id も持つ |
 | `src/main/muse.ts` | Muse Code の会話の表示。`@muse-code/sdk`（1.4.25、ESM なので `import()` で読む）で `muse serve` を動かし、発言・ツール・許可・質問を画面に送る。会話はタブ（slot）ごと |
@@ -73,6 +74,7 @@
 - トークンや URL を平文でファイルやログに書き出さない。
 - 画面に出すリンクは `https://` のものだけ。外から来た文字列は React の `{文字列}` で入れ、`dangerouslySetInnerHTML` は使わない（返事の書式は `src/renderer/src/lib/Markdown.tsx` で要素として組み立てる）。
 - Claude 欄では、読む以外の操作（ファイルの変更・コマンドの実行）は毎回許可を聞く。
+- しごと机の外で動いている Claude Code の会話（`claude:live`）：Claude 欄は、一覧を開いているとき・会話を開いているときに4秒ごとに調べ、一覧で動いている会話をうすいマスタード色にする（どこで動いているかも出す。調べられないとき＝sessions が無いときは、1〜2分以内に書き込みがあった外の会話を「動いているかも」にする）。開いている会話が外で busy・waiting のあいだは送れなくし（`send` でも断る）、`cc:` なら `claude:reload` で表示を読み直す（動き終わったときにも1回）。idle（外でも開いているだけ）のときは、どちらか一方で続けるようお知らせだけ出す。
 - 会話の一覧の外の会話：Claude は `cc:<sessionId>`、Muse Code は `ms:<sessionId>`。開くだけでは記録に写さず、続きを送ったときに写す。元の記録（Claude Code・Muse Code 側）は書き換えない。外の会話の「削除」は一覧から外すだけ（userData/conversations/hidden.json。`history.remove` が cc:・ms: なら `hide`。`history:external` で外した会話を除き、数を `hidden` で返す。「戻す」は `history:unhide` で種類ごとに全部戻す。Muse Code の SDK に会話を消す窓口は無く、Claude Code の記録も消さない）。一覧の「選んで削除」でまとめて消せる（返事の途中の会話は選べない）。外の会話の名前を変えたときは、userData/conversations/titles.json にだけ持ち（`history.rename`・`externalTitle`）、Muse Code の `session/rename` は使わない。続きを送って記録に写すとき、その名前を引き継ぐ。Muse Code 側の会話の名前は `firstUserPrompt`（最初の発言）を、自動の名前（`generatedName`・`name`）より先に使う。
 - Muse Code で、時間がたった会話の続きが `encrypted_content … expired` で止まったら、1回だけ `session.compact()` で要約し、終わったら同じ内容を送り直す（`src/main/muse.ts` の `recover`）。要約できなければ「新しい会話」を案内する。
 - Muse Code の送り方（`muse.send` の `mode`）：`new`（ふつう）・`steer`（考えている途中に `turn.steer` で足す）・`queue`（`sendUserTurn` の `ifBusy: "queue"`。返事が終わったら Muse Code が続けて送る。`queuedTurns` で順番を持ち、`turn.unqueue` で取り消して中身を入力欄に戻す）・`replace`（`ifBusy: "replace"`。今の考えを止めて直した内容で考え直す）。止めるのは `turn.interrupt({ retract: true })`（返事が出る前なら発言も取り下げ。8秒で止まらなければ `turn.cancel`）。

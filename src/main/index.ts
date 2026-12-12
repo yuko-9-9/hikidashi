@@ -1,5 +1,5 @@
 // しごと机の起動と、画面とのやりとりの窓口（ipcMain）。
-import { app, BrowserWindow, ipcMain, shell, safeStorage, nativeTheme, Menu, nativeImage, clipboard, ClipboardItem, dialog } from 'electron';
+import { app, BrowserWindow, ipcMain, shell, safeStorage, nativeTheme, Menu, nativeImage, clipboard, ClipboardItem, dialog, screen } from 'electron';
 import type { IpcMainInvokeEvent, MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -13,6 +13,7 @@ import * as icons from './icons';
 import * as terms from './terms';
 import * as outside from './outside';
 import * as images from './images';
+import * as winplace from './winplace';
 import fs from 'node:fs';
 import os from 'node:os';
 
@@ -33,10 +34,23 @@ const isHttps = (u: unknown): u is string => typeof u === 'string' && /^https:\/
 // 開発中（npm start）は electron-vite の画面のサーバー、それ以外は組み立て済みの out/renderer
 const devUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
 
+// 窓のあったディスプレイと大きさを残す（閉じる・開き直す・動かしたとき）。次に開くとき、そのディスプレイで開く
+function rememberWindow(): void {
+  const w = win;
+  if (!w || w.isDestroyed()) return;
+  try {
+    const now = w.getBounds();
+    winplace.save({ displayId: screen.getDisplayMatching(now).id, bounds: w.isFullScreen() ? now : w.getNormalBounds() });
+  } catch { /* 残せなくても続ける */ }
+}
+
 function createWindow(): void {
+  winplace.init(app.getPath('userData'));
+  const displays = screen.getAllDisplays().map((d) => ({ id: d.id, bounds: d.bounds, workArea: d.workArea }));
+  const spot = winplace.place(winplace.load(), displays, screen.getPrimaryDisplay().id);
   const w = new BrowserWindow({
-    width: 1320,
-    height: 860,
+    // 前に使っていたディスプレイに置いてから、フルスクリーンにする（メインのディスプレイに戻らないように）
+    ...spot.bounds,
     minWidth: 940,
     minHeight: 620,
     title: 'しごと机',
@@ -53,6 +67,15 @@ function createWindow(): void {
     },
   });
   win = w;
+  // 念のため：フルスクリーンが別のディスプレイで始まっていたら、残したディスプレイに移してから入り直す
+  w.once('ready-to-show', () => {
+    try {
+      if (screen.getDisplayMatching(w.getBounds()).id === spot.displayId) return;
+      w.once('leave-full-screen', () => { w.setBounds(spot.bounds); w.setFullScreen(true); });
+      if (w.isFullScreen()) w.setFullScreen(false); else { w.setBounds(spot.bounds); w.setFullScreen(true); }
+    } catch { /* 移せなくてもそのまま使える */ }
+  });
+  for (const ev of ['close', 'moved', 'resized', 'enter-full-screen', 'leave-full-screen'] as const) w.on(ev as 'close', rememberWindow);
   if (devUrl) w.loadURL(devUrl);
   else w.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   // 画面の中のリンクはブラウザで開き、アプリの中では移動しない
@@ -106,6 +129,7 @@ async function openApp(target: 'gcal' | 'slack' | 'notion' | 'chatwork', url: st
 
 // 後片付け（終了・開き直しの前）
 function cleanup(): void {
+  rememberWindow();
   terms.killAll();
   claude.stop();
   claude.stopLeft();

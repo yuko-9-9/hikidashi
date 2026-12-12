@@ -203,7 +203,20 @@ function registerIpc(): void {
     for (const id of before) if (!after.profiles.some((p) => p.id === id)) { webview.forget(id); terms.kill(`shell:${id}`); }
     return after;
   });
-  handle('secret:set', (name, value) => wrap(() => store.setSecret(name, value)));
+  // トークンを保存する前に、そのサービスを1回読んで確かめる（鍵が違えば保存しない。つながらないだけなら保存する）
+  handle('secret:set', async (name, value) => {
+    const v = typeof value === 'string' ? value.trim() : '';
+    if (v && (name === 'chatworkToken' || name === 'notionToken')) {
+      try { await data.checkToken(name, v); } catch (e) {
+        const err = e as Error & { code?: string };
+        if (err.code === 'auth') {
+          const label = name === 'chatworkToken' ? 'Chatwork の API トークン' : 'Notion の連携トークン';
+          return { ok: false, code: 'auth', message: `このトークンでは読めなかったので、保存していません（${String(err.message).replace(/^.*（(\d+)）。?$/, '$1')}）。${label}を入れたか（ほかのサービスのトークンでないか）、コピーで欠けていないかを確かめてください。` };
+        }
+      }
+    }
+    return wrap(() => store.setSecret(name, v));
+  });
 
   // 予定：全部の取り込み先（iCal のアドレス・各仕事場の Claude 経由）をまとめて出す
   const calDeps: calendar.CalDeps = {
@@ -226,7 +239,13 @@ function registerIpc(): void {
       const p = store.activeProfile();
       if (!p.left.includes(kind)) return { ok: false, code: 'hidden', message: 'この仕事場では出さない設定です。' };
       const token = store.getSecret(secret, p.id);
-      if (token) return { ...(await wrap(() => direct(token))), via: 'token', at: Date.now(), profileId: p.id } as DataResult<T>;
+      if (token) {
+        const r = await wrap(() => direct(token));
+        // トークンで読めなかったとき、Claude Code の仕事場なら、トークンを消せば Claude 経由に戻ることを添える
+        const fail = r as { ok: boolean; code?: string; message?: string };
+        if (!fail.ok && fail.code === 'auth' && p.claude === 'code') fail.message = `${fail.message || ''}設定の「Claudeを通さずに読む（トークン）」で${LABEL[kind].name}のトークンを消すと、この仕事場の Claude 経由で読むのに戻ります。`;
+        return { ...r, via: 'token', at: Date.now(), profileId: p.id } as DataResult<T>;
+      }
       if (p.claude === 'code') return claude.left(kind, { force: !!(opts && opts.force), profileId: p.id }) as Promise<DataResult<T>>;
       return { ok: false, code: 'not_configured', message: `設定の「この仕事場の左の欄」で${LABEL[kind].name}の${LABEL[kind].key}を入れると、ここに出ます。` };
     };

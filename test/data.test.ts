@@ -75,6 +75,13 @@ END:VCALENDAR`;
   // Chatwork：鍵が違う
   global.fetch = async () => new Response('{"errors":["Invalid API token"]}', { status: 401 });
   await assert.rejects(data.chatwork('bad'), (e: data.DataError) => e.code === 'auth');
+  // 保存する前の確かめ：鍵が違えば auth。読めればそのまま（Chatwork は /me、Notion は /users/me を1回だけ読む）
+  await assert.rejects(data.checkToken('notionToken', 'bad'), (e: data.DataError) => e.code === 'auth');
+  const seen: string[] = [];
+  global.fetch = async (input) => { seen.push(String(input)); return new Response('{"account_id":1,"object":"user"}', { status: 200 }); };
+  await data.checkToken('chatworkToken', 'ok');
+  await data.checkToken('notionToken', 'ok');
+  assert.deepStrictEqual(seen, ['https://api.chatwork.com/v2/me', 'https://api.notion.com/v1/users/me']);
 
   // Notion：ID の整形、送る条件、返事の読み取り
   assert.strictEqual(data.normalizeId('https://app.notion.com/p/3cea2d515076809184b0db42fe84a2ce?pvs=204'), '3cea2d51-5076-8091-84b0-db42fe84a2ce');

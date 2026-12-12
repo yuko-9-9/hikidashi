@@ -92,7 +92,7 @@ function Placeholder<T>({ pane, onSettings, label }: { pane: PaneState<T>; onSet
   const e = pane.error;
   if (!e) return pane.note ? <p className="note">{pane.note}</p> : null;
   const setup = e.code === 'not_configured' || e.code === 'setup';
-  const fixable = setup || e.code === 'not_logged_in' || e.code === 'no_connector';
+  const fixable = setup || e.code === 'not_logged_in' || e.code === 'no_connector' || e.code === 'auth';
   return (
     <>
       <p className={setup ? 'note' : 'note err'}>{e.message}</p>

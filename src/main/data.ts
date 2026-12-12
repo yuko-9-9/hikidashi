@@ -175,6 +175,12 @@ export async function chatworkMessages(token: string, roomId: number): Promise<P
 // ---------- Notion（連携トークン） ----------
 const NOTION = 'https://api.notion.com/v1';
 const NOTION_VERSION = '2026-03-11';
+
+// 入れたトークンで、そのサービスを読めるか1回だけ確かめる（保存する前に。読めなければ DataError）
+export async function checkToken(name: 'chatworkToken' | 'notionToken', token: string): Promise<void> {
+  if (name === 'chatworkToken') await json(`${CW}/me`, { headers: { 'X-ChatWorkToken': token, Accept: 'application/json' } }, 'Chatwork');
+  else await json('https://api.notion.com/v1/users/me', { headers: notionHeaders(token) }, 'Notion');
+}
 const notionHeaders = (token: string) => ({ Authorization: `Bearer ${token}`, 'Notion-Version': NOTION_VERSION, 'Content-Type': 'application/json' });
 
 export function normalizeId(input: unknown): string {

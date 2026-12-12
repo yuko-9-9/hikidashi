@@ -167,12 +167,14 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
     apply(await save({ profiles: [...settings.profiles, newWorkspace('personal', name)] }));
     setF((x) => ({ ...x, profileName: '' }));
   };
-  const saveSecret = async (name: SecretName) => {
-    const r = await desk().settings.setSecret(name, secret[name]);
+  const saveSecret = async (name: SecretName, clear = false) => {
+    if (!clear && !secret[name].trim()) return;
+    if (!clear) out(name)({ text: '読めるか確かめています…' });
+    const r = await desk().settings.setSecret(name, clear ? '' : secret[name]);
     if (!r.ok) { out(name)({ text: r.message, err: true }); return; }
     apply(r.value);
     setSecret((x) => ({ ...x, [name]: '' }));
-    out(name)({ text: r.value.secretsSet[name] ? '保存しました。' : '消しました。' });
+    out(name)({ text: r.value.secretsSet[name] ? '読めることを確かめて、保存しました。' : (code ? '消しました。この仕事場の Claude 経由で読むのに戻ります。' : '消しました。') });
     onLoadAll();
   };
   const addCalendar = async () => {
@@ -224,7 +226,8 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
         <input type="password" id={`sec-${name}`} autoComplete="off" value={secret[name]}
           placeholder={settings.secretsSet[name] ? '設定済み（変えるときだけ入れて保存）' : ''}
           onChange={(e) => setSecret((x) => ({ ...x, [name]: e.target.value }))} />
-        <button className="btn" type="button" onClick={() => saveSecret(name)}>保存</button>
+        <button className="btn" type="button" disabled={!secret[name].trim()} onClick={() => saveSecret(name)}>保存</button>
+        {settings.secretsSet[name] && <button className="btn" type="button" title={code ? '保存してあるトークンを消して、この仕事場の Claude 経由で読むのに戻します' : '保存してあるトークンを消します'} onClick={() => saveSecret(name, true)}>消す</button>}
       </div>
       <Result r={res[name]} />
     </div>
@@ -398,7 +401,7 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
           {code && hiddenTokens.length > 0 && (
             <details className="more">
               <summary>Claudeを通さずに読む（トークン）</summary>
-              <p className="help">ふだんはこの仕事場のClaudeが、claude.aiでつないだコネクタ経由で読みます（30分ごと。プランの利用枠を使います）。トークンを入れた欄だけは、Claudeを通さずにそのサービスから直接読みます（速く、利用枠も使いません）。空にして保存すると、Claude経由に戻ります。</p>
+              <p className="help">ふだんはこの仕事場のClaudeが、claude.aiでつないだコネクタ経由で読みます（30分ごと。プランの利用枠を使います）。トークンを入れた欄だけは、Claudeを通さずにそのサービスから直接読みます（速く、利用枠も使いません）。保存するときに、そのトークンで読めるかを1回確かめます。「消す」で、Claude経由に戻ります。</p>
               {hiddenTokens}
             </details>
           )}

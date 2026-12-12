@@ -14,6 +14,7 @@ import * as terms from './terms';
 import * as outside from './outside';
 import * as images from './images';
 import fs from 'node:fs';
+import os from 'node:os';
 
 // 「Claude Duet」のタブで最初に開くページ（自分で選んでいないとき）。Claude Duet はパソコンでは claude.ai で開く
 const DUET_HOME = 'https://claude.ai/';
@@ -70,7 +71,7 @@ function openInChrome(url: string): Promise<void> {
     execFile('open', ['-a', 'Google Chrome', url], (err) => { if (err) shell.openExternal(url); resolve(); });
   });
 }
-async function openApp(target: 'gcal' | 'slack' | 'notion', url: string): Promise<Ok> {
+async function openApp(target: 'gcal' | 'slack' | 'notion' | 'chatwork', url: string): Promise<Ok> {
   if (target === 'gcal') {
     await openInChrome(/^https:\/\/calendar\.google\.com\//.test(url) ? url : 'https://calendar.google.com/calendar/r/day');
     return { ok: true };
@@ -87,6 +88,17 @@ async function openApp(target: 'gcal' | 'slack' | 'notion', url: string): Promis
     const id = web ? data.normalizeId(web).replace(/-/g, '') : '';
     if (hasApp('notion://')) await shell.openExternal(id ? `notion://www.notion.so/${id}` : 'notion://www.notion.so/');
     else await shell.openExternal(web || 'https://www.notion.so/');
+    return { ok: true };
+  }
+  if (target === 'chatwork') {
+    // Chatwork のアプリ（アプリのフォルダにあれば）。無ければブラウザで Chatwork を開く
+    for (const where of ['/Applications', path.join(os.homedir(), 'Applications')]) {
+      for (const name of ['Chatwork.app', 'ChatWork.app']) {
+        const p = path.join(where, name);
+        if (fs.existsSync(p) && !(await shell.openPath(p))) return { ok: true };
+      }
+    }
+    await shell.openExternal('https://www.chatwork.com/');
     return { ok: true };
   }
   return { ok: false, message: '開けませんでした。' };

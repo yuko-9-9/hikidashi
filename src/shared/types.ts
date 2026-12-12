@@ -271,7 +271,7 @@ export interface InvokeMap {
   // 覗き見：左の欄の項目の中身を読む（読むだけ）
   'peek:get': { args: [req: PeekReq]; ret: Wrapped<PeekData> };
   // アプリで開く：gcal は Google Chrome で Googleカレンダー、slack・notion はそのアプリ（無ければブラウザ）
-  'open:app': { args: [target: 'gcal' | 'slack' | 'notion', url?: string]; ret: Ok };
+  'open:app': { args: [target: 'gcal' | 'slack' | 'notion' | 'chatwork', url?: string]; ret: Ok };
   'term:start': { args: [id: TermId, opts: TermStartOpts]; ret: Ok & { already?: boolean } };
   'term:kill': { args: [id: TermId]; ret: Ok };
   // 外のターミナル：入っているアプリの一覧と、いま使うアプリ（chosen。無ければ空）・そのアプリでフォルダを開く

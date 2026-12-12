@@ -302,6 +302,7 @@ export function Rail({ left, now, onSettings, onClose, folded, onFold, onPeek }:
         {cal.value ? <Calendar data={cal.value} now={now} onPeek={onPeek} /> : <Placeholder pane={cal} label="予定" onSettings={() => onSettings('cal')} />}
       </Section>}
       {shows('chatwork') && <Section sec="cw" title="Chatwork" {...fold('cw')} pane={cw}
+        open={{ label: 'Chatwork ↗', title: 'Chatwork のアプリを開きます（アプリが無ければブラウザで開きます。下の部屋は、押すとその場で中身が見られます）', go: () => desk().openApp('chatwork') }}
         badges={cw.value ? [{ text: `未読 ${cw.value.unreadTotal}` }, ...(mentions ? [{ text: `To ${mentions}`, strong: true, title: '自分あて（To）の未読' }] : []), ...(cw.value.tasks.length ? [{ text: `タスク ${cw.value.tasks.length}` }] : [])] : undefined}>
         {cw.value ? <Chatwork cw={cw.value} onPeek={onPeek} /> : (
           <>

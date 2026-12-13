@@ -517,7 +517,7 @@ export async function send(slotId: string, { text, mode = 'new', attachments }: 
     return { ok: false, message: (e as MuseProblem).userMessage || `Muse Code で会話を始められませんでした：${clip(msgOf(e), 200)}` };
   }
   if (!sl.log || !history.get(sl.log)) {
-    const meta = history.create('muse', { text: sl.imported ? sl.imported.title : prep0.display, sessionId: s.sessionId, root: sl.root, fromExternal: sl.imported ? `ms:${s.sessionId}` : '' });
+    const meta = history.create('muse', { text: sl.imported ? sl.imported.title : prep0.display, sessionId: s.sessionId, profileId: settings().activeProfile || '', root: sl.root, fromExternal: sl.imported ? `ms:${s.sessionId}` : '' });
     sl.log = meta.id;
     // Muse Code 側で話した会話の続きなら、それまでのやりとりも記録に写す
     if (sl.imported) { for (const e of sl.imported.entries) history.upsert(sl.log, e); sl.imported = null; }
@@ -926,7 +926,7 @@ export async function fork(fromSlot: string, toSlot: string, opts: { lastTurnId?
     if (end >= 0) entries = all.slice(0, end + 1); else partial = true;
   } else partial = true;
   const title = `${clip((srcLog && srcLog.title) || '会話', 60)}（分岐）`;
-  const meta = history.create('muse', { text: title, sessionId: sid, root: src.root || '' });
+  const meta = history.create('muse', { text: title, sessionId: sid, profileId: settings().activeProfile || '', root: src.root || '' });
   history.rename(meta.id, title);
   for (const e of entries) history.upsert(meta.id, e);
   dst.root = src.root || '';
@@ -957,6 +957,8 @@ export async function openConversation(slotId: string, id: string): Promise<Open
   }
   const log = history.get(id);
   if (!log || log.kind !== 'muse') return { ok: false, message: 'この会話は見つかりません。' };
+  // ほかの仕事場の会話は開かない（中身も出さない）
+  if (!history.belongsTo(log, settings().activeProfile || '')) return { ok: false, message: 'この会話はほかの仕事場のものなので、ここでは開けません。' };
   if (openElsewhere(sl, log.sessionId || '', log.id)) return { ok: false, message: 'この会話は、ほかのタブで開いています。' };
   if (!log.sessionId) { await dropSession(sl); sl.log = log.id; return { ok: true, log, readonly: true, note: 'この会話は続きから話せません（Muse Code の記録がありません）。' }; }
   // いま開いている会話をもう一度選んだときは、手放さずにそのまま使う（手放してすぐ開き直すと断られる）

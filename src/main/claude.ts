@@ -37,7 +37,7 @@ const logs = new Map<string, string>();        // profileId -> 会話の記録�
 const lastRate = new Map<string, Loose>();     // profileId -> 返事のときに届いた利用枠の情報（使用状況が取れないときの予備）
 const cwdOverride = new Map<string, string>(); // profileId -> 一覧から開いた会話の作業フォルダ（Claude Code の会話は、話したフォルダで続ける）
 const pendingImport = new Map<string, { title: string; entries: ConvEntry[] }>(); // profileId -> Claude Code の会話の続きを送ったら記録に写す中身
-const codeInfo = new Map<string, { title: string; cwd: string }>(); // sessionId -> 一覧に出した Claude Code の会話
+const codeInfo = new Map<string, { title: string; cwd: string }>(); // 仕事場の id:sessionId -> 一覧に出した Claude Code の会話（仕事場ごと）
 const pending = new Map<string, (allow: boolean) => void>(); // 許可待ち id -> 回答関数
 
 // Claude が確認なしで使ってよいもの（読むだけ・調べるだけ）。それ以外は画面で許可を聞く。
@@ -295,7 +295,7 @@ async function codeSessions(): Promise<ExternalList> {
     if (!x || !UUID_RE.test(sstr(x.sessionId)) || known.has(x.sessionId)) continue;
     const title = history.externalTitle(`cc:${x.sessionId}`) || clipTitle(x.customTitle || x.summary || x.firstPrompt);
     const cwd = sstr(x.cwd);
-    codeInfo.set(x.sessionId, { title, cwd });
+    codeInfo.set(`${profile.id}:${x.sessionId}`, { title, cwd });
     const updatedAt = new Date(snum(x.lastModified) || snum(x.createdAt) || Date.now()).toISOString();
     items.push({ id: `cc:${x.sessionId}`, kind: 'claude', source: 'claude-code', title, createdAt: updatedAt, updatedAt, sessionId: x.sessionId, profileId: profile.id, root: cwd });
   }
@@ -342,8 +342,8 @@ function liveOf(profile: Profile, sessionId: string): LiveSession | undefined {
 type CodeRead = { ok: false; message: string; entries?: undefined; info?: undefined } | { ok: true; message?: undefined; entries: ConvEntry[]; info: { title: string; cwd: string } };
 async function readCodeEntries(sessionId: string): Promise<CodeRead> {
   const profile = store.activeProfile();
-  let info = codeInfo.get(sessionId);
-  if (!info) { await codeSessions(); info = codeInfo.get(sessionId); }
+  let info = codeInfo.get(`${profile.id}:${sessionId}`);
+  if (!info) { await codeSessions(); info = codeInfo.get(`${profile.id}:${sessionId}`); }
   if (!info) return { ok: false, message: 'この会話は見つかりません（別のアカウントのものかもしれません）。' };
   const r = await runSessions(profile, ['messages', sessionId, ...(info.cwd ? [info.cwd] : [])]);
   if (!r.ok) return { ok: false, message: `この会話を読めませんでした：${r.message || ''}` };
@@ -400,11 +400,13 @@ async function openConversation(id: string): Promise<OpenResult> {
   const settings = store.get();
   const profile = store.activeProfile();
   const cwd = expandHome(settings.claudeDir || '~/しごと机');
+  // ほかの仕事場の会話は開かない（中身も出さない。会社の会話を個人の仕事場に出さないため）
+  if (!history.belongsTo(log, profile.id)) {
+    const other = settings.profiles.find((p) => p.id === history.ownerOf(log));
+    return { ok: false, message: `この会話は「${other ? other.name : 'ほか'}」の仕事場のものなので、ここでは開けません。右上でその仕事場に切り替えてから開いてください。` };
+  }
   let note = '';
-  if (log.profileId && log.profileId !== profile.id) {
-    const other = settings.profiles.find((p) => p.id === log.profileId);
-    note = `この会話は「${other ? other.name : '別のアカウント'}」で話したものです。続きを話すには、右上でそのアカウントに切り替えてから開き直してください。`;
-  } else if (!log.sessionId) {
+  if (!log.sessionId) {
     note = 'この会話は続きから話せません（Claudeの記録がありません）。';
   } else if (log.root && path.resolve(log.root) !== path.resolve(cwd) && !fs.existsSync(log.root)) {
     note = `この会話を話したフォルダ（${log.root}）が見つからないので、続きからは話せません。`;

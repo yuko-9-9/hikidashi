@@ -45,6 +45,7 @@
 ## 守ること
 
 - 左の欄の Chatwork・Notion は、選んでいる仕事場のトークンがあれば `src/main/data.ts` で直接、なければその仕事場の Claude（`code` のときだけ）で claude.ai のコネクタ経由で読む。予定は、全部の取り込み先をまとめてどの仕事場でも出す（`src/main/calendar.ts`）。Slack はコネクタ経由だけ。
+- 会話の一覧（`history:list`）は、いまの仕事場の会話だけ（`history.listFor`）。Claude の会話は話した仕事場（`profileId`。記録の無い古い会話は `default`＝会社）、Muse Code の会話は `profileId` があればその仕事場（古い会話はどこにでも出す）。ほかの仕事場の会話は `claude:open`・`muse:open` でも開かない（中身も出さない）。外の Claude Code の会話は、その仕事場の設定のフォルダから読む（`codeInfo` も仕事場ごと）。「ログイン」のタブは、ログインを始めた仕事場でだけ出す
 - Claude 欄に添える「今日の情報」の予定は、仕事場と同じ種類（会社／個人）の取り込み先の分だけ（会社の Claude に個人の予定を、個人の Claude に会社の予定を渡さない）。
 - コネクタ経由で Claude に使わせるのは読み取りツールだけ（`list_events`・`list_rooms`・`list_my_tasks`・`notion-query-data-sources`・`slack_search_public_and_private`・`slack_get_reactions`、設定画面では `notion-search`・`notion-fetch`、覗き見では `slack_read_thread`・`notion-fetch`）。入力はアプリが決めたものに差し替える（`leftCanonical`）。書き込みのツールと Bash などの組み込みツールは断る。この方針は変えない。
 - Slack の入力は4つだけ：今日（`on:<Macの日付>`）の、`keywords` が `<@自分のID>` の1つだけのもの（形を正規表現で確かめる）と、`channel_types: im,mpim` のもの、アクティビティの `is:thread with:<@自分のID> on:<今日>`（スレッドの返信）と `from:<@自分のID> has:reaction after:<2日前>`（昨日・今日の自分の投稿で、リアクションが付いたもの。5件まで）。どの入力でも自分の ID は同じものだけ（違う ID が混ざったら断る）。`slack_get_reactions` は、形の合う `channel_id`・`message_ts` だけ、1回の読み込みで10回まで。自分の ID はツールの説明にあるものを Claude が入れ、答えの `me` が探すときに使った ID と違えば使わない。自分で付けたリアクションは数えない。自分が書いたものは出さない。リンクは `https://<ワークスペース>.slack.com/archives/…` だけ開く。

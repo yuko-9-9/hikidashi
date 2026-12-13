@@ -344,7 +344,8 @@ function registerIpc(): void {
   handle('claude:authStatus', (profileId) => claude.authStatus(String(profileId || '')));
 
   // 会話の記録（一覧・名前の変更・削除）
-  handle('history:list', (kind) => history.list(kind === 'muse' ? 'muse' : 'claude'));
+  // 会話の一覧は、いまの仕事場の会話だけ（会社の会話を個人の仕事場に出さない）
+  handle('history:list', (kind) => history.listFor(kind === 'muse' ? 'muse' : 'claude', store.activeProfile().id));
   handle('history:rename', (id, title) => history.rename(String(id || ''), title));
   handle('history:remove', (id) => history.remove(String(id || '')));
   // しごと机の外で話した会話（Claude Code の Codeタブ・ターミナル／Muse Code の端末など）

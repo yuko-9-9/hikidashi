@@ -160,6 +160,18 @@ export function list(kind?: ConvKind): ConvMeta[] {
     .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
     .map((m) => ({ ...m }));
 }
+// その仕事場の会話だけ（会社の会話を個人の仕事場に出さないため）。
+// Claude は話した仕事場で決める（仕事場の記録が無い古い会話は、最初の仕事場＝会社のもの）。Muse Code は仕事場の記録が無い古い会話なら、どの仕事場にも出す（Muse Code は個人の仕事場だけで使うため）
+export function ownerOf(m: Pick<ConvMeta, 'kind' | 'profileId'>): string {
+  return m.profileId || (m.kind === 'claude' ? 'default' : '');
+}
+export function belongsTo(m: Pick<ConvMeta, 'kind' | 'profileId'>, profileId: string): boolean {
+  const o = ownerOf(m);
+  return !o || o === profileId;
+}
+export function listFor(kind: ConvKind, profileId: string): ConvMeta[] {
+  return list(kind).filter((m) => belongsTo(m, profileId));
+}
 export function get(id: string): ConvLog | null {
   const log = load(String(id));
   return log ? { ...log, entries: log.entries.map((e) => ({ ...e })) } : null;

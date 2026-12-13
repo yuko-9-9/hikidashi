@@ -31,6 +31,19 @@ try {
   assert.deepStrictEqual(history.list('claude').map((m) => m.title), ['一つ目の会話']);
   assert.deepStrictEqual(history.list('muse').map((m) => m.title), ['Museの会話']);
 
+  // 仕事場ごとの一覧：会社の会話は個人の仕事場に出さない（記録の無い古い Claude の会話は会社＝default のもの。Muse Code の古い会話はどこにでも出す）
+  const cw = history.create('claude', { text: '会社の会話', profileId: 'default' });
+  const cp = history.create('claude', { text: '個人の会話', profileId: 'pme' });
+  const cold = history.create('claude', { text: '古い会話' });
+  const mold = history.create('muse', { text: 'Museの古い会話' });
+  const mp = history.create('muse', { text: 'Museの個人の会話', profileId: 'pme' });
+  const ids = (k: 'claude' | 'muse', p: string) => history.listFor(k, p).map((m) => m.id);
+  assert.ok(ids('claude', 'pme').includes(cp.id) && !ids('claude', 'pme').includes(cw.id) && !ids('claude', 'pme').includes(cold.id));
+  assert.ok(ids('claude', 'default').includes(cw.id) && ids('claude', 'default').includes(cold.id) && !ids('claude', 'default').includes(cp.id));
+  assert.ok(ids('muse', 'pme').includes(mold.id) && ids('muse', 'pme').includes(mp.id) && !ids('muse', 'other').includes(mp.id));
+  assert.strictEqual(history.belongsTo({ kind: 'claude', profileId: '' }, 'pme'), false);
+  for (const m of [cw, cp, cold, mold, mp]) history.remove(m.id);
+
   // 中身の入れ替え（外で続いた会話を Claude Code の記録に合わせる）：入れ替えて、余計な項目は落とす
   const rp = history.create('claude', { text: '入れ替え' });
   history.append(rp.id, { role: 'user', text: '古い' });

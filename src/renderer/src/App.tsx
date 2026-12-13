@@ -172,6 +172,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
   const [drop, setDrop] = useState<{ t: TabKey; after: boolean } | null>(null);
   const endDrag = () => { setDragTab(null); setDrop(null); };
   const [loginShown, setLoginShown] = useState(false);
+  const [loginFor, setLoginFor] = useState('');   // ログインの端末を開いた仕事場（ほかの仕事場ではタブを出さない）
   const [loginHint, setLoginHint] = useState('');
   const [drawer, setDrawer] = useState(false);
   const [drawerFocus, setDrawerFocus] = useState('');
@@ -347,6 +348,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
   const openLogin = async (p: Profile) => {
     if (loginRef.current?.isRunning()) { await loginRef.current.kill(); await new Promise((r) => setTimeout(r, 300)); }
     setLoginShown(true);
+    setLoginFor(p.id);
     setLoginHint(`「${p.name}」でログインします。ブラウザが開いたら、出ているアカウントが「${p.name}」で使いたいアカウントか確かめてから「許可」を押します（別のアカウントが出ているときは、ブラウザでそのアカウントに切り替えてから）。端末にログインできた旨が出たら「閉じる」。設定の「Claudeのアカウント」に、ログインしているアカウントが出ます。`);
     setDrawer(false);
     selectTab('login');
@@ -476,7 +478,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
                   </span>
                 );
               })}
-              <button className="tab" role="tab" id="tab-login" aria-selected={tab === 'login'} aria-controls="p-login" type="button" hidden={!loginShown} onClick={() => selectTab('login')}>ログイン</button>
+              <button className="tab" role="tab" id="tab-login" aria-selected={tab === 'login'} aria-controls="p-login" type="button" hidden={!loginShown || loginFor !== settings.activeProfile} onClick={() => selectTab('login')}>ログイン</button>
             </div>
             <ClaudePanel ref={claudeRef} active={tab === 'claude' && chatOn} settings={settings} contextText={() => contextFrom(left, kind)}
               onShareCtx={async (on) => applyAndKeep(await save({ shareCtx: on }))}

@@ -6,6 +6,7 @@ import { AcctChip } from '../lib/account';
 import { autosize, desk, toolLabel } from '../lib/format';
 import { Markdown } from '../lib/Markdown';
 import { HistoryPanel } from './HistoryPanel';
+import { FindBar, useFindKey } from './FindBar';
 import { ConvTitle } from './ConvTitle';
 
 type Tail = { cls: 'err' | 'status'; text: string };
@@ -127,6 +128,10 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, onOpenWeb
   busyRef.current = busy;
   // いちばん下を見ているときだけ、増えた分に合わせて下まで送る（上を読んでいるときに、読み直しで飛ばないように）
   const stick = useRef(true);
+  // 会話の中を探す（⌘F・上の「探す」）
+  const [findOpen, setFindOpen] = useState(false);
+  useFindKey(chatRef, () => setFindOpen(true));
+  useEffect(() => { if (!active) setFindOpen(false); }, [active]);
 
   useLayoutEffect(() => { const c = chatRef.current; if (c && stick.current) c.scrollTop = c.scrollHeight; }, [st.items]);
 
@@ -273,6 +278,9 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, onOpenWeb
         <button className="btn small" type="button" aria-expanded={histOpen} aria-controls="claude-hist" onClick={() => setHistOpen((o) => !o)}>会話の一覧</button>
         <ConvTitle domId="claude-title" convId={hist.current} title={hist.title} onRenamed={(title) => setHist((h) => ({ ...h, title }))} />
         <span className="spacer" />
+        {findOpen
+          ? <FindBar root={chatRef} onClose={() => { setFindOpen(false); askRef.current?.focus(); }} />
+          : <button className="btn small" type="button" title="この会話の中を探します（⌘F）" onClick={() => setFindOpen(true)}>探す</button>}
         <AcctChip id="claude-acct" text={(k, p) => `${k}のClaude${p && p.name !== k ? `（${p.name}）` : ''}`} />
       </div>
       <div className="chat" id="chat" ref={chatRef}

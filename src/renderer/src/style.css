@@ -25,6 +25,8 @@
   --me-ink: #1C232B;
   /* Muse Code：いま返事を書いている会話（一覧の背景と、タブの点）。うすいマスタード色 */
   --run: #A9831B; --run-soft: #F1E6C2;
+  /* 会話の中を探したとき：見つかった文字と、いまの1つ */
+  --find-hit: #F6E58D; --find-cur: #F3A93C;
   /* プルダウンの右の「⌄」 */
   --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%236B7480' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --font: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", system-ui, sans-serif;
@@ -42,6 +44,7 @@
     --on-strong: #10141A;
     --line-bg: #0F1317; --me-bubble: #3E5A78; --me-ink: #F1F5F9;
     --run: #D6B04A; --run-soft: #2F2A18;
+    --find-hit: rgba(246, 229, 141, .32); --find-cur: #E9A23B;
     --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23A3ADB8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   }
 }
@@ -398,6 +401,16 @@ header.top { box-shadow: inset 0 4px 0 var(--acct); }
 .drawer details.more[open] summary { margin-bottom: 8px; }
 .drawer .lbl { width: 10.5em; }
 .hist-src { font-size: 10px; font-weight: 700; margin-left: 6px; color: var(--accent); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; }
+.hist-filter { padding: 8px 12px; }
+.hist-filter input { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; background: var(--bg); font-size: 13px; }
+/* 会話の中を探す（⌘F） */
+.find-bar { display: flex; align-items: center; gap: 4px; flex: none; }
+.find-bar input { width: 15em; border: 1px solid var(--line); border-radius: 8px; padding: 3px 9px; background: var(--bg); font-size: 13px; }
+.find-bar input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.find-bar .find-n { min-width: 6.5em; font-size: 12px; color: var(--muted); text-align: right; padding-right: 4px; white-space: nowrap; }
+.find-bar .btn { padding-left: 8px; padding-right: 8px; }
+::highlight(find-hit) { background-color: var(--find-hit); color: inherit; }
+::highlight(find-cur) { background-color: var(--find-cur); color: #1C232B; }
 .hist-live { display: block; margin-top: 2px; font-size: 11px; font-weight: 700; color: color-mix(in srgb, var(--run) 75%, var(--ink)); }
 .hist-loading { font-size: 12px; }
 

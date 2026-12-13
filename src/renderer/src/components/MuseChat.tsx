@@ -8,6 +8,7 @@ import type { AnswerLine } from '../../../shared/muse-text';
 import { autosize, desk, DOW, hm } from '../lib/format';
 import { Markdown } from '../lib/Markdown';
 import { ConvTitle } from './ConvTitle';
+import { FindBar, useFindKey } from './FindBar';
 
 type Row =
   | { k: 'date'; key: number; text: string }
@@ -456,7 +457,13 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
   // 送れないとき：表示だけの会話・開いている途中（開き終わる前に送ると、別の会話が始まってしまう）
   const locked = hist.readonly || !!opening;
 
-  useLayoutEffect(() => { const c = chatRef.current; if (c && visible) c.scrollTop = c.scrollHeight; }, [st.rows, typing, visible]);
+  // いちばん下を見ているときだけ、増えた分に合わせて下まで送る（上を読んでいる・探しているときに飛ばないように）
+  const stick = useRef(true);
+  useLayoutEffect(() => { const c = chatRef.current; if (c && visible && stick.current) c.scrollTop = c.scrollHeight; }, [st.rows, typing, visible]);
+  // 会話の中を探す（⌘F・見出しの「探す」）
+  const [findOpen, setFindOpen] = useState(false);
+  useFindKey(chatRef, () => setFindOpen(true));
+  useEffect(() => { if (!visible) setFindOpen(false); }, [visible]);
   // タブの見出しと一覧の色付けのため、様子が変わったら知らせる
   useEffect(() => {
     onState(slot, { title: shownTitle, logId: hist.current || (opening ? opening.id : ''), sessionId: hist.sessionId, busy, waiting, readonly: hist.readonly, empty });
@@ -522,6 +529,7 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
     const q = (override ?? text).trim();
     const sendAtts = override == null ? atts : [];
     if ((!q && !sendAtts.length) || locked) return;
+    stick.current = true;
     const wasBusy = busyRef.current;
     let mode: MuseSendMode = how || (wasBusy ? 'steer' : 'new');
     const fromEdit = override == null ? editKey : null;
@@ -618,6 +626,7 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
   const failed = (what: string) => (e: unknown): OpenResult => ({ ok: false, message: `${what}：${String((e as Error)?.message || e)}` });
   const open = async (id: string, title = ''): Promise<string | null> => {
     if (busyRef.current) return 'このタブは返事の途中なので開けません。';
+    stick.current = true;
     setOpening({ id, title });
     const r = await desk().muse.open(slot, id).catch(failed('この会話は開けませんでした'));
     setOpening(null);
@@ -775,8 +784,12 @@ export function MuseChat({ ref, slot, visible, conn, settings, onPrefs, onState,
         <ConvTitle domId={`muse-title-${slot}`} convId={hist.current} title={shownTitle} onRenamed={(title) => setHist((h) => ({ ...h, title }))} />
         <span className="state">{shownState}</span>
         {canFork && <button className="btn small" type="button" title="この会話（返事が終わっているところまで）を新しいタブに分岐します。元の会話はそのまま。発言ごとの「ここで分岐」「ここから書き直す」でも分岐できます" onClick={() => onFork(slot, forkTitle, {})}>分岐</button>}
+        {findOpen
+          ? <FindBar root={chatRef} onClose={() => { setFindOpen(false); askRef.current?.focus(); }} />
+          : <button className="btn small" type="button" title="この会話の中を探します（⌘F）" onClick={() => setFindOpen(true)}>探す</button>}
       </div>
-      <div className="chat line-chat" aria-live="polite" ref={chatRef}>
+      <div className="chat line-chat" aria-live="polite" ref={chatRef}
+        onScroll={(e) => { const c = e.currentTarget; stick.current = c.scrollHeight - c.scrollTop - c.clientHeight < 80; }}>
         {opening && !st.rows.length && (
           <div className="empty-chat opening" role="status">
             <div className="bubble dots" aria-hidden="true"><i /><i /><i /></div>

@@ -29,6 +29,7 @@
 | `src/main/terms.ts` | Muse Code へのログイン用（`muse`）・Claude のログイン用の端末と、「ターミナル」のタブのシェル（`shell:<仕事場のid>`。node-pty） |
 | `src/main/outside.ts` | 外のターミナル（Warp・Ghostty・iTerm2・Mac のターミナル）でフォルダを開く。Warp は `warp://action/new_window?path=`、ほかは `open -a` |
 | `src/main/appinfo.ts` | しごと机そのものの情報（今のコミット・足りない部品）、コードの変更の見張り（「開き直して最新にする」のお知らせ）、開き直す前の組み立て（`build`）、デスクトップのアイコンから開いたときの PATH |
+| `src/renderer/src/components/FindBar.tsx` | 会話の中を探す欄（⌘F）。会話の中の、画面に出ている文字から探し、CSS の Highlight（`::highlight(find-hit)`・`find-cur`）で色を付ける（画面の中身は書き換えない）。色は文書に1つしか付けられないので、開いている欄は1つだけ。会話が増えたら MutationObserver で数え直す。Muse Code（MuseChat）と Claude 欄で使う。会話の一覧の「名前で絞り込む」は HistoryPanel の中 |
 | `src/main/livesessions.ts` | いま動いている Claude Code の会話を調べる係。Claude Code が動いているあいだ書く「設定のフォルダ（`CLAUDE_CONFIG_DIR` か `~/.claude`）/sessions/<プロセスの番号>.json」（`sessionId`・`status`＝busy／shell／waiting／idle・`entrypoint`）を読むだけ。プロセスが終わっているもの・SDK から動かしたもの（entrypoint が `sdk-` で始まる。しごと机の Claude 欄など）は数えない。出典：Claude Code 2.1.322 の本体の中の `registerSession`・`updateSessionActivity`（2026-12-13 確認。公開の説明は無い） |
 | `src/main/claude-sessions.ts` | Claude Code の会話の記録（Codeタブ・ターミナルで話したもの）を Agent SDK の `listSessions`・`getSessionMessages` で読む係。アカウントの `CLAUDE_CONFIG_DIR` を付けて、毎回べつのプロセス（`ELECTRON_RUN_AS_NODE`）で動かす（SDK が設定の場所を覚えてしまうため）。組み立てると `out/main/claude-sessions.js` になる（組み立て前の試験では tsx で動かす）。読むだけ |
 | `src/main/history.ts` | 会話の記録（Claude 欄と Muse Code）。userData/conversations に会話ごとの JSON と index.json。続きに使う session id も持つ |

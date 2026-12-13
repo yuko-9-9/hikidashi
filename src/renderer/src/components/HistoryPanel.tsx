@@ -209,7 +209,11 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
     setBulkConfirm(false);
     setPicked((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   };
-  const choosable = items.filter((m) => !runNoteOf(m));
+  // 名前（と、外の会話のフォルダ）で絞り込む
+  const [filter, setFilter] = useState('');
+  const f = filter.trim().toLowerCase();
+  const shown = f ? items.filter((m) => `${m.title}\n${m.root || ''}`.toLowerCase().includes(f)) : items;
+  const choosable = shown.filter((m) => !runNoteOf(m));
   const pickedExt = items.some((m) => picked.has(m.id) && m.source);
   // 選んだ会話を消す（外の会話は一覧から外す）
   const removePicked = async () => {
@@ -256,8 +260,12 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
           <p className="hist-help">{HELP[kind]}</p>
         </>
       )}
+      <div className="hist-filter">
+        <input type="search" placeholder="名前で絞り込む" aria-label="会話を名前で絞り込む" value={filter}
+          onChange={(e) => setFilter(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape' && filter) { e.stopPropagation(); setFilter(''); } }} />
+      </div>
       <ul className="hist-list">
-        {onOpenWeb && !selecting && (
+        {onOpenWeb && !selecting && !f && (
           <li className="hist-item hist-web">
             <button type="button" className="hist-open" onClick={onOpenWeb}>
               <span className="hist-title">claude.aiのチャット</span>
@@ -269,7 +277,8 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
         {loading && <li className="note hist-loading">{kind === 'claude' ? 'Claude Code（Codeタブ・ターミナル）の会話も読み込んでいます…' : 'Muse Code（端末など）の会話も読み込んでいます…'}</li>}
         {error && <li className="note">{error}</li>}
         {!items.length && !loading && <li className="note">まだ会話がありません。送ると、ここに残ります。</li>}
-        {items.map((m) => (
+        {!!items.length && f && !shown.length && <li className="note">{`「${filter.trim()}」が名前に入っている会話はありません。`}</li>}
+        {shown.map((m) => (
           <Item key={m.id} kind={kind} m={m} current={current} isOpen={opened.has(m.id)} runNote={runNoteOf(m)}
             selecting={selecting} selected={picked.has(m.id)} onToggle={toggle}
             onPick={pick} onChanged={() => refresh(!docked || !!active)} onRemoved={removed} onRenamed={onRenamed} />

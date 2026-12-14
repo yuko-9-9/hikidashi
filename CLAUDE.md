@@ -113,7 +113,7 @@
 
 ## Cowork で作業するときの注意
 
-- Cowork のコマンドは、Mac とは別の Linux の仮想マシンの中で動く（このフォルダは `$HOME/mnt/shigoto-tsukue` に見える）。
+- Cowork のコマンドは、Mac とは別の Linux の仮想マシンの中で動く（このフォルダは `$HOME/mnt/hikidashi` に見える。2026-12-14 にフォルダの名前を shigoto-tsukue から hikidashi に変えた）。
 - `npm install`・`npm ci`・`npm rebuild`・`npm run rebuild-pty` を Cowork から実行しない。node_modules には Mac 用の Electron・node-pty・Agent SDK の本体が入っていて、仮想マシンから入れ直すと Linux 用に置き換わり、アプリが起動しなくなる。部品の追加や更新は、Mac のターミナルか Codeタブで行う。
 - Cowork から部品を足すときは、package.json と package-lock.json だけを直し、node_modules への導入はユーザーが Mac で `npm install` する。仮想マシンの npm は古く、`npm install --package-lock-only` を使うと lock の `libc` 欄が消えるので、lock は足す部分だけを手で書き足す。
 - `npm start` は Cowork からはできない。型・試験・組み立てまで確かめ（Mac の node_modules は仮想マシンでは動かないので、作業用のコピーで確かめる）、起動しての確認はユーザーに頼むか Codeタブで行う。

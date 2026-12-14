@@ -12,7 +12,7 @@ Claude は、この Mac でログインした Claude アカウントで動きま
 ## はじめかた
 
 ```bash
-cd shigoto-tsukue
+cd hikidashi
 npm install
 npm start
 ```

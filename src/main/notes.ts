@@ -1,6 +1,6 @@
 // Mac の「メモ」アプリ（Apple Notes）。osascript の JavaScript（JXA）で、一覧・中身を読み、新しいメモを作り、メモで開く。
 // 台本は決まったものだけ。メモの中身や ID は台本に埋め込まず、引数（argv）で渡す（文字の混ぜ込みで台本が変わらないように）。
-// 初めて使うとき、macOS が「“しごと机”が“メモ”を操作しようとしています」と聞く（.app の Info.plist に NSAppleEventsUsageDescription が要る）。
+// 初めて使うとき、macOS が「“Hikidashi”が“メモ”を操作しようとしています」と聞く（.app の Info.plist に NSAppleEventsUsageDescription が要る）。
 import { execFile } from 'node:child_process';
 import type { MemoItem, MemoList, MemoNote, Ok, Wrapped } from '../shared/types';
 
@@ -55,7 +55,7 @@ let asked = false; // 初めての問い合わせは、許可の確認に答え�
 function problemOf(stderr: string, err: Error | null): string {
   const s = `${stderr} ${err ? err.message : ''}`;
   if (/-1743|not allowed|許可されていません|Not authorized/i.test(s)) {
-    return '「メモ」を操作する許可がありません。システム設定 →「プライバシーとセキュリティ」→「オートメーション」で、しごと机の「メモ」をオンにしてください（デスクトップのアイコンから開いているときは、先にターミナルで npm run app を一度実行してください）。';
+    return '「メモ」を操作する許可がありません。システム設定 →「プライバシーとセキュリティ」→「オートメーション」で、Hikidashi の「メモ」をオンにしてください（デスクトップのアイコンから開いているときは、先にターミナルで npm run app を一度実行してください）。';
   }
   if (/-1712|timed out|タイムアウト/i.test(s) || (err && (err as { killed?: boolean }).killed)) return '「メモ」から返事がありませんでした。許可の確認が出ていたら「OK」を押して、もう一度開いてください。';
   if (/-1728|Can't get|取り出せません/i.test(s)) return 'そのメモは見つかりませんでした（消されたか、移されたかもしれません）。';

@@ -12,7 +12,7 @@ const C = 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff';
 const put = (pid: number, o: object) => fs.writeFileSync(path.join(dir, `${pid}.json`), JSON.stringify({ pid, ...o }));
 put(101, { sessionId: A, status: 'busy', entrypoint: 'claude-desktop', bridgeSessionId: 'cse_01AbCdEfGh' });
 put(102, { sessionId: B, status: 'waiting', entrypoint: 'cli' });
-put(103, { sessionId: C, status: 'busy', entrypoint: 'sdk-ts' });        // しごと机など SDK から：数えない
+put(103, { sessionId: C, status: 'busy', entrypoint: 'sdk-ts' });        // Hikidashi など SDK から：数えない
 put(104, { sessionId: A, status: 'idle', entrypoint: 'cli' });           // 同じ会話は、いちばん動いている方
 put(105, { sessionId: 'abc', status: 'busy', entrypoint: 'cli' });       // 会話の番号が変：数えない
 put(106, { sessionId: C, status: 'busy', entrypoint: 'cli' });           // プロセスが終わっている：数えない
@@ -36,7 +36,7 @@ assert.strictEqual(remoteUrl(undefined), '');
 // 呼び名
 assert.strictEqual(whereOf('claude-desktop-3p'), 'Claude のアプリ');
 assert.strictEqual(whereOf('claude-vscode'), 'VS Code');
-assert.strictEqual(whereOf(undefined), 'しごと机の外');
+assert.strictEqual(whereOf(undefined), 'Hikidashi の外');
 fs.rmSync(dir, { recursive: true, force: true });
 
 console.log('ok: 動いている会話の読み方の試験に通りました');

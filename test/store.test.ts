@@ -6,7 +6,7 @@ import path from 'node:path';
 import * as store from '../src/main/store';
 import type { Profile } from '../src/shared/types';
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shigoto-store-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hikidashi-store-'));
 const fakeSafe = { isEncryptionAvailable: () => true, encryptString: (s) => Buffer.from(s), decryptString: (b) => b.toString() };
 const SRC = '3cea2d51-5076-8091-84b0-db42fe84a2ce';
 try {
@@ -56,7 +56,7 @@ try {
 
   // ---------- 仕事場 ----------
   // 前の版の設定（仕事場の中身なし・鍵は全アカウント共通）を読むと、種類に合わせた中身にし、鍵はいつもの仕事場と予定の取り込み先に移す
-  const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'shigoto-store2-'));
+  const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'hikidashi-store2-'));
   try {
     const enc = (v: string) => Buffer.from(v).toString('base64');
     fs.writeFileSync(path.join(tmp2, 'settings.json'), JSON.stringify({

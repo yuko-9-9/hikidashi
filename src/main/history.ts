@@ -18,7 +18,7 @@ const dirty = new Set<string>();
 let timer: NodeJS.Timeout | null = null;
 
 const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-// しごと机の外で話した会話（Claude Code は cc:、Muse Code は ms:）。名前を変えても元の記録は書き換えず、ここ（titles.json）にだけ持つ
+// Hikidashi の外で話した会話（Claude Code は cc:、Muse Code は ms:）。名前を変えても元の記録は書き換えず、ここ（titles.json）にだけ持つ
 const EXT_RE = /^(cc|ms):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_TITLES = 1000;
 let titles: Record<string, string> = {};
@@ -68,7 +68,7 @@ export function unhideAll(kind: ConvKind): Ok & { count: number } {
   return writeHidden() ? { ok: true, count: back.length } : { ok: false, count: 0, message: '戻せませんでした。' };
 }
 
-// 外の会話に、しごと机で付けた名前（無ければ空）
+// 外の会話に、Hikidashi で付けた名前（無ければ空）
 export function externalTitle(id: string): string { return titles[String(id)] || ''; }
 
 function fileOf(id: string): string {
@@ -103,7 +103,7 @@ function clean(e: any): ConvEntry {
   return out as unknown as ConvEntry;
 }
 
-// fromExternal：外の会話（cc:・ms:）の続きを送って記録に写すとき。しごと机で付けた名前があれば、それを引き継ぐ
+// fromExternal：外の会話（cc:・ms:）の続きを送って記録に写すとき。Hikidashi で付けた名前があれば、それを引き継ぐ
 export function create(kind: ConvKind, { text = '', sessionId = '', profileId = '', root = '', fromExternal = '' }: { text?: string; sessionId?: string; profileId?: string; root?: string; fromExternal?: string } = {}): ConvMeta {
   if (!KINDS.includes(kind)) throw new Error('不明な会話の種類です');
   const t = now();
@@ -151,7 +151,7 @@ export const upsert = (id: string, entry: Partial<ConvEntry>): boolean => change
   const i = e.id ? log.entries.findIndex((x) => x.id === e.id) : -1;
   if (i >= 0) log.entries[i] = e; else log.entries.push(e);
 });
-// 中身を入れ替える（しごと机の外で続いた会話を、Claude Code の記録に合わせるとき）
+// 中身を入れ替える（Hikidashi の外で続いた会話を、Claude Code の記録に合わせるとき）
 export const replaceEntries = (id: string, entries: Partial<ConvEntry>[]): boolean => change(id, (log) => { log.entries = entries.map(clean); });
 export const setSession = (id: string, sessionId: string): boolean => change(id, (_log, meta) => { meta.sessionId = str(sessionId, 200); });
 
@@ -194,7 +194,7 @@ export function rename(id: string, title: string): RenameResult {
   touch(id);
   return { ok: true, title: t };
 }
-// 会話を消す。しごと机の外の会話（cc:・ms:）は、一覧から外すだけ（元の記録はそのまま。「戻す」で一覧に戻せる）
+// 会話を消す。Hikidashi の外の会話（cc:・ms:）は、一覧から外すだけ（元の記録はそのまま。「戻す」で一覧に戻せる）
 export function remove(id: string): Ok {
   if (EXT_RE.test(String(id))) return hide(String(id));
   const i = index.findIndex((m) => m.id === id);

@@ -19,7 +19,7 @@ interface TabInfo extends ChatState { id: string; initial?: { open?: string; tex
 let tabSeq = 0;
 const newTabId = () => `m${Date.now().toString(36)}${(tabSeq += 1)}`;
 const blankTab = (id: string, initial?: TabInfo['initial']): TabInfo => ({ id, title: '', logId: '', sessionId: '', busy: false, waiting: false, readonly: false, empty: !initial, initial });
-// 一覧の会話と、タブの会話が同じか（しごと机の記録の id、または Muse Code の会話の id で見る）
+// 一覧の会話と、タブの会話が同じか（Hikidashi の記録の id、または Muse Code の会話の id で見る）
 const sameConv = (t: TabInfo, id: string, sessionId = '') => {
   const sid = sessionId || (id.startsWith('ms:') ? id.slice(3) : '');
   return (!!id && t.logId === id) || (!!sid && t.sessionId === sid);
@@ -256,7 +256,7 @@ export function MusePanel({ ref, active, settings, onPrefs }: {
     focusChat();
   };
 
-  // 一覧で印を付ける会話（しごと机の記録の id と、外の会話の id「ms:<id>」の両方で）
+  // 一覧で印を付ける会話（Hikidashi の記録の id と、外の会話の id「ms:<id>」の両方で）
   const idsOf = (t: TabInfo) => [t.logId, t.sessionId ? `ms:${t.sessionId}` : ''].filter(Boolean);
   const running = tabs.filter((t) => t.busy).flatMap(idsOf);
   const openIds = tabs.flatMap(idsOf);

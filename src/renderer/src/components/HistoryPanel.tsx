@@ -1,8 +1,8 @@
 // 会話の一覧（Claude と Muse Code で共通）。新しい順に並べ、選ぶと開いて続きから話せる。
-// しごと机の外で話した会話（Claude Code・Muse Code の端末など）も出す。外の会話の「削除」は、一覧から外すだけ（元の記録は消さない。「戻す」で一覧に戻る）。
-// 名前もしごと机の中だけで変えられる（元の記録はそのまま）。「選んで削除」で、いくつかまとめて消せる。
+// Hikidashi の外で話した会話（Claude Code・Muse Code の端末など）も出す。外の会話の「削除」は、一覧から外すだけ（元の記録は消さない。「戻す」で一覧に戻る）。
+// 名前も Hikidashi の中だけで変えられる（元の記録はそのまま）。「選んで削除」で、いくつかまとめて消せる。
 // Claude では上に重ねて出し、Muse Code では左にずっと出しておく（docked）。docked のときは、タブで開いている会話に印を付ける。
-// いま動いている会話（しごと机の中で返事を書いているもの・Claude のアプリやターミナルで動いているもの）は、うすいマスタード色にする。
+// いま動いている会話（Hikidashi の中で返事を書いているもの・Claude のアプリやターミナルで動いているもの）は、うすいマスタード色にする。
 import { useEffect, useRef, useState } from 'react';
 import type { ConvKind, ConvMeta } from '../../../shared/types';
 import { useAccount } from '../lib/account';
@@ -29,11 +29,11 @@ interface Props {
   onOpenWeb?(): void;   // claude.ai のチャットの一覧を、claude.ai のタブで開く
   // ---- 左にずっと出しておくとき（Muse Code） ----
   docked?: boolean;
-  active?: boolean;     // その欄を見ているか（見ているときだけ、しごと机の外の会話も読む）
+  active?: boolean;     // その欄を見ているか（見ているときだけ、Hikidashi の外の会話も読む）
   stamp?: number;       // 変わったら読み直す（新しい会話ができた・名前が変わった・返事が終わった）
   openIds?: string[];   // タブで開いている会話
   running?: string[];   // いま返事を書いている会話（うすいマスタード色にする）
-  // ---- Claude：しごと机の外で動いている会話 ----
+  // ---- Claude：Hikidashi の外で動いている会話 ----
   live?: Record<string, string>;   // Claude Code の会話の id（sessionId）→「Claude のアプリで動いています」など
   liveGuess?: boolean;             // 外で動いているかを調べられなかった：1〜2分以内に書き込みがあった外の会話を「動いているかも」にする
   onNew?(): void;       // 「＋ 新しい会話」
@@ -101,10 +101,10 @@ function Item({ kind, m, current, isOpen, runNote, selecting, selected, onPick, 
       </button>
       {!selecting && (
         <div className="hist-acts">
-          <button className="btn small" type="button" title={m.source ? '名前を変える（しごと机の中だけ。元の記録はそのまま）' : '名前を変える'} onClick={() => { done.current = false; setRenaming(true); }}>名前</button>
+          <button className="btn small" type="button" title={m.source ? '名前を変える（Hikidashi の中だけ。元の記録はそのまま）' : '名前を変える'} onClick={() => { done.current = false; setRenaming(true); }}>名前</button>
           {!isRunning && (
             <button className={`btn small${confirm ? ' confirm' : ''}`} type="button"
-              title={m.source ? `しごと机の一覧から外します（${EXT_NAME[kind]}側の記録は残ります。一覧のいちばん下の「戻す」で戻せます）` : 'この会話の記録を消します'}
+              title={m.source ? `Hikidashi の一覧から外します（${EXT_NAME[kind]}側の記録は残ります。一覧のいちばん下の「戻す」で戻せます）` : 'この会話の記録を消します'}
               onClick={async () => {
                 if (!confirm) { setConfirm(true); return; }
                 await desk().history.remove(m.id);
@@ -126,7 +126,7 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
   const seq = useRef(0);
   const openRef = useRef(open || !!docked);
   openRef.current = open || !!docked;
-  const ext = useRef<ConvMeta[]>([]);   // 前に読んだ、しごと机の外の会話（docked で、外を読まないときに使う）
+  const ext = useRef<ConvMeta[]>([]);   // 前に読んだ、Hikidashi の外の会話（docked で、外を読まないときに使う）
   const [hiddenN, setHiddenN] = useState(0);   // 一覧から外した外の会話の数
   // まとめて削除：選んでいるか・選んだ会話・「もう一度押すと消します」
   const [selecting, setSelecting] = useState(false);
@@ -134,12 +134,12 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
   const [bulkConfirm, setBulkConfirm] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
 
-  // しごと机の記録をすぐに出し、しごと机の外で話した会話を読めたら足す（withExt=false なら、前に読んだ外の会話を使う）
+  // Hikidashi の記録をすぐに出し、Hikidashi の外で話した会話を読めたら足す（withExt=false なら、前に読んだ外の会話を使う）
   const refresh = async (withExt = true) => {
     const my = ++seq.current;
     const own = await desk().history.list(kind);
     if (my !== seq.current) return;
-    // 外の会話のうち、続きを送ってしごと机の記録になったもの（同じ会話の id）は、しごと机の方だけ出す
+    // 外の会話のうち、続きを送って Hikidashi の記録になったもの（同じ会話の id）は、Hikidashi の方だけ出す
     const sorted = (list: ConvMeta[]) => {
       const mine = new Set(own.map((m) => m.id));
       const sids = new Set(own.map((m) => m.sessionId).filter(Boolean));
@@ -158,7 +158,7 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
     setItems(sorted(ext.current)); setLoading(false); setError(r.ok ? '' : r.message || '');
   };
 
-  // 左にずっと出しておくとき：しごと机の記録はすぐ読む。外の会話は、その欄を見ているときだけ読む（Muse Code を起動するため）
+  // 左にずっと出しておくとき：Hikidashi の記録はすぐ読む。外の会話は、その欄を見ているときだけ読む（Muse Code を起動するため）
   useEffect(() => {
     if (!docked) return;
     refresh(!!active);
@@ -240,7 +240,7 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
   };
   const selectBtn = (
     <button className="btn small" type="button" aria-pressed={selecting}
-      title="会話をいくつか選んで、まとめて消します（しごと机の外の会話は、一覧から外すだけ）"
+      title="会話をいくつか選んで、まとめて消します（Hikidashi の外の会話は、一覧から外すだけ）"
       onClick={() => (selecting ? endSelect() : setSelecting(true))}>{selecting ? 'やめる' : '選んで削除'}</button>
   );
   return (
@@ -294,7 +294,7 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
               {picked.size && picked.size === choosable.length ? '選ぶのをやめる' : 'すべて選ぶ'}
             </button>
           </div>
-          {pickedExt && <p className="hist-bulk-note">{`${EXT_NAME[kind]}の会話は、しごと机の一覧から外すだけです（元の記録は残ります）。`}</p>}
+          {pickedExt && <p className="hist-bulk-note">{`${EXT_NAME[kind]}の会話は、Hikidashi の一覧から外すだけです（元の記録は残ります）。`}</p>}
           <button className={`btn${bulkConfirm ? ' confirm' : ''}`} type="button" disabled={!picked.size || bulkBusy} onClick={removePicked}>
             {bulkBusy ? '消しています…' : bulkConfirm ? `もう一度押すと${picked.size}件を消します` : `選んだ${picked.size || ''}件を削除`}
           </button>
@@ -306,7 +306,7 @@ export function HistoryPanel({ kind, open, current, onClose, onPick, onRemoved, 
               <button className="linkish" type="button" title="外した会話を、全部一覧に戻します" onClick={unhide}>戻す</button>
             </span>
           )}
-          {docked && <button className="linkish" type="button" title="しごと机の外で話した会話も読み直します" onClick={() => refresh(true)}>読み直す</button>}
+          {docked && <button className="linkish" type="button" title="Hikidashi の外で話した会話も読み直します" onClick={() => refresh(true)}>読み直す</button>}
         </div>
       )}
     </aside>

@@ -49,7 +49,7 @@ export function SecIcon({ sec }: { sec: SecKey }) {
         if (!alive) return;
         if (r && r.url) { iconCache[sec] = r.url; setSrc(r.url); } else setWhy((r && r.why) || '理由はわかりません');
       })
-      .catch((e) => { if (alive) setWhy(`しごと机の裏方に聞けませんでした（${String((e as Error)?.message || e).slice(0, 80)}）`); });
+      .catch((e) => { if (alive) setWhy(`Hikidashi の裏方に聞けませんでした（${String((e as Error)?.message || e).slice(0, 80)}）`); });
     return () => { alive = false; };
   }, [sec]);
   return src

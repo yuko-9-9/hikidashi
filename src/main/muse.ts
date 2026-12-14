@@ -22,7 +22,7 @@ interface MuseProblem extends Error { code?: string; userMessage?: string }
 
 // package.json の @muse-code/sdk と揃える。SDK は Muse Code 本体と同じ版どうしで使う前提
 const SDK_VERSION = '1.4.25';
-const CLIENT_NAME = 'shigoto_tsukue';
+const CLIENT_NAME = 'hikidashi';
 
 let emit: Emit = () => {};
 let store: MuseStore | null = null;
@@ -96,8 +96,8 @@ const sessionsOpen = () => [...slots.values()].filter((o) => o.session);
 // モデル：最後に読んだ一覧（model/list）
 let modelRows: Loose[] = [];
 
-let usageFile = '';  // 最後に届いた使用状況を、しごと机を閉じても覚えておく（userData/muse-usage.json）
-// モデルの一覧と、断られたモデルの控え（しごと机のフォルダの out/diag。git には入らない。原因を調べるため。鍵などは書かない）
+let usageFile = '';  // 最後に届いた使用状況を、Hikidashi を閉じても覚えておく（userData/muse-usage.json）
+// モデルの一覧と、断られたモデルの控え（Hikidashi のフォルダの out/diag。git には入らない。原因を調べるため。鍵などは書かない）
 let diagFile = '';
 const deniedModels = new Set<string>();
 let lastSelection: Loose = null;
@@ -124,7 +124,7 @@ function keepUsage(u: Loose): void {
   try { fs.writeFileSync(usageFile, JSON.stringify(u)); } catch { /* 書けなくても続ける */ }
 }
 function settings(): Settings {
-  if (!store) throw problem('init', 'しごと机の準備がまだです。');
+  if (!store) throw problem('init', 'Hikidashi の準備がまだです。');
   return store.get();
 }
 
@@ -140,7 +140,7 @@ function firstWord(cmd: unknown): string {
   return m ? (m[1] ?? m[2] ?? m[3] ?? '') : '';
 }
 
-// Finder から開いたしごと机は PATH が短いので、ふだんのターミナルと同じ設定で muse の場所と PATH を調べる
+// Finder から開いた Hikidashi は PATH が短いので、ふだんのターミナルと同じ設定で muse の場所と PATH を調べる
 function lookupInLoginShell(name: string): Promise<{ bin: string; path: string }> {
   const shell = process.env.SHELL || '/bin/zsh';
   const script = `printf '\\n__MUSE_BIN__%s\\n' "$(command -v ${shq(name)} 2>/dev/null)"; printf '__PATH__%s\\n' "$PATH"`;
@@ -192,7 +192,7 @@ function exitMessage(x: Loose): string {
 async function startHost(): Promise<Loose> {
   let mod: MuseSdk;
   try { mod = await loadSdk(); } catch {
-    throw problem('noSdk', 'Muse Code の部品（@muse-code/sdk）が入っていません。しごと机のフォルダで npm install を実行してから、開き直してください。');
+    throw problem('noSdk', 'Muse Code の部品（@muse-code/sdk）が入っていません。Hikidashi のフォルダで npm install を実行してから、開き直してください。');
   }
   const name = firstWord(settings().museCmd || 'muse') || 'muse';
   const env: NodeJS.ProcessEnv = { ...process.env };
@@ -817,7 +817,7 @@ export async function externalSessions(): Promise<ExternalList> {
   } catch (e) {
     return { ok: false, message: (e as MuseProblem)?.userMessage || `Muse Code の会話を読めませんでした：${clip(msgOf(e), 200)}`, items: [] };
   }
-  // しごと机の記録にある会話（続きを送った会話も）は、しごと机の方で出す。タブで開いているだけの会話は、外の会話のまま出す
+  // Hikidashi の記録にある会話（続きを送った会話も）は、Hikidashi の方で出す。タブで開いているだけの会話は、外の会話のまま出す
   const known = new Set(history.list('muse').map((m) => m.sessionId).filter(Boolean));
   const seen = new Set<string>();
   const items: ExternalList['items'] = [];
@@ -885,13 +885,13 @@ async function openExternal(sl: Slot, sessionId: string): Promise<OpenResult> {
   const log: ConvLog = { id: `ms:${sessionId}`, kind: 'muse', source: 'muse', title, entries, sessionId, root: '', createdAt, updatedAt: createdAt };
   const note = h && h.mode !== 'inline'
     ? 'Muse Code 側で話した会話です。長い会話なので、前の発言はここには出せません。続きは話せます。'
-    : 'Muse Code 側（端末など）で話した会話です。続きを送ると、しごと机の一覧にも残ります。';
+    : 'Muse Code 側（端末など）で話した会話です。続きを送ると、Hikidashi の一覧にも残ります。';
   return { ok: true, log, readonly: false, note };
 }
 
 // 会話を分岐する：元のタブ（from）の会話を Muse Code の session/fork で新しい会話に写し、新しいタブ（to）で開く。
 // lastTurnId を渡すと、そのやりとりまで（含む）を写す。渡さなければ、終わっているやりとりを全部写す。元の会話はそのまま。
-// 分岐した会話は、すぐにしごと机の記録にする（一覧に「〇〇（分岐）」で出る）
+// 分岐した会話は、すぐに Hikidashi の記録にする（一覧に「〇〇（分岐）」で出る）
 export async function fork(fromSlot: string, toSlot: string, opts: { lastTurnId?: string } = {}): Promise<OpenResult> {
   const src = slots.get(String(fromSlot || ''));
   if (!src || !src.session) return { ok: false, message: '分岐できるのは、続きから話せる会話だけです。' };

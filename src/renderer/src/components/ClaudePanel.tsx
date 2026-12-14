@@ -169,7 +169,7 @@ export function ClaudePanel({ ref, active, settings, onShareCtx, onWs, onOpenWeb
   const histRef = useRef(hist);
   histRef.current = hist;
 
-  // ---- しごと机の外（Claude のアプリ・ターミナルなど）で動いている会話 ----
+  // ---- Hikidashi の外（Claude のアプリ・ターミナルなど）で動いている会話 ----
   // 一覧を開いているとき・会話を開いているときに、4秒ごとに調べる（ファイルを読むだけ）
   const [live, setLive] = useState<LiveList | null>(null);
   const watching = active && (histOpen || !!hist.sid);

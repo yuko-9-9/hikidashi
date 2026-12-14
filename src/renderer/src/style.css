@@ -314,7 +314,7 @@ header.top button, header.top select, header.top label { -webkit-app-region: no-
 .hist-note { margin: 4px 0 14px; padding: 8px 12px; border: 1px dashed var(--line); border-radius: 8px; font-size: 12.5px; color: var(--muted); background: var(--surface); }
 .line-chat .hist-note { margin: 4px auto 14px; max-width: 80%; }
 .composer.readonly textarea { opacity: .6; }
-/* しごと机の外（Claude のアプリ・ターミナルなど）で動いている会話のお知らせ */
+/* Hikidashi の外（Claude のアプリ・ターミナルなど）で動いている会話のお知らせ */
 .live-note { display: flex; align-items: center; gap: 12px; font-size: 12px; line-height: 1.6; color: var(--ink); border: 1px dashed var(--line); border-radius: 8px; padding: 6px 10px; margin-bottom: 8px; }
 .live-note > span { flex: 1; min-width: 0; }
 .live-note .btn { flex: none; white-space: nowrap; }
@@ -641,7 +641,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .theme-seg button:not([aria-pressed="true"]):hover { background: var(--surface-2); color: var(--ink); }
 .theme-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
-/* ---------- ターミナルのタブ（しごと机の中のシェル） ---------- */
+/* ---------- ターミナルのタブ（Hikidashi の中のシェル） ---------- */
 .shell-bar { box-shadow: none; }
 .shell-dir { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .shell-wrap { position: relative; min-height: 0; background: var(--term-bg); }

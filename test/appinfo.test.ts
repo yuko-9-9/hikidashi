@@ -1,11 +1,11 @@
-// しごと机そのものの情報（appinfo.ts）の試験。一時フォルダに .git と package.json を作って確かめる。npm test で実行。
+// Hikidashi そのものの情報（appinfo.ts）の試験。一時フォルダに .git と package.json を作って確かめる。npm test で実行。
 import assert from 'node:assert';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as a from '../src/main/appinfo';
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shigoto-app-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hikidashi-app-'));
 (async () => {
   try {
     fs.mkdirSync(path.join(tmp, '.git', 'refs', 'heads'), { recursive: true });
@@ -49,7 +49,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shigoto-app-'));
     stop2();
     assert.ok(polled, 'コミットが変わったら知らせる');
     assert.strictEqual(polled.commit, 'abcdef1');
-    console.log('ok: しごと机の情報の試験に通りました');
+    console.log('ok: Hikidashi の情報の試験に通りました');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

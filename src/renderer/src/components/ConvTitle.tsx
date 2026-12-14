@@ -1,4 +1,4 @@
-// 会話の上の名前。押すと、その場で名前を変えられる（しごと机の記録に保存。外の会話は、しごと机の中でだけ名前を持つ）
+// 会話の上の名前。押すと、その場で名前を変えられる（Hikidashi の記録に保存。外の会話は、Hikidashi の中でだけ名前を持つ）
 import { useState } from 'react';
 import { desk } from '../lib/format';
 

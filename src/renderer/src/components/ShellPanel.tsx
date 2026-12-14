@@ -1,4 +1,4 @@
-// 「ターミナル」のタブ：しごと机の中で使うシェル（ふだんのターミナルと同じログインシェル）。仕事場ごとに別々で、タブを替えても続きのまま。
+// 「ターミナル」のタブ：Hikidashi の中で使うシェル（ふだんのターミナルと同じログインシェル）。仕事場ごとに別々で、タブを替えても続きのまま。
 // 上の帯に、外のターミナル（Warp など）で同じフォルダを開くボタン。
 import { useEffect, useRef, useState } from 'react';
 import type { PublicSettings, TermAppInfo } from '../../../shared/types';

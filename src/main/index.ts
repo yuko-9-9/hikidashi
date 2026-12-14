@@ -1,4 +1,4 @@
-// しごと机の起動と、画面とのやりとりの窓口（ipcMain）。
+// Hikidashi の起動と、画面とのやりとりの窓口（ipcMain）。
 import { app, BrowserWindow, ipcMain, shell, safeStorage, nativeTheme, Menu, nativeImage, clipboard, ClipboardItem, dialog, screen } from 'electron';
 import type { IpcMainInvokeEvent, MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
@@ -24,7 +24,18 @@ import * as history from './history';
 import * as appinfo from './appinfo';
 import type { DataResult, Emit, InvokeMap, LoadOpts, Ok, PeekData, SecretName, SendMap, SlackData, Wrapped } from '../shared/types';
 
-// しごと机は1つだけ開く。デスクトップのアイコンをもう一度押したときは、開いているウインドウを前に出す
+// Hikidashi は1つだけ開く。デスクトップのアイコンをもう一度押したときは、開いているウインドウを前に出す
+// 名前を「しごと机」から「Hikidashi」に変えた（2026-12-14）。前の名前で使っていた記録（設定・会話・claude.ai のログインなど）と、
+// トークンを守る鍵（Mac のキーチェーンの「しごと机 Safe Storage」）は、アプリの名前で場所が決まる。前の記録があれば、中では前の名前のままにして、
+// そのまま引き継ぐ（画面・メニュー・Dock・「このアプリについて」の名前は Hikidashi）。前の記録が無い Mac では、はじめから Hikidashi の名前で置く。
+// ※ キーチェーンの名前は、このファイルを読み終えたあとに Electron が決めるので、ここ（いちばん上）で名前を戻しておく
+const LEGACY_NAME = 'しごと机';
+const legacyDir = path.join(app.getPath('appData'), LEGACY_NAME);
+if (fs.existsSync(legacyDir)) {
+  app.setName(LEGACY_NAME);
+  app.setPath('userData', legacyDir);
+}
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.exit(0);
 
@@ -53,7 +64,7 @@ function createWindow(): void {
     ...spot.bounds,
     minWidth: 940,
     minHeight: 620,
-    title: 'しごと机',
+    title: 'Hikidashi',
     titleBarStyle: 'hiddenInset',
     // 起動したとき・開き直したときはフルスクリーンで開く
     fullscreen: true,
@@ -161,17 +172,17 @@ async function relaunch(): Promise<Ok> {
 
 function buildMenu(): void {
   const template: MenuItemConstructorOptions[] = [
-    { label: 'しごと机', submenu: [
-      { role: 'about', label: 'しごと机について' },
+    { label: 'Hikidashi', submenu: [
+      { role: 'about', label: 'Hikidashi について' },
       { type: 'separator' },
       { label: '開き直して最新にする', accelerator: 'CmdOrCtrl+Shift+R', click: () => { relaunch().then((r) => { if (!r.ok) send('app:problem', r); }); } },
       { label: '設定…', accelerator: 'CmdOrCtrl+,', click: () => send('menu:settings', {}) },
       { type: 'separator' },
-      { role: 'hide', label: 'しごと机を隠す' },
+      { role: 'hide', label: 'Hikidashi を隠す' },
       { role: 'hideOthers', label: 'ほかを隠す' },
       { role: 'unhide', label: 'すべてを表示' },
       { type: 'separator' },
-      { role: 'quit', label: 'しごと机を終了' },
+      { role: 'quit', label: 'Hikidashi を終了' },
     ] },
     // 編集メニューは消さない（消すと ⌘C・⌘V が効かなくなる）
     { label: '編集', submenu: [
@@ -348,7 +359,7 @@ function registerIpc(): void {
   handle('history:list', (kind) => history.listFor(kind === 'muse' ? 'muse' : 'claude', store.activeProfile().id));
   handle('history:rename', (id, title) => history.rename(String(id || ''), title));
   handle('history:remove', (id) => history.remove(String(id || '')));
-  // しごと机の外で話した会話（Claude Code の Codeタブ・ターミナル／Muse Code の端末など）
+  // Hikidashi の外で話した会話（Claude Code の Codeタブ・ターミナル／Muse Code の端末など）
   handle('history:unhide', (kind) => history.unhideAll(kind === 'muse' ? 'muse' : 'claude'));
   // 一覧から外した外の会話は出さない（数だけ返す）
   handle('history:external', async (kind) => {
@@ -433,7 +444,7 @@ function registerIpc(): void {
     return { ok: true };
   });
 
-  // しごと机そのもの（今の版・開き直し）
+  // Hikidashi そのもの（今の版・開き直し）
   handle('app:info', () => appinfo.info());
   handle('app:relaunch', () => relaunch());
 }
@@ -446,10 +457,12 @@ app.on('second-instance', () => {
 });
 
 app.whenReady().then(() => {
+  // 「Hikidashi について」の名前（中の名前が前の名前のままでも、Hikidashi と出す）
+  app.setAboutPanelOptions({ applicationName: 'Hikidashi', applicationVersion: app.getVersion() });
   if (!gotLock) return;
   // デスクトップのアイコンから開いたときは PATH が短いので、ふだんのターミナルの PATH にそろえる（端末・Claude のコマンド用）
   if (process.env.SHIGOTO_LAUNCHER === '1') appinfo.loginPath().then((p) => { if (p) process.env.PATH = p; });
-  // ターミナルから開いたときも、Dock にしごと机のアイコンを出す（.app から開いたときは .app のアイコン）
+  // ターミナルから開いたときも、Dock に Hikidashi のアイコンを出す（.app から開いたときは .app のアイコン）
   if (process.platform === 'darwin' && app.dock && process.env.SHIGOTO_LAUNCHER !== '1') {
     try { app.dock.setIcon(nativeImage.createFromPath(path.join(appinfo.ROOT, 'build', 'icon.png'))); } catch { /* 無くても動く */ }
   }

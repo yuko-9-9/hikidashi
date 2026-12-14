@@ -2,7 +2,7 @@
 // Claude Code は、動いているあいだ「設定のフォルダ（~/.claude など）/sessions/<プロセスの番号>.json」に、
 // どの会話か（sessionId）・いまの様子（busy＝返事を書いている／waiting＝許可か返事を待っている／idle＝止まっている）・どこから動かしたか（entrypoint）を書き、終わると消す。
 // Remote Control でつながっている会話は bridgeSessionId（session_… か cse_…）も書くので、claude.ai で開くリンクを作る。
-// ここでは読むだけで、書き換えない。しごと机の Claude 欄など SDK から動かしたもの（entrypoint が sdk- で始まる）は数えない。
+// ここでは読むだけで、書き換えない。Hikidashi の Claude 欄など SDK から動かしたもの（entrypoint が sdk- で始まる）は数えない。
 import fs from 'node:fs';
 import path from 'node:path';
 import type { LiveSession } from '../shared/types';
@@ -17,7 +17,7 @@ export function whereOf(entrypoint: unknown): string {
   if (e.startsWith('claude-desktop') || e === 'local-agent') return 'Claude のアプリ';
   if (e === 'cli') return 'ターミナル';
   if (e === 'claude-vscode') return 'VS Code';
-  return 'しごと机の外';
+  return 'Hikidashi の外';
 }
 // Remote Control の会話を claude.ai で開くリンク（cse_… は session_… と同じ会話）。形が違えば空
 export function remoteUrl(id: unknown): string {

@@ -1,4 +1,4 @@
-// しごと机の画面全体：上の帯（日付・件数・アカウント）、左の欄、右の Claude／Muse Code／ログイン。
+// Hikidashi の画面全体：上の帯（日付・件数・アカウント）、左の欄、右の Claude／Muse Code／ログイン。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import type { AccountKind, Profile, PublicSettings, RailKey, SettingsPatch, ThemeMode } from '../../shared/types';
@@ -44,7 +44,7 @@ type Res = { text: string; err?: boolean };
 // Claude に添える「今日の情報」。予定は、仕事場と同じ種類（会社なら会社）の取り込み先のものだけ添える
 // （会社の Claude に個人の予定を、個人の Claude に会社の予定を渡さないため）
 function contextFrom(left: LeftData, kind: AccountKind): string {
-  const lines = [`参考：しごと机に出ている今日の情報（${new Date().toLocaleString('ja-JP')}時点）`];
+  const lines = [`参考：Hikidashi に出ている今日の情報（${new Date().toLocaleString('ja-JP')}時点）`];
   const cal = left.cal.value;
   const same = new Set((cal?.sources || []).filter((x) => x.kind === kind).map((x) => x.src));
   const events = cal ? cal.events.filter((e) => e.src && same.has(e.src)) : null;
@@ -104,7 +104,7 @@ function ThemeSwitch({ mode, onSet }: { mode: ThemeMode; onSet(m: ThemeMode): vo
 // タブの説明（マウスを乗せる・キーボードで選ぶと出る）
 const TAB_TIPS: Record<'claude' | 'web' | 'muse' | 'duet' | 'shell', { head: string; points: string[] }> = {
   claude: {
-    head: 'しごと机のチャット欄（Claude Code）',
+    head: 'Hikidashi のチャット欄（Claude Code）',
     points: [
       '左の欄の今日の予定・未読・タスクを渡して、「今日何からやる？」と聞ける',
       'Mac のファイルを読んだり作ったりできる（その都度、許可を聞きます）',
@@ -138,7 +138,7 @@ const TAB_TIPS: Record<'claude' | 'web' | 'muse' | 'duet' | 'shell', { head: str
     ],
   },
   shell: {
-    head: 'ターミナル（しごと机の中のシェル）',
+    head: 'ターミナル（Hikidashi の中のシェル）',
     points: [
       'ふだんのターミナルと同じシェルで、コマンドを打てる',
       '仕事場ごとに別々で、タブを替えても続きのまま',
@@ -282,7 +282,7 @@ function Shell({ settings, apply }: { settings: PublicSettings; apply(s: PublicS
       }),
       a.onChanged(({ commit, missing }) => setUpdate(missing && missing.length
         ? { text: `部品が増えました（${missing.join('、')}）。ターミナルで npm install をしてから開き直してください。`, canGo: false }
-        : { text: `しごと机が更新されました${commit ? `（${commit}）` : ''}。開き直すと反映されます。`, canGo: true })),
+        : { text: `Hikidashi が更新されました${commit ? `（${commit}）` : ''}。開き直すと反映されます。`, canGo: true })),
       a.onProblem(({ message }) => setUpdate({ text: message || '開き直せませんでした。', canGo: false })),
       a.onSettings(() => openSettings()),
     ];

@@ -24,9 +24,9 @@ export interface Profile {
   calendar: boolean;
   model: string;
   effort: string;   // チャット欄の考える深さ（空ならモデルの既定）
-  chat: boolean;    // Claude Code の仕事場で「Claude Code」のタブ（しごと机のチャット欄）を出すか
+  chat: boolean;    // Claude Code の仕事場で「Claude Code」のタブ（Hikidashi のチャット欄）を出すか
   showCal: boolean; // 左の欄に「今日の予定」を出すか
-  term: boolean;    // 「ターミナル」のタブ（しごと机の中で使うシェル）を出すか
+  term: boolean;    // 「ターミナル」のタブ（Hikidashi の中で使うシェル）を出すか
   duet: boolean;    // 「Claude Duet」のタブ（claude.ai の Claude Duet を、claude.ai のタブとは別に開く）を出すか
   duetUrl: string;  // 「Claude Duet」のタブで最初に開くページ（claude.ai の中だけ。空なら claude.ai のはじめのページ）
   tabOrder: string[]; // タブの並び（claude・web・duet・shell・muse。空なら決まった並び。ドラッグで変える）
@@ -182,7 +182,7 @@ export interface ConvMeta {
   sessionId: string;
   profileId?: string;
   root: string;
-  source?: ConvSource;       // しごと机の外で話した会話（Claude Code・Muse Code の端末など）
+  source?: ConvSource;       // Hikidashi の外で話した会話（Claude Code・Muse Code の端末など）
 }
 export type EntryRole = 'user' | 'assistant' | 'muse' | 'tool' | 'notice';
 export interface ConvEntry {
@@ -206,7 +206,7 @@ export interface ConvLog extends ConvMeta { entries: ConvEntry[] }
 export interface OpenResult { ok: boolean; message?: string; log?: ConvLog; readonly?: boolean; note?: string }
 // hidden：一覧から外した外の会話の数（「戻す」で一覧に戻せる）
 export interface ExternalList { ok: boolean; message?: string; items: ConvMeta[]; hidden?: number }
-// しごと机の外（Claude のアプリ・ターミナルなど）で、いま動いている Claude Code の会話。
+// Hikidashi の外（Claude のアプリ・ターミナルなど）で、いま動いている Claude Code の会話。
 // state：busy＝返事を書いている／waiting＝許可か返事を待っている／idle＝開いているが止まっている。where：どこで動いているか（呼び名）
 // remote：Remote Control でつながっていれば、その会話を claude.ai で開くリンク（https://claude.ai/code/session_…）。そこから送ると、その会話にそのまま届く
 export interface LiveSession { sessionId: string; state: 'busy' | 'waiting' | 'idle'; where: string; remote?: string }
@@ -238,7 +238,7 @@ export interface MuseItemView {
   reason?: string;
 }
 // Muse Code で選べるモデル（`model/list`）。efforts：そのモデルで選べる考える深さ（わからないときは空）
-// denied：このしごと机で呼んでみて断られたモデル（開き直すまで覚えておく）
+// denied：この Hikidashi で呼んでみて断られたモデル（開き直すまで覚えておく）
 export interface MuseModel { id: string; label: string; description: string; isDefault: boolean; isActive: boolean; efforts: { tier: string; description: string }[]; defaultEffort: string; denied?: boolean }
 export interface MuseModelList { ok: boolean; message?: string; models: MuseModel[] }
 export interface ApprovalChoiceView { id: string; label: string; raw: string; approve: boolean; preview: string }
@@ -256,7 +256,7 @@ export interface QuestionView { id: string; header: string; question: string; mo
 export interface QuestionSet { id: string; questions: QuestionView[] }
 export interface QuestionAnswer { questionId: string; selectedLabel?: string; selectedLabels?: string[]; freeText?: string; note?: string }
 
-// ---------- しごと机そのもの ----------
+// ---------- Hikidashi そのもの ----------
 export interface AppInfo { version: string; commit: string; root: string; launcher: boolean; missing: string[] }
 export interface CodeChange { commit: string; missing: string[] }
 
@@ -296,7 +296,7 @@ export interface InvokeMap {
   'claude:authStatus': { args: [profileId: string]; ret: ClaudeAuthStatus };
   'history:list': { args: [kind: ConvKind]; ret: ConvMeta[] };
   'history:rename': { args: [id: string, title: string]; ret: RenameResult };
-  // しごと机の外の会話（cc:・ms:）は、一覧から外すだけ（元の記録は残る）
+  // Hikidashi の外の会話（cc:・ms:）は、一覧から外すだけ（元の記録は残る）
   'history:remove': { args: [id: string]; ret: Ok };
   'history:unhide': { args: [kind: ConvKind]; ret: Ok & { count: number } };
   'history:external': { args: [kind: ConvKind]; ret: ExternalList };

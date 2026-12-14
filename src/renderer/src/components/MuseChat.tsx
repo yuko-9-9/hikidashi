@@ -383,7 +383,7 @@ function Lightbox({ zoom, onClose, onMove }: { zoom: { list: string[]; i: number
 }
 
 // タブ1つ分の様子（タブの見出しと、左の一覧の色付けに使う）
-// sessionId：Muse Code の会話の id（一覧の外の会話「ms:<id>」と、続きを送ってできたしごと机の記録を結び付ける）
+// sessionId：Muse Code の会話の id（一覧の外の会話「ms:<id>」と、続きを送ってできた Hikidashi の記録を結び付ける）
 export interface ChatState { title: string; logId: string; sessionId: string; busy: boolean; waiting: boolean; readonly: boolean; empty: boolean }
 export interface ChatHandle {
   // 一覧から選んだ会話を、このタブで開く。開けなかったときは理由を返す

@@ -1,12 +1,12 @@
-// しごと机そのものの情報：今の版（git のコミット）・コードが変わったか・部品が足りているか。
+// Hikidashi そのものの情報：今の版（git のコミット）・コードが変わったか・部品が足りているか。
 // 「開き直して最新にする」のお知らせと、デスクトップのアイコンから開いたときの PATH に使う。
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import type { AppInfo, CodeChange } from '../shared/types';
 
-// しごと机のフォルダ。デスクトップのアイコン（しごと机.app）から開いたときは起動役が SHIGOTO_ROOT を渡す。
-// 組み立てたあと（out/main）でも、試験（src/main）でも、2つ上がしごと机のフォルダ。
+// Hikidashi のフォルダ。デスクトップのアイコン（Hikidashi.app）から開いたときは起動役が SHIGOTO_ROOT を渡す。
+// 組み立てたあと（out/main）でも、試験（src/main）でも、2つ上が Hikidashi のフォルダ。
 export const ROOT = process.env.SHIGOTO_ROOT || path.resolve(__dirname, '..', '..');
 
 // .git を直接読んで、今のコミットの短い番号を返す（git コマンドは使わない）
@@ -80,7 +80,7 @@ export function loginPath(): Promise<string> {
   });
 }
 
-// 開き直す前の組み立て（electron-vite build）。しごと机のフォルダの部品を、Electron の Node として動かす
+// 開き直す前の組み立て（electron-vite build）。Hikidashi のフォルダの部品を、Electron の Node として動かす
 export function build(root = ROOT): Promise<{ ok: boolean; message: string }> {
   const cli = path.join(root, 'node_modules', 'electron-vite', 'bin', 'electron-vite.js');
   if (!fs.existsSync(cli)) return Promise.resolve({ ok: false, message: '組み立ての部品（electron-vite）が入っていません。ターミナルで npm install をしてください。' });

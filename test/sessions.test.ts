@@ -1,4 +1,4 @@
-// しごと机の外で話した Claude Code の会話を読む係（src/main/claude-sessions.ts）と、吹き出しの形にする処理の試験。
+// Hikidashi の外で話した Claude Code の会話を読む係（src/main/claude-sessions.ts）と、吹き出しの形にする処理の試験。
 // 一時フォルダに Claude Code の記録をまねたファイルを作って読む（ネットにも Claude にもつながない）。npm test で実行。
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -7,9 +7,9 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { _test as t } from '../src/main/claude';
 
-// 組み立て前の .ts を、tsx を通して Node で動かす（しごと机では組み立て後の out/main/claude-sessions.js を動かす）
+// 組み立て前の .ts を、tsx を通して Node で動かす（Hikidashi では組み立て後の out/main/claude-sessions.js を動かす）
 const worker = path.join(__dirname, '..', 'src', 'main', 'claude-sessions.ts');
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shigoto-cc-'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hikidashi-cc-'));
 const run = (...args: string[]) => JSON.parse(execFileSync(process.execPath, ['--import', 'tsx', worker, ...args], { env: { ...process.env, CLAUDE_CONFIG_DIR: tmp }, encoding: 'utf8' }));
 const SID = '11111111-2222-4333-8444-555555555555';
 try {

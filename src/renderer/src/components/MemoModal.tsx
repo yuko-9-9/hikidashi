@@ -1,4 +1,4 @@
-// Mac の「メモ」（Apple のメモ）を、しごと机の中で見る画面。左に新しい順の一覧、右に中身。上で新しいメモを書ける。
+// Mac の「メモ」（Apple のメモ）を、Hikidashi の中で見る画面。左に新しい順の一覧、右に中身。上で新しいメモを書ける。
 // 中身は読むだけ（書き換えはメモのアプリで。「メモで開く」）。外から来た文字は React の {} で入れる。
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MemoItem, MemoNote } from '../../../shared/types';

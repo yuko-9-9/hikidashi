@@ -61,8 +61,8 @@ function guard(id: string, url: string): boolean {
 
 function create(id: string, first = HOME): WebContentsView {
   const ses = session.fromPartition(partitionOf(id));
-  // しごと机（Electron）の名前を外して、ふつうの Chrome と同じ名乗りにする
-  ses.setUserAgent(ses.getUserAgent().replace(/\s(?:Electron|shigoto[^\s/]*)\/\S+/gi, ''));
+  // Hikidashi（Electron）の名前を外して、ふつうの Chrome と同じ名乗りにする
+  ses.setUserAgent(ses.getUserAgent().replace(/\s(?:Electron|shigoto[^\s/]*|hikidashi[^\s/]*|しごと机)\/\S+/gi, ''));
   // 通知・マイク・カメラ・位置などは使わせない（クリップボードへの書き込みだけ許す）
   ses.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'));
   ses.setPermissionCheckHandler((_wc, permission) => permission === 'clipboard-sanitized-write');

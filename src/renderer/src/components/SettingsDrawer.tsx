@@ -8,7 +8,7 @@ import { newWorkspace, toCode, toWeb } from '../lib/workspace';
 
 type Res = { text: string; err?: boolean };
 // 設定の上の、項目へ飛ぶボタン
-const SET_NAV: [string, string][] = [['ws', '仕事場'], ['cal', '予定'], ['left', '左の欄'], ['ai', 'AI・ターミナル'], ['look', '見た目'], ['app', 'しごと机']];
+const SET_NAV: [string, string][] = [['ws', '仕事場'], ['cal', '予定'], ['left', '左の欄'], ['ai', 'AI・ターミナル'], ['look', '見た目'], ['app', 'Hikidashi']];
 const SECRETS: { name: SecretName; left: LeftKind; label: string }[] = [
   { name: 'chatworkToken', left: 'chatwork', label: 'ChatworkのAPIトークン' },
   { name: 'notionToken', left: 'notion', label: 'Notionの連携トークン' },
@@ -124,7 +124,7 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
     }
     desk().app.info().then((i) => {
       if (!alive) return;
-      const how = i.launcher ? 'デスクトップのアイコン（しごと机.app）から開いています' : 'ターミナル（npm start）から開いています';
+      const how = i.launcher ? 'デスクトップのアイコン（Hikidashi.app）から開いています' : 'ターミナル（npm start）から開いています';
       setAbout(`版 ${i.version}${i.commit ? `（${i.commit}）` : ''}・${how}・フォルダ ${i.root}`);
     }).catch(() => {});
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -288,7 +288,7 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
                 {p.claude === 'code' && (
                   <label className="ws-check">
                     <input type="checkbox" checked={p.chat !== false} onChange={(e) => updProfile(p, { chat: e.target.checked })} />
-                    「Claude Code」のタブ（しごと机のチャット欄）を出す（外しても、左の欄はClaude Codeのコネクタで読みます）
+                    「Claude Code」のタブ（Hikidashi のチャット欄）を出す（外しても、左の欄はClaude Codeのコネクタで読みます）
                   </label>
                 )}
                 <p className="help">
@@ -301,7 +301,7 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
                 </label>
                 <label className="ws-check">
                   <input type="checkbox" checked={p.term !== false} onChange={(e) => updProfile(p, { term: e.target.checked })} />
-                  「ターミナル」のタブ（しごと机の中で使うシェル）を出す
+                  「ターミナル」のタブ（Hikidashi の中で使うシェル）を出す
                 </label>
                 <label className="ws-check">
                   <input type="checkbox" checked={p.muse} disabled={p.kind === 'work'} onChange={(e) => updProfile(p, { muse: e.target.checked })} />
@@ -317,7 +317,7 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
           </div>
           <details className="more">
             <summary>「Claude Code」と「claude.ai の画面」の違い</summary>
-            <p className="help">「Claude Code」は、しごと机のチャット欄で話します。claude.aiでつないだコネクタ（Notion・Slack・Googleカレンダーなど）を使って左の欄を読めて、Macのファイルも扱えます。有料のプランが要ります。</p>
+            <p className="help">「Claude Code」は、Hikidashi のチャット欄で話します。claude.aiでつないだコネクタ（Notion・Slack・Googleカレンダーなど）を使って左の欄を読めて、Macのファイルも扱えます。有料のプランが要ります。</p>
             <p className="help">「claude.ai の画面」は、claude.aiをそのまま開きます。無料のアカウントでも使えます。左の欄は、トークン（Chatwork・Notion）を入れたものだけ出せます。</p>
           </details>
         </section>
@@ -472,7 +472,7 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
             </div>
             <Result r={res.muse} />
             <h4 className="set-h4">ターミナル</h4>
-            <p className="help">「ターミナル」のタブ（しごと机の中のシェル）と、タブの上の「〇〇で開く」で使います。</p>
+            <p className="help">「ターミナル」のタブ（Hikidashi の中のシェル）と、タブの上の「〇〇で開く」で使います。</p>
             <div className="field">
               <label className="lbl" htmlFor="term-dir">最初に開くフォルダ</label>
               <input type="text" id="term-dir" autoComplete="off" value={f.termDir} onChange={set('termDir')}
@@ -494,11 +494,11 @@ export function SettingsDrawer({ open, focus, onClose, settings, save, apply, vi
         </section>
 
         <section className="set-sec" id="set-app">
-          <h3>しごと机について</h3>
+          <h3>Hikidashi について</h3>
           <p className="help">{about}</p>
           <div className="field"><button className="btn" type="button" onClick={() => onRelaunch(out('app'))}>開き直して最新にする</button></div>
           <Result r={res.app} />
-          <p className="help">デスクトップのアイコンは、ターミナルでしごと机のフォルダに移って <code>npm run app</code> を実行すると作れます（作り直すのは、メモの許可などアイコンに足すものがあるときだけ。ふだんは開き直すだけで最新になります）。</p>
+          <p className="help">デスクトップのアイコンは、ターミナルで Hikidashi のフォルダに移って <code>npm run app</code> を実行すると作れます（作り直すのは、メモの許可などアイコンに足すものがあるときだけ。ふだんは開き直すだけで最新になります）。</p>
         </section>
       </aside>
     </>
